@@ -23,6 +23,10 @@ internal sealed class LayoutWord
     /// <summary>Whether it touches the word before it, as the ² in 109².</summary>
     public bool IsJoined { get; set; }
 
+    /// <summary>The same word with something in front of it.</summary>
+    public LayoutWord With(string text, double left) =>
+        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link };
+
     public double Middle => (Left + Right) / 2;
     public double Height => Bottom - Top;
     public Bounds Bounds => new(Left, Top, Right, Bottom);

@@ -48,14 +48,80 @@ internal static class LineBuilder
         }
     }
 
+    /// <summary>
+    /// White lanes between columns that stand closer together than <see cref="Apart"/>. In one row such a gap may be that of justified text, but not at the same place in many rows.
+    /// </summary>
+    private static List<(double X, int First, int Last)> NarrowLanes(List<List<LayoutWord>> rows, ReadContext context)
+    {
+        const int Enough = 7;
+        const double Bin = 2;
+        var lanes = new List<(double X, int First, int Last)>();
+        if (rows.Count < Enough) return lanes;
+        double left = rows.Min(r => r[0].Left), right = rows.Max(r => r[^1].Right);
+        var bins = (int)Math.Min(2_000, (right - left) / Bin);
+        context.Work((long)bins * rows.Count / 4 + 1);
+        var at = new int[rows.Count]; // the word that each row has reached
+        for (var bin = 1; bin < bins; bin++)
+        {
+            var x = left + bin * Bin;
+            int first = -1, last = -1, count = 0;
+            for (var r = 0; r <= rows.Count; r++)
+            {
+                var isWhite = false;
+                if (r < rows.Count)
+                {
+                    var row = rows[r];
+                    while (at[r] < row.Count && row[at[r]].Right <= x) at[r]++;
+                    if (at[r] == 0 || at[r] == row.Count) continue; // the row does not reach to both sides
+                    isWhite = row[at[r]].Left > x && row[at[r]].Left - row[at[r] - 1].Right > 0.55 * row[at[r]].Size;
+                }
+                if (isWhite)
+                {
+                    if (count++ == 0) first = r;
+                    last = r;
+                    continue;
+                }
+                if (count >= Enough) lanes.Add((x, first, last));
+                count = 0;
+            }
+        }
+        return lanes;
+    }
+
+    /// <summary>Puts the large first letter of a chapter, which is as high as several lines, back in front of its word.</summary>
+    private static List<LayoutWord> WithInitials(List<LayoutWord> words, ReadContext context)
+    {
+        var initials = words.FindAll(w => w.Angle == 0 && w.Text.Length <= 2 && char.IsLetter(w.Text[^1]) && char.IsUpper(w.Text[^1]) && w.Size > 14);
+        if (initials.Count is 0 or > 50) return words;
+        context.Work((long)initials.Count * words.Count / 4 + 1);
+        foreach (var initial in initials)
+        {
+            LayoutWord? next = null;
+            var below = false;
+            foreach (var w in words)
+            {
+                if (w.Angle != 0 || w.Size > 0.6 * initial.Size || w.Left < initial.Right - 2 || w.Left > initial.Right + 1.2 * w.Size || w.Base > initial.Base + 0.3 * w.Size || w.Base < initial.Base - initial.Size) continue;
+                if (next is not null) below = true;
+                if (next is null || w.Base < next.Base) next = w;
+            }
+            if (next is null || !below || !char.IsLower(next.Text[0])) continue;
+            words = [.. words.Where(w => !ReferenceEquals(w, initial) && !ReferenceEquals(w, next)), next.With(initial.Text + next.Text, initial.Left)];
+        }
+        return words;
+    }
+
     public static List<LayoutLine> Lines(List<LayoutWord> words, ReadContext context)
     {
         var lines = new List<LayoutLine>();
-        foreach (var row in Rows(words, context))
+        words = WithInitials(words, context);
+        var rows = Rows(words, context);
+        var lanes = NarrowLanes(rows, context);
+        for (var r = 0; r < rows.Count; r++)
         {
             LayoutLine? line = null;
-            foreach (var word in row)
+            foreach (var word in rows[r])
             {
+                if (line is not null && lanes.Exists(l => r >= l.First && r <= l.Last && l.X > line.Right && l.X < word.Left)) line = null;
                 // The text of an item of a list may stand far from its mark.
                 if (line is null || word.Left - line.Right > (line.Words.Count == 1 && Lists.IsMark(line.Words) ? 4 : Apart) * Math.Max(word.Size, line.Size)) lines.Add(line = new());
                 line.Add(word);

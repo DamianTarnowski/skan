@@ -423,6 +423,7 @@ internal sealed class TableFinder(ReadContext context)
         context.Work((long)placed.Count * lanes.Count);
         if (!isRuled && !LooksLikeTable(rows, placed, lanes)) return null;
         if (isRuled && cuts.Count == 0 && IsText(placed, lanes)) return null;
+        if (IsChart(rows, placed, lanes)) return null;
 
         var target = Merged(rows, placed, lanes, cuts);
         var count = target[^1] + 1;
@@ -506,6 +507,19 @@ internal sealed class TableFinder(ReadContext context)
         for (var i = 1; i < lanes.Count; i++) if (Distance(lanes[i]) < Distance(lanes[best])) best = i;
         return best;
         double Distance(Lane l) => Math.Max(l.Left - piece.Right, piece.Left - l.Right);
+    }
+
+    /// <summary>A chart with lines across it looks like a table with lines between its rows. Its axis gives it away: numbers in even steps, and hardly anything next to them.</summary>
+    private static bool IsChart(List<List<LayoutWord>> rows, List<(Piece Piece, int First, int Last)> placed, List<Lane> lanes)
+    {
+        if (placed.Count > 0.62 * rows.Count * lanes.Count) return false;
+        foreach (var column in (int[])[0, lanes.Count - 1])
+        {
+            var axis = new List<double>();
+            foreach (var (piece, first, last) in placed) if (first == column && last == column && piece.Words.Count == 1 && double.TryParse(piece.Words[0].Text.TrimEnd('%').Replace(",", ""), System.Globalization.CultureInfo.InvariantCulture, out var value)) axis.Add(value);
+            if (axis.Count >= 4 && axis[0] - axis[1] is var step && step != 0 && axis.Zip(axis.Skip(1), (a, b) => a - b).All(d => Math.Abs(d - step) < 0.01 * Math.Abs(step) + 1e-9)) return true;
+        }
+        return false;
     }
 
     private static bool IsText(List<(Piece Piece, int First, int Last)> placed, List<Lane> lanes)

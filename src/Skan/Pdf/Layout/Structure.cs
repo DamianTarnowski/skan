@@ -201,8 +201,17 @@ internal sealed class Structure(ReadContext context)
         foreach (var c in text) if (char.IsLetter(c)) letters++;
         if (letters < 2 || letters * 3 < text.Length) return false;
         if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && draft.Mark == 0) return false;
+        if (IsCaption(text)) return false;
         if (draft.Size > 1.15 * _body) return true;
         return draft.IsBold && !_bodyIsBold && draft.Lines.Count <= 2 && draft.Size >= 0.95 * _body;
+    }
+
+    /// <summary>"Figure 2.1: …", "Tabela 3. …": a text that belongs to a picture or a table.</summary>
+    private static bool IsCaption(string text)
+    {
+        var space = text.IndexOf(' ');
+        if (space is < 3 or > 11 || space + 1 >= text.Length || !char.IsAsciiDigit(text[space + 1])) return false;
+        return text.AsSpan(0, space).TrimEnd('.').ToString().ToLowerInvariant() is "figure" or "fig" or "table" or "tab" or "chart" or "exhibit" or "rysunek" or "rys" or "tabela" or "wykres" or "abbildung" or "abb" or "tabelle" or "figura" or "tabla" or "tableau";
     }
 
     // ---- joining over columns and pages ----
