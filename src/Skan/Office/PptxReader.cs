@@ -2,7 +2,148 @@ using Skan.Reading;
 
 namespace Skan.Office;
 
-internal static class PptxReader
+/// <summary>Reads PowerPoint presentations (ECMA-376, PresentationML): a slide is a page, its title comes first, then its shapes, comments and the notes of the speaker.</summary>
+internal sealed class PptxReader
 {
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => throw ReadStopped.Unsupported("Not read yet.");
+    private const double UnitsPerPoint = 12_700;
+
+    private readonly Package _package;
+    private readonly ReadContext _context;
+    private readonly Shapes _shapes;
+    private readonly Dictionary<string, Shapes.Sheet?> _layouts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Block> _blocks = [];
+    private readonly List<DocumentPage> _pages = [];
+    private double _width, _height;
+
+    private PptxReader(ReadOnlyMemory<byte> data, ReadContext context)
+    {
+        _context = context;
+        _package = Package.Open(data, context);
+        _shapes = new(_package, new(_package, context), context);
+    }
+
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => new PptxReader(data, context).Read();
+
+    private Document Read()
+    {
+        var main = _package.MainPart("ppt/presentation.xml");
+        var slides = new List<string>();
+        using (var xml = _package.Xml(main) ?? throw ReadStopped.Damaged("The part with the list of slides is missing."))
+        {
+            if (!xml.Root()) throw ReadStopped.Damaged("The list of slides is not valid XML.");
+            for (var at = xml.Enter(); xml.Next(at);)
+                if (xml.Name == "sldSz") (_width, _height) = ((xml.Int("cx") ?? 0) / UnitsPerPoint, (xml.Int("cy") ?? 0) / UnitsPerPoint);
+                else if (xml.Name == "sldIdLst")
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "sldId" && xml.Prefixed("id") is { } id) slides.Add(id);
+        }
+        _context.Pages(slides.Count);
+        var relations = _package.Relations(main);
+        for (var number = _context.Options.FirstPage; number <= slides.Count && _context.Options.Wants(number); number++)
+            if (relations.TryGetValue(slides[number - 1], out var slide) && !slide.External && _package.Has(slide.Target)) Slide(slide.Target, number);
+            else _context.Warn(WarningKind.Damaged, "A slide is missing from the file.", number);
+        if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The slides are damaged.");
+        return new() { Format = DocumentFormat.Pptx, Blocks = _blocks, Pages = _pages, PageCount = slides.Count, Info = _package.Info() };
+    }
+
+    private void Slide(string path, int number)
+    {
+        var relations = _package.Relations(path);
+        var sheet = _shapes.Open(path, number, Layout(relations, "slideLayout"), _width, _height);
+        var hidden = false;
+        using (var xml = _package.Xml(path)!)
+            if (xml.Root())
+            {
+                hidden = xml["show"] is "0" or "false";
+                Common(xml, sheet);
+            }
+        List<Block> blocks = [.. sheet.TitleBlocks, .. sheet.Blocks];
+        foreach (var relation in relations.Values.Where(r => r is { Type: "comments", External: false })) Comments(relation.Target, number, blocks);
+        if (relations.Values.FirstOrDefault(r => r is { Type: "notesSlide", External: false }).Target is { } notes) Notes(notes, number, blocks);
+        if (hidden)
+        {
+            _context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, true).Trim(), HiddenReason.Marked, number);
+            if (!_context.KeepHidden) blocks.Clear();
+        }
+        _blocks.AddRange(blocks);
+        _pages.Add(new(number) { Name = sheet.Title, Width = _width, Height = _height, Content = blocks.Count == 0 ? PageContent.Empty : PageContent.Text });
+    }
+
+    /// <summary>Reads what slides, layouts, masters and notes have in common: a background and a tree of shapes.</summary>
+    private void Common(XmlPart xml, Shapes.Sheet sheet)
+    {
+        for (var at = xml.Enter(); xml.Next(at);)
+            if (xml.Name == "cSld")
+                for (var inner = xml.Enter(); xml.Next(inner);)
+                    if (xml.Name == "bg") _shapes.Background(xml, sheet);
+                    else if (xml.Name == "spTree") _shapes.Read(xml, sheet);
+    }
+
+    /// <summary>The layout of a slide or the master of a layout: where its places for text are and which of them have bullets.</summary>
+    private Shapes.Sheet? Layout(Dictionary<string, Relation> relations, string type)
+    {
+        if (relations.Values.FirstOrDefault(r => r.Type == type && !r.External).Target is not { } path) return null;
+        if (_layouts.TryGetValue(path, out var known)) return known;
+        _layouts[path] = null; // a layout cannot be its own master
+        var below = type == "slideLayout" ? Layout(_package.Relations(path), "slideMaster") : null;
+        var sheet = _shapes.Open(path, null, below, _width, _height);
+        if (type == "slideMaster") Theme(sheet);
+        using var xml = _package.Xml(path);
+        if (xml is null || !xml.Root()) return null;
+        for (var at = xml.Enter(); xml.Next(at);)
+            switch (xml.Name)
+            {
+                case "cSld":
+                    for (var inner = xml.Enter(); xml.Next(inner);)
+                        if (xml.Name == "bg") _shapes.Background(xml, sheet);
+                        else if (xml.Name == "spTree") _shapes.Places(xml, sheet);
+                    break;
+                case "clrMap" when xml["bg1"] is not "lt1": (sheet.Light, sheet.Dark) = (sheet.Dark, sheet.Light); break;
+                case "txStyles":
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "bodyStyle") sheet.Body = Shapes.ListStyle(xml);
+                    break;
+            }
+        return _layouts[path] = sheet;
+    }
+
+    private void Theme(Shapes.Sheet sheet)
+    {
+        if (sheet.Relations.Values.FirstOrDefault(r => r is { Type: "theme", External: false }).Target is not { } path) return;
+        using var xml = _package.Xml(path);
+        if (xml is null || !xml.Root()) return;
+        for (var at = xml.Enter(); xml.Next(at);)
+            if (xml.Name == "themeElements")
+                for (var elements = xml.Enter(); xml.Next(elements);)
+                    if (xml.Name == "clrScheme")
+                        for (var colours = xml.Enter(); xml.Next(colours);)
+                            if (xml.Name is "lt1" or "dk1")
+                            {
+                                var light = xml.Name == "lt1";
+                                for (var inner = xml.Enter(); xml.Next(inner);)
+                                    if (Look.Rgb(xml["lastClr"] ?? xml.Val) is { } rgb) { if (light) sheet.Light = rgb; else sheet.Dark = rgb; }
+                            }
+    }
+
+    private void Notes(string path, int number, List<Block> to)
+    {
+        using var xml = _package.Xml(path);
+        if (xml is null || !xml.Root()) return;
+        var sheet = _shapes.Open(path, number);
+        Common(xml, sheet);
+        // The picture of the slide is not a note; the header, the date and the number of the page are printed on every one.
+        foreach (var block in sheet.Blocks) if (block is not Picture { Description: null }) to.Add(block.Role == BlockRole.Body ? block with { Role = BlockRole.SpeakerNotes, Bounds = null } : block with { Bounds = null });
+    }
+
+    private void Comments(string path, int number, List<Block> to)
+    {
+        using var xml = _package.Xml(path);
+        if (xml is null || !xml.Root()) return;
+        Search();
+
+        void Search()
+        {
+            for (var at = xml.Enter(); xml.Next(at);)
+                if (xml.Name is "text" or "txBody") { if (xml.Value() is { } text) to.Add(new Paragraph(text) { Role = BlockRole.Comment, Page = number }); }
+                else if (xml.Name is not "extLst") Search();
+        }
+    }
 }

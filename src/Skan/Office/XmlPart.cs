@@ -57,6 +57,18 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
         return value;
     }
 
+    /// <summary>Three attributes at once, for elements of which there are millions.</summary>
+    public (string?, string?, string?) Three(string first, string second, string third)
+    {
+        string? a = null, b = null, c = null;
+        for (var more = _xml.MoveToFirstAttribute(); more; more = _xml.MoveToNextAttribute())
+            if (_xml.LocalName == first) a = _xml.Value;
+            else if (_xml.LocalName == second) b = _xml.Value;
+            else if (_xml.LocalName == third) c = _xml.Value;
+        _xml.MoveToElement();
+        return (a, b, c);
+    }
+
     public int? Int(string name) => int.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     /// <summary>The attribute "val", in which most properties of Office keep their value.</summary>
@@ -134,6 +146,32 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
         var text = new StringBuilder();
         CopyText(text);
         return text.ToString().Trim() is { Length: > 0 } value ? value : null;
+    }
+
+    /// <summary>The text of an element that holds a short value, without making a string of it. Good until the next reading.</summary>
+    public ReadOnlySpan<char> Short()
+    {
+        if (_xml.IsEmptyElement || _broken) return [];
+        var depth = _xml.Depth;
+        var length = 0;
+        while (Move() && _xml.Depth > depth)
+        {
+            if (!IsText) continue;
+            try
+            {
+                for (int n; (n = _xml.ReadValueChunk(_buffer, length, _buffer.Length - length)) > 0;)
+                {
+                    length += n;
+                    if (length < _buffer.Length) continue;
+                    var all = new StringBuilder().Append(_buffer, 0, length);
+                    Copy(all, true);
+                    while (Move() && _xml.Depth > depth) if (IsText) Copy(all, true);
+                    return all.ToString();
+                }
+            }
+            catch (Exception e) when (e is XmlException or InvalidDataException) { Break(); }
+        }
+        return _buffer.AsSpan(0, length);
     }
 
     private bool Move()

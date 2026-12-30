@@ -30,7 +30,8 @@ internal sealed class TableBuilder(ReadContext context)
         _column += Math.Min(columns, WidestCell);
     }
 
-    public void Add(string text, IReadOnlyList<TextSpan> spans, int columns = 1, int rows = 1)
+    /// <summary>Adds a cell. Listed says whether the format also lists the places a merged cell covers, so that they are left out one by one with <see cref="Skip"/>.</summary>
+    public void Add(string text, IReadOnlyList<TextSpan> spans, int columns = 1, int rows = 1, bool listed = false)
     {
         context.Work(4);
         if (_row < 0) _row = 0;
@@ -38,7 +39,7 @@ internal sealed class TableBuilder(ReadContext context)
         _merged |= columns > 1;
         _above[_column] = _slots.Count;
         _slots.Add(new(_row, _column, rows, columns, text, spans));
-        _column += columns;
+        _column += listed ? 1 : columns;
     }
 
     /// <summary>A cell that only goes on with the one above it.</summary>
