@@ -14,9 +14,9 @@ internal static class Formats
         if (d[..Math.Min(d.Length, 1024)].IndexOf("%PDF-"u8) >= 0) return (DocumentFormat.Pdf, null);
         if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        if (extension is ".eml") return (DocumentFormat.Eml, null); // some hold bytes that no text has
         var head = Head(d);
         if (head is null) return (null, null);
-        if (extension is ".eml") return (DocumentFormat.Eml, null);
         if (extension is ".html" or ".htm" or ".xhtml") return (DocumentFormat.Html, null);
         if (extension is ".csv" or ".tsv") return (DocumentFormat.Csv, null);
         var start = head.AsSpan().TrimStart(" \t\r\n\uFEFF");

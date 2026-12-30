@@ -92,7 +92,7 @@ internal sealed class EmlParts(ReadContext context)
 
         var (disposition, more) = headers.Structured("content-disposition");
         var name = Name(more.GetValueOrDefault("filename") ?? parameters.GetValueOrDefault("name"));
-        var readable = type is "text/plain" or "text/html" or "text/xhtml" or "application/xhtml+xml";
+        var readable = type is "text/plain" or "text/html" or "text/xhtml" or "application/xhtml+xml" or "text/enriched" or "text/richtext";
         if (readable && (disposition == "attachment" ? name is null && depth == 0 : name is null || !_hasText && disposition != "inline"))
         {
             _hasText = true;
@@ -130,6 +130,7 @@ internal sealed class EmlParts(ReadContext context)
     {
         var charset = parameters.GetValueOrDefault("charset");
         if (Charsets.Get(charset) is null) charset = context.Options.Charset;
+        if (type is "text/enriched" or "text/richtext") return [new(Enriched(Charsets.Decode(bytes.Span, charset)), false)];
         var html = type != "text/plain" || headers["content-type"] is null && bytes.Span.TrimStart(" \t\r\n"u8).StartsWith("<html"u8);
         if (html) return [new(HtmlReader.Decode(bytes.Span, charset), true)];
         var text = Charsets.Decode(bytes.Span, charset);
@@ -137,6 +138,24 @@ internal sealed class EmlParts(ReadContext context)
         return [new(text, false) { Flowed = Is("format", "flowed"), DeleteSpace = Is("delsp", "yes") }];
 
         bool Is(string name, string value) => parameters.TryGetValue(name, out var found) && found.Equals(value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The text of the formatted mails there were before HTML (RFC 1896), without its marks.</summary>
+    private static string Enriched(string text)
+    {
+        var to = new StringBuilder(text.Length);
+        for (var rest = text.AsSpan(); !rest.IsEmpty;)
+        {
+            var open = rest.IndexOf('<');
+            to.Append(open < 0 ? rest : rest[..open]);
+            if (open < 0) break;
+            rest = rest[(open + 1)..];
+            var close = rest.IndexOf('>');
+            if (rest.StartsWith("<") || close is < 0 or > 60) { to.Append('<'); if (rest.StartsWith("<")) rest = rest[1..]; continue; }
+            if (rest[..close] is "lt") to.Append('<'); else if (rest[..close] is "nl") to.Append('\n');
+            rest = rest[(close + 1)..];
+        }
+        return to.ToString();
     }
 
     /// <summary>Takes out files that old programs wrote straight into the text, between "begin 644 name" and "end".</summary>
@@ -174,6 +193,7 @@ internal sealed class EmlParts(ReadContext context)
         }
         if (type is "application/pkcs7-mime" or "application/x-pkcs7-mime")
             context.Warn(WarningKind.LeftOut, parameters.GetValueOrDefault("smime-type")?.StartsWith("signed", StringComparison.OrdinalIgnoreCase) == true ? "The text of the mail is packed inside its signature." : "The text of the mail is encrypted.");
+        if (type == "message/partial") context.Warn(WarningKind.LeftOut, "The mail is a piece of a longer one that was sent in several.");
         if (headers["content-id"] is { } identifier) _identified.TryAdd(identifier.Trim().Trim('<', '>'), _attachments.Count);
         _attachments.Add(new(name ?? Named(type), data) { ContentType = type, Description = headers.Text("content-description"), IsInline = disposition == "inline" });
     }

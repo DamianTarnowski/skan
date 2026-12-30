@@ -23,6 +23,9 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
     public List<Warning> Warnings { get; } = [];
     public List<HiddenText> Hidden { get; } = [];
 
+    /// <summary>A context for a document inside this one, which has findings and limits of its own. What it is read from is counted here.</summary>
+    public ReadContext ForInner() => new(Options, Limits, cancellation);
+
     /// <summary>How many bytes may still be unpacked. A reader that unpacks asks for no more than this, and counts what it got with <see cref="Unpacked"/>.</summary>
     public long UnpackedLeft => _unpacked;
 
