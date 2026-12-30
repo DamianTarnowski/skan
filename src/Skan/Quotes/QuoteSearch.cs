@@ -1,0 +1,165 @@
+using System.Globalization;
+using System.Text;
+
+namespace Skan.Quotes;
+
+/// <summary>A place where a quotation was found: characters <paramref name="Start"/> to <paramref name="End"/> of the key.</summary>
+internal readonly record struct Hit(int Start, int End);
+
+/// <summary>Finds one folded text in another, in time that grows with their length and not with their product, whatever a stranger put in them.</summary>
+internal static class QuoteSearch
+{
+    // Dashes are compared after the letters agreed, and a text made for it could agree a million times. This stops it after a second or so.
+    private const long MostSteps = 400_000_000;
+
+    /// <summary>The table of Knuth, Morris and Pratt: how much of the word still holds after a mismatch.</summary>
+    public static int[] Fallback(ReadOnlySpan<char> word)
+    {
+        var table = new int[word.Length];
+        for (int i = 1, k = 0; i < word.Length; i++)
+        {
+            while (k > 0 && word[i] != word[k]) k = table[k - 1];
+            if (word[i] == word[k]) k++;
+            table[i] = k;
+        }
+        return table;
+    }
+
+    /// <summary>All places where the letters agree, overlapping ones too, until <paramref name="found"/> says it took one, which the next must not overlap.</summary>
+    /// <returns>Length of the longest beginning of the word that ends the text or, when nothing was found, stands anywhere in it, and where it ends.</returns>
+    public static (int Length, int End) Find(ReadOnlySpan<char> text, ReadOnlySpan<char> word, int[] fallback, Func<int, bool> found)
+    {
+        var best = (Length: 0, End: 0);
+        for (int i = 0, k = 0; i < text.Length; i++)
+        {
+            if (k == 0)
+            {
+                var step = text[i..].IndexOf(word[0]);
+                if (step < 0) break;
+                i += step;
+            }
+            while (k > 0 && text[i] != word[k]) k = fallback[k - 1];
+            if (text[i] == word[k]) k++;
+            if (k > best.Length) best = (k, i + 1);
+            if (k == word.Length) k = found(i + 1 - k) ? 0 : fallback[k - 1];
+        }
+        return best;
+    }
+
+    public static List<Hit> Hits(FoldedText text, string key, FoldedText quote, LocateOptions options, Func<Hit, bool> wanted)
+    {
+        var hits = new List<Hit>();
+        var word = quote.Key.AsSpan();
+        // A dash at an edge of the quotation has a letter on one side only, while in the document it may stand between two.
+        var (dashFirst, dashLast) = (word.StartsWith("-"), word.Length > 1 && word.EndsWith("-"));
+        var skip = dashFirst ? 1 : 0;
+        word = word[skip..(word.Length - (dashLast ? 1 : 0))];
+        if (word.IsEmpty) return hits;
+        var length = word.Length;
+        var steps = MostSteps;
+        var (before, origin) = (text.Before, quote.Before);
+        Find(key, word, Fallback(word), start =>
+        {
+            var end = start + length;
+            if (steps <= 0 || !Edges(key, before, start, end, options.PartsOfWords, dashFirst, dashLast)) return false;
+            for (var i = 1; i < length; i++)
+                if (!Agree(before[start + i], origin[skip + i])) { steps -= i; return false; }
+            steps -= length;
+            var hit = new Hit(dashFirst && start > 0 && key[start - 1] == '-' ? start - 1 : start, dashLast && end < key.Length && key[end] == '-' ? end + 1 : end);
+            if (!wanted(hit)) return false;
+            hits.Add(hit);
+            return true;
+        });
+        return hits;
+    }
+
+    /// <summary>A dash agrees with a dash; a hyphen before the end of a line agrees with anything, since nobody can tell what the word was.</summary>
+    private static bool Agree(Before a, Before b) => ((a | b) & Before.Break) != 0 || ((a ^ b) & Before.Dash) == 0;
+
+    /// <summary>Whether the quotation starts and ends where a word does, and does not cut a number.</summary>
+    private static bool Edges(string key, Before[] before, int start, int end, bool partsOfWords, bool dashFirst, bool dashLast)
+    {
+        if (dashFirst && (start == 0 || key[start - 1] != '-' && (before[start] & (Before.Dash | Before.Break)) == 0)) return false;
+        if (dashLast && (end == key.Length || key[end] != '-' && (before[end] & (Before.Dash | Before.Break)) == 0)) return false;
+        if (partsOfWords) return true;
+        if (start > 0 && !dashFirst)
+        {
+            var (last, first) = (key[start - 1], key[start]);
+            if (FoldedText.InWord(last) && FoldedText.InWord(first) && (before[start] & Before.Dash) == 0 && !Apart(before[start - 1], before[start], last, first)) return false;
+            if (char.IsAsciiDigit(first) && (last is '.' or ',' && start > 1 && char.IsAsciiDigit(key[start - 2]) || (before[start] & (Before.Minus | Before.Group)) != 0)) return false;
+        }
+        if (end < key.Length && !dashLast)
+        {
+            var (last, first) = (key[end - 1], key[end]);
+            if (FoldedText.InWord(last) && FoldedText.InWord(first) && (before[end] & Before.Dash) == 0 && !Apart(before[end - 1], before[end], last, first)) return false;
+            if (char.IsAsciiDigit(last) && end + 1 < key.Length && char.IsAsciiDigit(key[end + 1]) && (first is '.' or ',' || (before[end + 1] & Before.Group) != 0)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>The number of a footnote is apart from the word it stands at, but not from a number: art. 109² is not art. 109.</summary>
+    private static bool Apart(Before last, Before first, char a, char b) => ((last ^ first) & Before.Raised) != 0 && !(char.IsAsciiDigit(a) && char.IsAsciiDigit(b));
+
+    /// <summary>Where the character that starts here ends: a pair of surrogates and the accents that follow belong to it.</summary>
+    public static int EndOf(string text, int at)
+    {
+        var end = at + 1;
+        while (end < text.Length && (char.IsLowSurrogate(text[end]) || text[end] >= '\u0300' && char.GetUnicodeCategory(text[end]) == UnicodeCategory.NonSpacingMark)) end++;
+        return end;
+    }
+
+    /// <summary>Whether two texts are the same but for white space.</summary>
+    public static bool Same(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+    {
+        int i = 0, k = 0;
+        while (true)
+        {
+            int spacesA = i, spacesB = k;
+            while (i < a.Length && char.IsWhiteSpace(a[i])) i++;
+            while (k < b.Length && char.IsWhiteSpace(b[k])) k++;
+            if (i == a.Length || k == b.Length) return i == a.Length && k == b.Length;
+            if (i > spacesA != k > spacesB && spacesA > 0 && spacesB > 0 || a[i++] != b[k++]) return false;
+        }
+    }
+
+    /// <summary>The quotation without the marks of Markdown at the start of its lines and, when <paramref name="inside"/>, also within them; null when there are none.</summary>
+    public static string? WithoutMarkdown(string quote, bool inside)
+    {
+        if (!quote.AsSpan().ContainsAny("*`|~#>[<&\\-•_") && !quote.Contains('\n')) return null;
+        var to = new StringBuilder(quote.Length);
+        foreach (var line in quote.EnumerateLines())
+        {
+            var rest = line.Trim();
+            while (rest.StartsWith(">")) rest = rest[1..].TrimStart();
+            if (rest.StartsWith("#")) rest = rest.TrimStart('#').TrimStart();
+            else while (rest.Length > 1 && rest[0] is '-' or '*' or '+' or '•' && rest[1] == ' ') rest = rest[2..].TrimStart();
+            if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
+            if (!inside) to.Append(rest);
+            for (var i = 0; inside && i < rest.Length; i++)
+            {
+                var c = rest[i];
+                var next = i + 1 < rest.Length ? rest[i + 1] : '\0';
+                if (c is '*' or '`' || c == '~' && next == '~') { if (c == '~') i++; }
+                else if (c == '|') to.Append(' ');
+                else if (c == '\\' && char.IsAsciiLetterOrDigit(next) is false && next is > ' ' and < '\x7F') { to.Append(next); i++; }
+                else if (c == '&' && rest[i..].StartsWith("&lt;")) { to.Append('<'); i += 3; }
+                else if (c == '<' && Tag(rest[i..]) is var tag and > 0)
+                {
+                    if (rest[i..].StartsWith("<br")) to.Append(' ');
+                    i += tag - 1;
+                }
+                else if (c == ']' && next == '(' && rest[i..].IndexOf(')') is var close and > 0) i += close;
+                else if (c is not '[') to.Append(c);
+            }
+            to.Append('\n');
+        }
+        return to.ToString();
+    }
+
+    private static int Tag(ReadOnlySpan<char> text)
+    {
+        foreach (var tag in (ReadOnlySpan<string>)["<br>", "<sup>", "</sup>", "<sub>", "</sub>"])
+            if (text.StartsWith(tag)) return tag.Length;
+        return 0;
+    }
+}
