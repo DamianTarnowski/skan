@@ -56,7 +56,8 @@ internal static class LineBuilder
             LayoutLine? line = null;
             foreach (var word in row)
             {
-                if (line is null || word.Left - line.Right > Apart * Math.Max(word.Size, line.Size)) lines.Add(line = new());
+                // The text of an item of a list may stand far from its mark.
+                if (line is null || word.Left - line.Right > (line.Words.Count == 1 && Lists.IsMark(line.Words) ? 4 : Apart) * Math.Max(word.Size, line.Size)) lines.Add(line = new());
                 line.Add(word);
             }
         }

@@ -77,24 +77,36 @@ internal sealed class PageLayout(ReadContext context)
             }
             if (Headline(items) is { } head)
             {
-                Cut(items.GetRange(0, 0).Concat(items.Where(i => i.Box.Top < head)).ToList(), output, depth + 1);
+                Cut(items.FindAll(i => i.Box.Top < head), output, depth + 1);
                 Cut(items.FindAll(i => i.Box.Top >= head), output, depth + 1);
                 return;
             }
         }
-        foreach (var table in items.Where(i => i.Table is not null)) output.Add(new() { Table = table.Table, Bounds = table.Box });
-        var lines = items.Where(i => i.Line is not null).Select(i => i.Line!).OrderBy(l => l.Base).ThenBy(l => l.Left).ToList();
-        if (lines.Count == 0) return;
+        // Tables that no lane parts from the text next to them: the text above, the table, the text below.
+        foreach (var table in items.Where(i => i.Table is not null).OrderBy(i => i.Box.Top).ToList())
+        {
+            var middle = (table.Box.Top + table.Box.Bottom) / 2;
+            Lines(items.FindAll(i => i.Line is not null && (i.Box.Top + i.Box.Bottom) / 2 < middle), output);
+            output.Add(new() { Table = table.Table, Bounds = table.Box });
+            items = items.FindAll(i => i.Line is not null && (i.Box.Top + i.Box.Bottom) / 2 >= middle);
+        }
+        Lines(items.FindAll(i => i.Line is not null), output);
+    }
+
+    private void Lines(List<Item> items, List<Region> output)
+    {
+        if (items.Count == 0) return;
+        var lines = items.Select(i => i.Line!).OrderBy(l => l.Base).ThenBy(l => l.Left).ToList();
         // Pieces of one row that stand far apart but in no column are read together.
         for (var i = 1; i < lines.Count; i++)
         {
             if (Math.Abs(lines[i].Base - lines[i - 1].Base) >= 0.35 * _body) continue;
-            var joined = new LayoutLine();
+            var joined = new LayoutLine { IsSpread = true };
             foreach (var word in lines[i - 1].Words.Concat(lines[i].Words).OrderBy(w => w.Left)) joined.Add(word);
             lines[i - 1] = joined.Finish();
             lines.RemoveAt(i--);
         }
-        output.Add(new() { Lines = lines, Bounds = Around(items.Where(i => i.Line is not null)) });
+        output.Add(new() { Lines = lines, Bounds = Around(items) });
     }
 
     private static Bounds Around(IEnumerable<Item> items) => items.Select(i => i.Box).Aggregate((a, b) => a.Union(b));

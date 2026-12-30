@@ -57,13 +57,13 @@ internal sealed class Structure(ReadContext context)
     private void Measure(List<PageParts> pages)
     {
         var styles = new Dictionary<(double Size, bool Bold), int>();
-        foreach (var page in pages)
-            foreach (var region in page.Regions)
-                foreach (var line in region.Lines)
-                {
-                    context.Work(line.Words.Count);
-                    foreach (var word in line.Words) styles[(Rounded(word.Size), word.IsBold)] = styles.GetValueOrDefault((Rounded(word.Size), word.IsBold)) + word.Text.Length;
-                }
+        void Count(List<LayoutWord> words)
+        {
+            context.Work(words.Count);
+            foreach (var word in words) styles[(Rounded(word.Size), word.IsBold)] = styles.GetValueOrDefault((Rounded(word.Size), word.IsBold)) + word.Text.Length;
+        }
+        foreach (var page in pages) foreach (var region in page.Regions) foreach (var line in region.Lines) Count(line.Words);
+        if (styles.Values.Sum() < 200) foreach (var page in pages) foreach (var region in page.Regions) if (region.Table is not null) Count(region.Table.Words); // hardly anything but tables
         if (styles.Count == 0) return;
         var bySize = styles.GroupBy(s => s.Key.Size).OrderByDescending(g => g.Sum(s => s.Value)).ThenBy(g => g.Key).First();
         _body = Math.Max(1, bySize.Key);
@@ -159,7 +159,7 @@ internal sealed class Structure(ReadContext context)
     {
         var p = part[^1];
         var gap = line.Base - p.Base;
-        if (gap > step * 1.35 || gap < 0 || line.Angle != p.Angle || line.Role != p.Role) return true;
+        if (gap > step * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (Lists.Mark(line.Text, out _) > 0) return true;
         var isShort = p.Right < right - 3 * _body;

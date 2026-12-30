@@ -7,7 +7,7 @@ using Skan.Reading;
 
 // Reads every file of a folder and writes down what came out and how long it took, for the programs that compare it with the answers of others.
 //
-//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
+//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|hidden <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
 //
 // "words" writes the words of the pages, one in a line, with hidden text left in its place, which is how other readers give it; "md" and "text" write what a user gets.
 // Exceptions are not caught by the library here, so that each one is seen; --net turns that off.
@@ -38,7 +38,7 @@ if (mode == "profile")
 }
 var lines = new ConcurrentBag<string>();
 var all = Stopwatch.StartNew();
-var options = new ReadOptions { HiddenText = mode == "words" ? HiddenTextMode.Keep : HiddenTextMode.Separate, Words = mode == "words" };
+var options = new ReadOptions { HiddenText = mode == "words" && !args.Contains("--seen") ? HiddenTextMode.Keep : HiddenTextMode.Separate, Words = mode == "words" };
 Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture) }, file =>
 {
     if (all.Elapsed.TotalSeconds > seconds) return;
@@ -55,6 +55,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
             text = mode switch
             {
                 "words" when document.Pages.Count > 0 => string.Concat(document.Pages.SelectMany(p => p.Words).Select(w => w.Text + "\n")),
+                "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames") }),
                 _ => document.ToText(),
             };

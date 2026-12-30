@@ -102,7 +102,8 @@ internal sealed class PdfFont
             }
         }
         var flags = file.IntOf(descriptor?["Flags"]);
-        IsBold = Says("bold") || Says("black") || Says("heavy") || Says("demi") || (flags & 1 << 18) != 0 || file.NumberOf(descriptor?["FontWeight"]) >= 600;
+        IsBold = Says("bold") || Says("black") || Says("heavy") || Says("demi") || Says("cmbx") || Says("sfbx") || Says("cmssbx") || Name.EndsWith("-Medi", StringComparison.Ordinal) || Name.EndsWith("-MediItal", StringComparison.Ordinal) // the last ones as TeX and URW call them
+            || Name.EndsWith("-Bd", StringComparison.Ordinal) || (flags & 1 << 18) != 0 || file.NumberOf(descriptor?["FontWeight"]) >= 600;
         IsItalic = Says("ital") || Says("obli") || (flags & 64) != 0;
         IsMono = (flags & 1) != 0 || Says("cour") || Says("mono") || Says("consol");
         if (file.NumberOf(descriptor?["Ascent"]) / 1000 is >= 0.5 and <= 1.1 and var ascent) Ascent = ascent;

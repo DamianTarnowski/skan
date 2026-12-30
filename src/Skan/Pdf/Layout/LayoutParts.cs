@@ -41,6 +41,9 @@ internal sealed class LayoutLine
     public short Angle { get; private set; }
     public BlockRole Role { get; set; }
 
+    /// <summary>Whether it has a wide gap in it, as a title and its page number in a table of contents.</summary>
+    public bool IsSpread { get; set; }
+
     private string? _text;
 
     public string Text => _text ??= string.Concat(Words.Select((w, i) => i == 0 || w.IsJoined ? w.Text : " " + w.Text));
