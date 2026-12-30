@@ -1,0 +1,171 @@
+namespace Skan;
+
+/// <summary>A rectangle on a page as people see it (after rotation), in points (1/72 inch) from its upper left corner.</summary>
+public readonly record struct Bounds(double Left, double Top, double Right, double Bottom)
+{
+    /// <summary>Width.</summary>
+    public double Width => Right - Left;
+
+    /// <summary>Height.</summary>
+    public double Height => Bottom - Top;
+
+    /// <summary>The smallest rectangle that holds both.</summary>
+    public Bounds Union(Bounds other) => new(Math.Min(Left, other.Left), Math.Min(Top, other.Top), Math.Max(Right, other.Right), Math.Max(Bottom, other.Bottom));
+}
+
+/// <summary>What part of the document a block belongs to.</summary>
+public enum BlockRole
+{
+    /// <summary>The text itself.</summary>
+    Body,
+    /// <summary>Printed at the top of the pages, again and again.</summary>
+    PageHeader,
+    /// <summary>Printed at the bottom of the pages, such as the page number.</summary>
+    PageFooter,
+    /// <summary>A footnote or an endnote.</summary>
+    Footnote,
+    /// <summary>A comment somebody left beside the text.</summary>
+    Comment,
+    /// <summary>Notes of the speaker under a slide.</summary>
+    SpeakerNotes,
+}
+
+/// <summary>A piece of a document: <see cref="Heading"/>, <see cref="Paragraph"/>, <see cref="ListItem"/>, <see cref="Code"/>, <see cref="Table"/> or <see cref="Picture"/>.</summary>
+public abstract record Block
+{
+    private protected Block() { }
+
+    /// <summary>The page (slide, sheet) it is on, counted from 1; null in formats without pages, such as Word.</summary>
+    public int? Page { get; init; }
+
+    /// <summary>Where it is on the page; null when the format does not say.</summary>
+    public Bounds? Bounds { get; init; }
+
+    /// <summary>What it belongs to.</summary>
+    public BlockRole Role { get; init; }
+}
+
+/// <summary>A block made of text.</summary>
+/// <param name="Text">The text, without line breaks other than those the author made.</param>
+public abstract record TextBlock(string Text) : Block
+{
+    /// <summary>Parts of <see cref="Text"/> that look different or lead somewhere, in order, not overlapping.</summary>
+    public IReadOnlyList<TextSpan> Spans { get; init; } = [];
+}
+
+/// <summary>A heading.</summary>
+/// <param name="Text">The text.</param>
+/// <param name="Level">From 1, the title, to 6.</param>
+public sealed record Heading(string Text, int Level) : TextBlock(Text);
+
+/// <summary>A paragraph.</summary>
+/// <param name="Text">The text.</param>
+public sealed record Paragraph(string Text) : TextBlock(Text);
+
+/// <summary>An item of a list.</summary>
+/// <param name="Text">The text, without the mark in front.</param>
+public sealed record ListItem(string Text) : TextBlock(Text)
+{
+    /// <summary>How deep the list lies in other lists; 0 is the outermost.</summary>
+    public int Level { get; init; }
+
+    /// <summary>What stands in front of a numbered item, such as "1." or "b)"; null for a bullet.</summary>
+    public string? Marker { get; init; }
+}
+
+/// <summary>Text whose line breaks and spaces matter.</summary>
+/// <param name="Text">The text.</param>
+public sealed record Code(string Text) : TextBlock(Text);
+
+/// <summary>How a part of a text looks.</summary>
+[Flags]
+public enum TextStyle
+{
+    /// <summary>As the rest.</summary>
+    None = 0,
+    /// <summary>Bold.</summary>
+    Bold = 1,
+    /// <summary>Italic.</summary>
+    Italic = 2,
+    /// <summary>Crossed out.</summary>
+    Strikethrough = 4,
+    /// <summary>Raised, as the 2 in "art. 109²" or the number of a footnote. The outputs write digits as ², so 109² does not turn into 1092.</summary>
+    Superscript = 8,
+    /// <summary>Lowered, as in H₂O.</summary>
+    Subscript = 16,
+    /// <summary>Letters of one width, as in a program.</summary>
+    Code = 32,
+}
+
+/// <summary>A part of a text: from <paramref name="Start"/>, <paramref name="Length"/> characters (UTF-16).</summary>
+public readonly record struct TextSpan(int Start, int Length, TextStyle Style)
+{
+    /// <summary>Address it leads to. Only web and mail addresses are given; anything else in a file from a stranger is left out.</summary>
+    public string? Link { get; init; }
+}
+
+/// <summary>A table. Only cells that have something in them are listed, so a large sparse sheet stays small.</summary>
+/// <param name="RowCount">Number of rows.</param>
+/// <param name="ColumnCount">Number of columns.</param>
+/// <param name="Cells">The cells, row by row.</param>
+public sealed partial record Table(int RowCount, int ColumnCount, IReadOnlyList<TableCell> Cells) : Block
+{
+    /// <summary>Name of the sheet, or the caption.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>How many rows at the top are a header; 0 when the file does not say and it cannot be told.</summary>
+    public int HeaderRows { get; init; }
+
+    /// <summary>The last page, when the table goes on over several; otherwise null.</summary>
+    public int? LastPage { get; init; }
+}
+
+/// <summary>A cell of a table.</summary>
+/// <param name="Row">Its row, from 0.</param>
+/// <param name="Column">Its column, from 0.</param>
+/// <param name="Text">The text as a person sees it, so a number or a date comes in the format of the sheet.</param>
+public sealed record TableCell(int Row, int Column, string Text)
+{
+    /// <summary>How many rows it covers.</summary>
+    public int RowSpan { get; init; } = 1;
+
+    /// <summary>How many columns it covers.</summary>
+    public int ColumnSpan { get; init; } = 1;
+
+    /// <summary>The number behind the text, unrounded, when the cell of a sheet holds one.</summary>
+    public double? Number { get; init; }
+
+    /// <summary>The formula, when the cell of a sheet has one.</summary>
+    public string? Formula { get; init; }
+
+    /// <summary>Address in a sheet, such as "B7".</summary>
+    public string? Address { get; init; }
+
+    /// <summary>The page it is on, when the table goes over several.</summary>
+    public int? Page { get; init; }
+
+    /// <summary>Where it is on the page.</summary>
+    public Bounds? Bounds { get; init; }
+
+    /// <summary>Parts of the text that look different or lead somewhere.</summary>
+    public IReadOnlyList<TextSpan> Spans { get; init; } = [];
+}
+
+/// <summary>A picture.</summary>
+public sealed record Picture : Block
+{
+    /// <summary>What the author wrote for those who cannot see it.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Type of <see cref="Data"/>, such as "image/jpeg"; null when it is not known or the picture was not asked for.</summary>
+    public string? ContentType { get; init; }
+
+    /// <summary>The file of the picture, when <see cref="ReadOptions.PictureData"/> asked for it. It comes from the document as it was, so treat it as a file from a stranger.</summary>
+    public ReadOnlyMemory<byte> Data { get; init; }
+
+    /// <summary>Width in pixels, when known.</summary>
+    public int? PixelWidth { get; init; }
+
+    /// <summary>Height in pixels, when known.</summary>
+    public int? PixelHeight { get; init; }
+}

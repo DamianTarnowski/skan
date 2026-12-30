@@ -1,0 +1,58 @@
+using System.Text;
+using Skan.Output;
+
+namespace Skan;
+
+public sealed partial record Table
+{
+    /// <summary>The cell that covers this place, a merged one included; null when there is nothing.</summary>
+    public TableCell? this[int row, int column]
+    {
+        get
+        {
+            // The cells come row by row, so the search starts at the last one that is not after the place and goes back only as far as merged cells can reach.
+            int low = 0, high = Cells.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (Cells[middle] is var cell && (cell.Row < row || cell.Row == row && cell.Column <= column)) low = middle + 1; else high = middle;
+            }
+            for (var i = low - 1; i >= 0; i--)
+                if (Cells[i] is var cell && cell.Row + cell.RowSpan > row && cell.Column <= column && cell.Column + cell.ColumnSpan > column) return cell;
+            return null;
+        }
+    }
+
+    /// <summary>The table with <c>|</c> between columns.</summary>
+    public string ToMarkdown() => MarkdownWriter.Write([this], MarkdownOptions.Default).TrimEnd('\n');
+
+    /// <summary>The table as HTML, with merged cells kept.</summary>
+    public string ToHtml()
+    {
+        var to = new StringBuilder();
+        MarkdownWriter.Html(to, this);
+        return to.ToString();
+    }
+
+    /// <summary>
+    /// The table as CSV (RFC 4180). A text that a spreadsheet would run as a formula (it starts with =, +, -, @) gets an apostrophe in front, unless it is a number, because the
+    /// table comes from a file of a stranger.
+    /// </summary>
+    public string ToCsv(char separator = ',')
+    {
+        var to = new StringBuilder();
+        int row = 0, column = 0;
+        foreach (var cell in Cells)
+        {
+            for (; row < cell.Row; row++, column = 0) to.Append("\r\n");
+            for (; column < cell.Column; column++) to.Append(separator);
+            var text = cell.Text;
+            if (text.Length > 1 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' && cell.Number is null && !IsNumber(text)) text = "'" + text;
+            if (text.AsSpan().ContainsAny(separator, '"', '\n') || text.Contains('\r')) text = "\"" + text.Replace("\"", "\"\"") + "\"";
+            to.Append(text);
+        }
+        return to.ToString();
+    }
+
+    private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
+}

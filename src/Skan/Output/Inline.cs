@@ -1,0 +1,89 @@
+using System.Text;
+
+namespace Skan.Output;
+
+/// <summary>Writes a text with its spans.</summary>
+internal static class Inline
+{
+    private const string Raised = "⁰¹²³⁴⁵⁶⁷⁸⁹", Lowered = "₀₁₂₃₄₅₆₇₈₉";
+
+    /// <summary>The text as it stands, with digits that are raised or lowered written as such.</summary>
+    public static void Plain(StringBuilder to, string text, IReadOnlyList<TextSpan> spans)
+    {
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (!Fits(span, at, text)) continue;
+            to.Append(text, at, span.Start - at);
+            var part = text.AsSpan(span.Start, span.Length);
+            if (!Digits(to, part, span.Style)) to.Append(part);
+            at = span.Start + span.Length;
+        }
+        to.Append(text, at, text.Length - at);
+    }
+
+    public static void Markdown(StringBuilder to, string text, IReadOnlyList<TextSpan> spans, bool styles, bool cell = false)
+    {
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (!Fits(span, at, text)) continue;
+            Escaped(to, text.AsSpan(at, span.Start - at), cell);
+            Span(to, text.AsSpan(span.Start, span.Length), span, styles, cell);
+            at = span.Start + span.Length;
+        }
+        Escaped(to, text.AsSpan(at), cell);
+    }
+
+    private static bool Fits(TextSpan span, int at, string text) => span.Start >= at && span.Length > 0 && span.Length <= text.Length - span.Start;
+
+    private static void Span(StringBuilder to, ReadOnlySpan<char> text, TextSpan span, bool styles, bool cell)
+    {
+        // Marks must touch the letters: "** x**" is not bold.
+        var body = text.Trim();
+        if (body.IsEmpty) { to.Append(text); return; }
+        var lead = text.IndexOf(body[0]);
+        to.Append(text[..lead]);
+        var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
+        var link = styles ? span.Link : null;
+        if (link is not null) to.Append('[');
+        if (style.HasFlag(TextStyle.Code)) to.Append('`').Append(body).Append('`');
+        else
+        {
+            var marks = (style.HasFlag(TextStyle.Bold) ? "**" : "") + (style.HasFlag(TextStyle.Italic) ? "*" : "") + (style.HasFlag(TextStyle.Strikethrough) ? "~~" : "");
+            to.Append(marks);
+            if (!Digits(to, body, style))
+            {
+                var tag = style.HasFlag(TextStyle.Superscript) ? "sup" : style.HasFlag(TextStyle.Subscript) ? "sub" : null;
+                if (tag is not null) to.Append('<').Append(tag).Append('>');
+                Escaped(to, body, cell);
+                if (tag is not null) to.Append("</").Append(tag).Append('>');
+            }
+            for (var i = marks.Length - 1; i >= 0; i--) to.Append(marks[i]);
+        }
+        if (link is not null) to.Append("](").Append(link.Replace("(", "%28").Replace(")", "%29").Replace(" ", "%20").Replace("<", "%3C").Replace("|", "%7C")).Append(')');
+        to.Append(text[(lead + body.Length)..]);
+    }
+
+    private static bool Digits(StringBuilder to, ReadOnlySpan<char> text, TextStyle style)
+    {
+        if ((style & (TextStyle.Superscript | TextStyle.Subscript)) == 0 || text.IsEmpty || text.ContainsAnyExceptInRange('0', '9')) return false;
+        var digits = style.HasFlag(TextStyle.Superscript) ? Raised : Lowered;
+        foreach (var c in text) to.Append(digits[c - '0']);
+        return true;
+    }
+
+    /// <summary>Text that can neither start a tag of HTML nor end a cell.</summary>
+    private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '<' && i + 1 < text.Length && (char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?')) to.Append("&lt;");
+            else if (cell && c == '|') to.Append("\\|");
+            else if (c == '\n' && cell) to.Append("<br>");
+            else if (c == '\n') to.Append("  \n");
+            else if (c != '\r') to.Append(c);
+        }
+    }
+}

@@ -1,0 +1,167 @@
+namespace Skan;
+
+/// <summary>What the file says about itself. It may be wrong or missing.</summary>
+public sealed record DocumentInfo
+{
+    /// <summary>Title.</summary>
+    public string? Title { get; init; }
+    /// <summary>Author.</summary>
+    public string? Author { get; init; }
+    /// <summary>Subject or description.</summary>
+    public string? Subject { get; init; }
+    /// <summary>Keywords, as one text.</summary>
+    public string? Keywords { get; init; }
+    /// <summary>Language, such as "pl-PL".</summary>
+    public string? Language { get; init; }
+    /// <summary>Program that made the file.</summary>
+    public string? Producer { get; init; }
+    /// <summary>When it was made.</summary>
+    public DateTimeOffset? Created { get; init; }
+    /// <summary>When it was last changed.</summary>
+    public DateTimeOffset? Modified { get; init; }
+}
+
+/// <summary>The envelope of a mail.</summary>
+public sealed record MailInfo
+{
+    /// <summary>Subject.</summary>
+    public string? Subject { get; init; }
+    /// <summary>Who sent it, such as "Anna Nowak &lt;anna@example.com&gt;". Anyone can write anything here.</summary>
+    public string? From { get; init; }
+    /// <summary>To whom.</summary>
+    public string? To { get; init; }
+    /// <summary>Who got a copy.</summary>
+    public string? Cc { get; init; }
+    /// <summary>When it was sent, by the clock of the sender.</summary>
+    public DateTimeOffset? Date { get; init; }
+}
+
+/// <summary>What a page is made of.</summary>
+public enum PageContent
+{
+    /// <summary>Text, perhaps with pictures.</summary>
+    Text,
+    /// <summary>A picture of a page, with nothing to read but perhaps a stamp or a footer added later. It takes OCR or a vision model.</summary>
+    Scan,
+    /// <summary>A picture of a page with recognised text laid under it. How good the text is depends on the program that recognised it.</summary>
+    ScanWithText,
+    /// <summary>Text whose letters cannot be told: the file draws them, but does not say what they mean. It takes OCR or a vision model.</summary>
+    Unreadable,
+    /// <summary>Nothing, or only drawings.</summary>
+    Empty,
+}
+
+/// <summary>A page, a slide or a sheet.</summary>
+/// <param name="Number">Its number, from 1.</param>
+public sealed record DocumentPage(int Number)
+{
+    /// <summary>Name of the sheet, title of the slide, or the number printed on a page when it differs from <see cref="Number"/> ("iv").</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Width in points, as people see it (after rotation); 0 when the format does not say.</summary>
+    public double Width { get; init; }
+
+    /// <summary>Height in points.</summary>
+    public double Height { get; init; }
+
+    /// <summary>What it is made of.</summary>
+    public PageContent Content { get; init; }
+
+    /// <summary>Whether the page must be looked at, by OCR or a vision model, because its text is not in the file.</summary>
+    public bool NeedsOcr => Content is PageContent.Scan or PageContent.Unreadable;
+
+    /// <summary>The words with their places, in reading order. Only in a PDF, and only with <see cref="ReadOptions.Words"/>.</summary>
+    public IReadOnlyList<Word> Words { get; init; } = [];
+}
+
+/// <summary>A word on a page.</summary>
+/// <param name="Text">The word, with the punctuation that touches it.</param>
+/// <param name="Bounds">Where it is.</param>
+public readonly record struct Word(string Text, Bounds Bounds);
+
+/// <summary>Why a text cannot be seen.</summary>
+public enum HiddenReason
+{
+    /// <summary>Drawn as invisible.</summary>
+    Invisible,
+    /// <summary>Of the colour of what is behind it.</summary>
+    SameColour,
+    /// <summary>Too small for anyone to read.</summary>
+    TooSmall,
+    /// <summary>Outside the page.</summary>
+    OutsidePage,
+    /// <summary>Marked as hidden in the document: hidden text, a hidden row, sheet, slide or element of a web page.</summary>
+    Marked,
+}
+
+/// <summary>Text that is in the file but that a person looking at the document would not see.</summary>
+/// <param name="Text">The text.</param>
+/// <param name="Reason">Why it cannot be seen.</param>
+public sealed record HiddenText(string Text, HiddenReason Reason)
+{
+    /// <summary>The page it is on, when the format has pages.</summary>
+    public int? Page { get; init; }
+
+    /// <summary>Where it is on the page.</summary>
+    public Bounds? Bounds { get; init; }
+}
+
+/// <summary>What a <see cref="Warning"/> is about.</summary>
+public enum WarningKind
+{
+    /// <summary>Pages with no text in them that need OCR or a vision model.</summary>
+    NeedsOcr,
+    /// <summary>Letters that the file draws without saying what they mean are missing from the text.</summary>
+    UnreadableText,
+    /// <summary>A part of the file is damaged and missing from the text.</summary>
+    Damaged,
+    /// <summary>A part was left out because it is of a kind Skan does not read, or lies too deep.</summary>
+    LeftOut,
+    /// <summary>There is text people would not see. It may be meant to steer a language model.</summary>
+    HiddenText,
+}
+
+/// <summary>Something to know about the document that was read.</summary>
+/// <param name="Kind">What it is about, for the program.</param>
+/// <param name="Message">The same for the log and for a person. Holds nothing from the file.</param>
+public sealed record Warning(WarningKind Kind, string Message)
+{
+    /// <summary>The page, when it is about one.</summary>
+    public int? Page { get; init; }
+}
+
+/// <summary>A file inside a document.</summary>
+/// <param name="Name">Its name without any folders; never empty. Do not save under it without checking: it comes from a stranger.</param>
+/// <param name="Data">Its bytes; empty when it is a mail inside an Outlook mail, which is not kept as a file. <see cref="Read"/> works for both.</param>
+public sealed record Attachment(string Name, ReadOnlyMemory<byte> Data)
+{
+    // Names under which Factur-X, ZUGFeRD, XRechnung and Order-X keep the data of an invoice in its PDF.
+    private static readonly string[] Invoices = ["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml", "order-x.xml"];
+
+    /// <summary>Type the file claims to have.</summary>
+    public string? ContentType { get; init; }
+
+    /// <summary>Description.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>What it is to the document, in the words of PDF: "Alternative", "Source", "Data", "Supplement".</summary>
+    public string? Relationship { get; init; }
+
+    /// <summary>Whether it is shown inside the text of a mail rather than listed as an attachment.</summary>
+    public bool IsInline { get; init; }
+
+    /// <summary>Whether it holds the data of an electronic invoice (Factur-X, ZUGFeRD, XRechnung).</summary>
+    public bool IsElectronicInvoice => Invoices.Contains(Name, StringComparer.OrdinalIgnoreCase);
+
+    internal Document? Inner { get; init; }
+
+    /// <summary>
+    /// Reads the attachment as a document. Attachments may have attachments, so a program that follows them should stop at some depth: each call has the whole of <paramref name="limits"/> for itself.
+    /// </summary>
+    /// <inheritdoc cref="Document.Read" path="/exception"/>
+    public ReadResult Read(ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default) =>
+        Inner is not null ? new ReadResult.Done(Inner) : Document.Read(Data, (options ?? ReadOptions.Default) with { FileName = Name }, limits, cancellationToken);
+
+    /// <summary>Type and size, for the log. Holds nothing from the file.</summary>
+    public override string ToString() => $"attachment, {Data.Length} bytes";
+}
