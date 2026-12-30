@@ -73,7 +73,7 @@ internal sealed partial class HtmlPage
         {
             EndGroup(false);
             if (_name is { Length: 0 }) _name = null;
-            if (!HoldsData(blocks))
+            if (!HoldsData(blocks, context))
             {
                 if (_name is not null) blocks.Insert(start, new Paragraph(_name));
                 return;
@@ -119,12 +119,13 @@ internal sealed partial class HtmlPage
             return numbers;
         }
 
-        private bool HoldsData(List<Block> blocks)
+        private bool HoldsData(List<Block> blocks, ReadContext context)
         {
             int first = -1, firstRow = -1;
             bool columns = false, rows = false, header = false, rich = false, item = false, wordy = false;
             foreach (var cell in _cells)
             {
+                context.Work(1 + (cell.End - cell.Start) / 4); // tables in tables look at the same blocks again
                 var length = 0;
                 for (var i = cell.Start; i < cell.End; i++)
                 {

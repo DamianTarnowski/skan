@@ -1,8 +1,248 @@
+using System.Text;
 using Skan.Reading;
+using Skan.Web;
 
 namespace Skan.Mail;
 
+/// <summary>Reads a mail as it was sent: RFC 5322 with MIME (RFC 2045–2049).</summary>
 internal static class EmlReader
 {
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => throw ReadStopped.Unsupported("Not read yet.");
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => new EmlParts(context).Read(data);
+}
+
+/// <summary>Goes through the parts of one mail and sorts them into its text and its attachments.</summary>
+internal sealed class EmlParts(ReadContext context)
+{
+    private const int MostParts = 10_000, MostDepth = 32;
+
+    /// <summary>A part that people read. A mail often carries its text twice; then the plainer one is in <see cref="Otherwise"/>.</summary>
+    private sealed record Shown(string Text, bool Html)
+    {
+        public bool Flowed { get; init; }
+        public bool DeleteSpace { get; init; }
+        public List<Shown>? Otherwise { get; set; }
+    }
+
+    private readonly List<Attachment> _attachments = [];
+    private readonly Dictionary<string, int> _identified = new(StringComparer.Ordinal);
+    private int _parts;
+    private bool _hasText;
+
+    public Document Read(ReadOnlyMemory<byte> data)
+    {
+        var start = 0;
+        while (start < data.Length && data.Span[start] is (byte)'\r' or (byte)'\n' or (byte)' ' or 0xEF or 0xBB or 0xBF) start++;
+        data = data[start..];
+        var headers = MimeHeaders.Read(data.Span, context, out var body);
+        var shown = Part(headers, data[body..], 0, "text/plain", alternative: false);
+        var blocks = new List<Block>();
+        foreach (var part in shown) Add(part, blocks);
+        var mail = new MailInfo
+        {
+            Subject = headers.Text("subject"),
+            From = MailEnvelope.Addresses(headers["from"] ?? headers["sender"]),
+            To = MailEnvelope.Addresses(headers["to"]),
+            Cc = MailEnvelope.Addresses(headers["cc"]),
+            Date = MailEnvelope.Date(headers["date"]),
+        };
+        if (blocks.Count == 0 && _attachments.Count == 0 && mail == new MailInfo()) throw ReadStopped.Damaged("There is neither a header nor a text in the mail.");
+        return new Document
+        {
+            Format = DocumentFormat.Eml, Blocks = blocks, Mail = mail, Attachments = _attachments,
+            Info = new() { Title = mail.Subject, Created = mail.Date, Producer = headers.Text("x-mailer") ?? headers.Text("user-agent") },
+        };
+    }
+
+    private void Add(Shown part, List<Block> blocks)
+    {
+        if (!part.Html)
+        {
+            MailText.Read(part.Text, part.Flowed, part.DeleteSpace, blocks, context);
+            return;
+        }
+        var page = new HtmlPage(context, mail: true, Attached);
+        var read = page.Read(part.Text);
+        // Some programs send an empty page beside the real text.
+        if (part.Otherwise is { } otherwise && !read.Any(b => b is not Picture)) foreach (var other in otherwise) Add(other, blocks);
+        blocks.AddRange(read);
+    }
+
+    private (string? Type, ReadOnlyMemory<byte> Data) Attached(string identifier)
+    {
+        if (!_identified.TryGetValue(identifier, out var index)) return default;
+        var found = _attachments[index];
+        if (!found.IsInline) _attachments[index] = found with { IsInline = true };
+        return (found.ContentType, found.Data);
+    }
+
+    private List<Shown> Part(MimeHeaders headers, ReadOnlyMemory<byte> body, int depth, string otherwise, bool alternative)
+    {
+        if (++_parts > MostParts) throw new ReadStopped(ReadRejection.TooLarge, $"The mail has more than {MostParts} parts.");
+        context.Work(1 + body.Length / 256);
+        var (type, parameters) = headers.Structured("content-type");
+        if (!type.Contains('/')) type = type is "text" or "" ? otherwise : "application/octet-stream";
+        if (type.StartsWith("multipart/", StringComparison.Ordinal))
+        {
+            var boundary = parameters.GetValueOrDefault("boundary") is { Length: > 0 } named ? Encoding.UTF8.GetBytes(named) : Guess(body.Span);
+            if (depth == MostDepth) context.Warn(WarningKind.LeftOut, "Parts of the mail that lie too deep in other parts were left out.");
+            else if (boundary.Length > 0) return Multipart(type, body, boundary, depth);
+            if (depth == MostDepth) return [];
+            type = "text/plain";
+        }
+
+        var (disposition, more) = headers.Structured("content-disposition");
+        var name = Name(more.GetValueOrDefault("filename") ?? parameters.GetValueOrDefault("name"));
+        var readable = type is "text/plain" or "text/html" or "text/xhtml" or "application/xhtml+xml";
+        if (readable && (disposition == "attachment" ? name is null && depth == 0 : name is null || !_hasText && disposition != "inline"))
+        {
+            _hasText = true;
+            return Text(type, parameters, Decoded(headers, body), headers);
+        }
+        if (type == "text/x-amp-html" && alternative) return []; // the same text once more, for programs that run it
+        Attach(headers, type, parameters, disposition, name, body);
+        return [];
+    }
+
+    private List<Shown> Multipart(string type, ReadOnlyMemory<byte> body, byte[] boundary, int depth)
+    {
+        if (type == "multipart/encrypted") context.Warn(WarningKind.LeftOut, "The text of the mail is encrypted.");
+        var alternative = type == "multipart/alternative";
+        var otherwise = type == "multipart/digest" ? "message/rfc822" : "text/plain";
+        var all = new List<Shown>();
+        List<Shown>? page = null, plain = null;
+        foreach (var part in Split(body, boundary))
+        {
+            var headers = MimeHeaders.Read(part.Span, context, out var start);
+            var before = _hasText;
+            var shown = Part(headers, part[start..], depth + 1, otherwise, alternative);
+            if (!alternative) { all.AddRange(shown); continue; }
+            _hasText = before; // each choice may be the text
+            if (shown.Exists(s => s.Html)) page = shown; else if (shown.Count > 0) plain = shown;
+        }
+        if (!alternative) return all;
+        _hasText |= page is not null || plain is not null;
+        // The page is what people see in their mail program, and it has the tables.
+        if (page is not null) page.Find(s => s.Html)!.Otherwise ??= plain;
+        return page ?? plain ?? [];
+    }
+
+    private List<Shown> Text(string type, Dictionary<string, string> parameters, ReadOnlyMemory<byte> bytes, MimeHeaders headers)
+    {
+        var charset = parameters.GetValueOrDefault("charset");
+        if (Charsets.Get(charset) is null) charset = context.Options.Charset;
+        var html = type != "text/plain" || headers["content-type"] is null && bytes.Span.TrimStart(" \t\r\n"u8).StartsWith("<html"u8);
+        if (html) return [new(HtmlReader.Decode(bytes.Span, charset), true)];
+        var text = Charsets.Decode(bytes.Span, charset);
+        if (text.Contains("begin ", StringComparison.Ordinal)) text = WithoutUu(text);
+        return [new(text, false) { Flowed = Is("format", "flowed"), DeleteSpace = Is("delsp", "yes") }];
+
+        bool Is(string name, string value) => parameters.TryGetValue(name, out var found) && found.Equals(value, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Takes out files that old programs wrote straight into the text, between "begin 644 name" and "end".</summary>
+    private string WithoutUu(string text)
+    {
+        var to = new StringBuilder();
+        var kept = 0;
+        for (var at = 0; text.IndexOf("begin ", at, StringComparison.Ordinal) is >= 0 and var begin; at = begin + 6)
+        {
+            context.Work();
+            if (begin > 0 && text[begin - 1] != '\n') continue;
+            var line = text.IndexOf('\n', begin);
+            if (line < 0) break;
+            var head = text.AsSpan(begin + 6, line - begin - 6).TrimEnd();
+            var space = head.IndexOf(' ');
+            if (space is not (3 or 4) || head[..space].ContainsAnyExceptInRange('0', '7')) continue;
+            var end = text.IndexOf("\nend", line, StringComparison.Ordinal);
+            if (end < 0) break;
+            _attachments.Add(new(Name(head[(space + 1)..].ToString()) ?? Named("application/octet-stream"), MimeText.FromUu(Encoding.UTF8.GetBytes(text, line + 1, end - line))));
+            to.Append(text, kept, begin - kept);
+            kept = begin = end + 4;
+            begin -= 6;
+        }
+        return kept == 0 ? text : to.Append(text, kept, text.Length - kept).ToString();
+    }
+
+    private void Attach(MimeHeaders headers, string type, Dictionary<string, string> parameters, string disposition, string? name, ReadOnlyMemory<byte> body)
+    {
+        var data = Decoded(headers, body);
+        if (data.IsEmpty && name is null) return;
+        if (type is "message/rfc822" or "message/global")
+        {
+            name ??= Name(MimeHeaders.Read(data.Span, context, out _).Text("subject")) ?? Named(type);
+            if (!name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)) name += ".eml"; // the name decides how it is read later
+        }
+        if (type is "application/pkcs7-mime" or "application/x-pkcs7-mime")
+            context.Warn(WarningKind.LeftOut, parameters.GetValueOrDefault("smime-type")?.StartsWith("signed", StringComparison.OrdinalIgnoreCase) == true ? "The text of the mail is packed inside its signature." : "The text of the mail is encrypted.");
+        if (headers["content-id"] is { } identifier) _identified.TryAdd(identifier.Trim().Trim('<', '>'), _attachments.Count);
+        _attachments.Add(new(name ?? Named(type), data) { ContentType = type, Description = headers.Text("content-description"), IsInline = disposition == "inline" });
+    }
+
+    private ReadOnlyMemory<byte> Decoded(MimeHeaders headers, ReadOnlyMemory<byte> body)
+    {
+        context.Unpacked(body.Length);
+        return headers["content-transfer-encoding"]?.Trim().TrimEnd(';').ToLowerInvariant() switch
+        {
+            "base64" => MimeText.FromBase64(body.Span),
+            "quoted-printable" => MimeText.FromQuoted(body.Span),
+            "x-uuencode" or "uuencode" or "x-uue" => MimeText.FromUu(body.Span),
+            _ => body.ToArray(), // a copy, because the memory of the file belongs to the caller
+        };
+    }
+
+    /// <summary>The parts between the lines of the boundary.</summary>
+    private static IEnumerable<ReadOnlyMemory<byte>> Split(ReadOnlyMemory<byte> body, byte[] boundary)
+    {
+        var at = Find(body.Span, boundary, 0, out var after, out var last);
+        while (at >= 0 && !last)
+        {
+            var from = after;
+            at = Find(body.Span, boundary, from, out after, out last);
+            var end = at < 0 ? body.Length : at;
+            // The end of the line in front of the boundary belongs to the boundary.
+            if (at >= 0 && end > from && body.Span[end - 1] == '\n') end--;
+            if (at >= 0 && end > from && body.Span[end - 1] == '\r') end--;
+            if (end > from) yield return body[from..end];
+        }
+    }
+
+    private static int Find(ReadOnlySpan<byte> body, ReadOnlySpan<byte> boundary, int from, out int after, out bool last)
+    {
+        (after, last) = (body.Length, false);
+        while (from < body.Length)
+        {
+            var next = body[from..].IndexOf(boundary);
+            if (next < 0) return -1;
+            var at = from + next;
+            from = at + boundary.Length;
+            if (at < 2 || body[at - 1] != '-' || body[at - 2] != '-' || at > 2 && body[at - 3] != '\n') continue;
+            var rest = body[from..];
+            last = rest.StartsWith("--"u8);
+            var end = rest.IndexOf((byte)'\n');
+            // Another boundary may begin with this one.
+            if (!last && !(end < 0 ? rest : rest[..end]).Trim(" \t\r"u8).IsEmpty) continue;
+            after = end < 0 ? body.Length : from + end + 1;
+            return at - 2;
+        }
+        return -1;
+    }
+
+    /// <summary>The boundary of parts whose header forgot to name it: the first line that begins like one.</summary>
+    private static byte[] Guess(ReadOnlySpan<byte> body)
+    {
+        for (var at = 0; at < body.Length;)
+        {
+            var rest = body[at..];
+            var end = rest.IndexOf((byte)'\n');
+            var line = (end < 0 ? rest : rest[..end]).TrimEnd(" \t\r"u8);
+            if (line.Length is > 4 and < 200 && line.StartsWith("--"u8)) return line[2..].ToArray();
+            if (end < 0) break;
+            at += end + 1;
+        }
+        return [];
+    }
+
+    private static string? Name(string? raw) => raw is null ? null : FileNames.Clean(MimeText.Words(raw));
+
+    private string Named(string type) => FileNames.For(type, _attachments.Count + 1);
 }

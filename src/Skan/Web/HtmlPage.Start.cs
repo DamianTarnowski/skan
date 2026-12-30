@@ -207,7 +207,7 @@ internal sealed partial class HtmlPage
         }
         if (description is not null) _context.Characters(description.Length);
         var picture = new Picture { Description = description, PixelWidth = width > 1 ? width : null, PixelHeight = height > 1 ? height : null };
-        if (_context.Options.PictureData && token[HtmlAttribute.Src]?.Trim() is { Length: > 5 } source) picture = WithData(picture, source);
+        if (token.Raw(HtmlAttribute.Src).Length > 5) picture = WithData(picture, token[HtmlAttribute.Src]!.Trim());
         _pictures.Add(picture);
     }
 
@@ -216,10 +216,10 @@ internal sealed partial class HtmlPage
         if (source.StartsWith("cid:", StringComparison.OrdinalIgnoreCase) && _attached is not null)
         {
             var (type, data) = _attached(Uri.UnescapeDataString(source[4..]));
-            return data.IsEmpty ? picture : picture with { ContentType = type, Data = data };
+            return data.IsEmpty || !_context.Options.PictureData ? picture : picture with { ContentType = type, Data = data };
         }
-        if (!source.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || source.IndexOf(',') is < 0 and var comma) return picture;
-        comma = source.IndexOf(',');
+        var comma = source.IndexOf(',');
+        if (!_context.Options.PictureData || comma < 5 || !source.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return picture;
         var head = source.AsSpan(5, comma - 5);
         if (!head.EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) return picture;
         _context.Unpacked(source.Length);
