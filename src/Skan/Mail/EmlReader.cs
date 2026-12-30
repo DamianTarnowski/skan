@@ -77,7 +77,7 @@ internal sealed class EmlParts(ReadContext context)
 
     private List<Shown> Part(MimeHeaders headers, ReadOnlyMemory<byte> body, int depth, string otherwise, bool alternative)
     {
-        if (++_parts > MostParts) throw new ReadStopped(ReadRejection.TooLarge, $"The mail has more than {MostParts} parts.");
+        if (++_parts > MostParts) throw TooMany();
         context.Work(1 + body.Length / 256);
         var (type, parameters) = headers.Structured("content-type");
         if (!type.Contains('/')) type = type is "text" or "" ? otherwise : "application/octet-stream";
@@ -103,6 +103,8 @@ internal sealed class EmlParts(ReadContext context)
         return [];
     }
 
+    private static ReadStopped TooMany() => new(ReadRejection.TooLarge, $"The mail has more than {MostParts} parts.");
+
     private List<Shown> Multipart(string type, ReadOnlyMemory<byte> body, byte[] boundary, int depth)
     {
         if (type == "multipart/encrypted") context.Warn(WarningKind.LeftOut, "The text of the mail is encrypted.");
@@ -110,6 +112,7 @@ internal sealed class EmlParts(ReadContext context)
         var otherwise = type == "multipart/digest" ? "message/rfc822" : "text/plain";
         var all = new List<Shown>();
         List<Shown>? page = null, plain = null;
+        if (Find(body.Span, boundary, 0, out _, out _) < 0) return body.Span.Trim(" \t\r\n"u8).IsEmpty ? [] : Text("text/plain", [], body, new()); // the parts are not there, but something is
         foreach (var part in Split(body, boundary))
         {
             var headers = MimeHeaders.Read(part.Span, context, out var start);
@@ -174,6 +177,7 @@ internal sealed class EmlParts(ReadContext context)
             if (space is not (3 or 4) || head[..space].ContainsAnyExceptInRange('0', '7')) continue;
             var end = text.IndexOf("\nend", line, StringComparison.Ordinal);
             if (end < 0) break;
+            if (++_parts > MostParts) throw TooMany();
             _attachments.Add(new(Name(head[(space + 1)..].ToString()) ?? Named("application/octet-stream"), MimeText.FromUu(Encoding.UTF8.GetBytes(text, line + 1, end - line))));
             to.Append(text, kept, begin - kept);
             kept = begin = end + 4;
@@ -255,7 +259,7 @@ internal sealed class EmlParts(ReadContext context)
             var rest = body[at..];
             var end = rest.IndexOf((byte)'\n');
             var line = (end < 0 ? rest : rest[..end]).TrimEnd(" \t\r"u8);
-            if (line.Length is > 4 and < 200 && line.StartsWith("--"u8)) return line[2..].ToArray();
+            if (line.Length is > 2 and < 200 && line.StartsWith("--"u8)) return line[2..].ToArray();
             if (end < 0) break;
             at += end + 1;
         }

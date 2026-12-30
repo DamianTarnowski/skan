@@ -13,7 +13,7 @@ internal sealed class MimeHeaders
 
     private const int MostParameters = 200, LongestValue = 1 << 20;
 
-    private readonly string?[] _values = new string?[Wanted.Length];
+    private readonly StringBuilder?[] _values = new StringBuilder?[Wanted.Length];
 
     /// <summary>Reads headers and says where the body begins.</summary>
     public static MimeHeaders Read(ReadOnlySpan<byte> part, ReadContext context, out int body)
@@ -75,14 +75,14 @@ internal sealed class MimeHeaders
         {
             // Letters outside ASCII are not allowed here and come all the same, in UTF-8 or in the code page of the sender.
             var text = Charsets.Decode(value.ToArray()).Trim();
-            if (_values[index] is null) _values[index] = text;
-            else if (index is 2 or 3 && _values[index]!.Length < LongestValue) _values[index] += ", " + text; // two lists of recipients are one
+            if (_values[index] is not { } known) _values[index] = new(text);
+            else if (index is 2 or 3 && known.Length < LongestValue) known.Append(", ").Append(text); // two lists of recipients are one
         }
         value.Clear();
     }
 
     /// <summary>A header as it is written, or null.</summary>
-    public string? this[string name] => _values[Array.IndexOf(Wanted, name)];
+    public string? this[string name] => _values[Array.IndexOf(Wanted, name)]?.ToString();
 
     /// <summary>A header for people: encoded words read, white space folded.</summary>
     public string? Text(string name) => this[name] is { } raw && Fold(MimeText.Words(raw)) is { Length: > 0 } text ? text : null;

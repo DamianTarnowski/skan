@@ -78,7 +78,7 @@ public class EmlTests
 
     [Fact]
     public void Quoted_history_stands_apart_from_new_text() =>
-        Assert.Equal("Thanks!\n\nOn Tue, 29 Dec 2026 at 10:00, Jan Nowak  \n<jan@example.com> wrote:\n\n\\> When will it be?  \n> Today?\n\n\\> > Old.\n\nTomorrow.\n\n--  \nAnna", Markdown("""
+        Assert.Equal("Thanks!\n\nOn Tue, 29 Dec 2026 at 10:00, Jan Nowak  \n&lt;jan@example.com> wrote:\n\n\\> When will it be?  \n> Today?\n\n\\> > Old.\n\nTomorrow.\n\n\\--  \nAnna", Markdown("""
             Subject: x
 
             Thanks!

@@ -15,22 +15,22 @@ internal static class MsgReader
     {
         var file = new CompoundFile(data, context);
         var names = new MsgNames(file, file.Children(file.Root).Find(e => e.IsStorage && e.Name.StartsWith("__nameid", StringComparison.OrdinalIgnoreCase)) ?? file.Root with { Child = 0 }, context);
-        return Message(new(file, names, []), file.Root, 32, null, 0, context, context);
+        return Message(new(file, names, []), file.Root, 32, null, 0, context);
     }
 
     // Each folder is read once, however many attachments point at it.
     private sealed record Whole(CompoundFile File, MsgNames Names, HashSet<int> Seen);
 
-    private static Document Message(Whole whole, CompoundEntry folder, int header, Encoding? outer, int depth, ReadContext context, ReadContext top)
+    private static Document Message(Whole whole, CompoundEntry folder, int header, Encoding? outer, int depth, ReadContext context)
     {
         whole.Seen.Add(folder.Id);
-        var message = new MsgProperties(whole.File, folder, header, top);
+        var message = new MsgProperties(whole.File, folder, header, context);
         var old = message.Old = Old(message) ?? outer ?? message.Old;
         List<string> to = [], copies = [];
         foreach (var child in message.Folders("__recip_version1.0_"))
         {
             if (!whole.Seen.Add(child.Id)) continue;
-            var recipient = new MsgProperties(whole.File, child, 8, top) { Old = old };
+            var recipient = new MsgProperties(whole.File, child, 8, context) { Old = old };
             if (MailEnvelope.Address(recipient.String(0x3001) ?? recipient.String(0x5FF6), recipient.String(0x39FE) ?? Internet(recipient.String(0x3003))) is not { } address) continue;
             // Those who got the mail without the others knowing it are in no header, so they are not given here either.
             if (recipient.Int(0x0C15) is { } kind && kind != 1) { if (kind == 2) copies.Add(address); } else to.Add(address);
@@ -41,9 +41,9 @@ internal static class MsgReader
         foreach (var child in message.Folders("__attach_version1.0_"))
         {
             if (!whole.Seen.Add(child.Id)) continue;
-            var attachment = new MsgProperties(whole.File, child, 8, top) { Old = old };
+            var attachment = new MsgProperties(whole.File, child, 8, context) { Old = old };
             if (attachment.String(0x3712) is { } identifier) identified.TryAdd(identifier.Trim('<', '>'), attachments.Count);
-            if (Read(whole, attachment, old, attachments.Count + 1, depth, context, top) is { } read) attachments.Add(read);
+            if (Read(whole, attachment, old, attachments.Count + 1, depth, context) is { } read) attachments.Add(read);
         }
 
         var blocks = Details(message, whole.Names);
@@ -64,7 +64,7 @@ internal static class MsgReader
         return new Document { Format = DocumentFormat.Msg, Blocks = blocks, Mail = mail, Attachments = attachments, Info = new() { Title = mail.Subject, Created = mail.Date } };
     }
 
-    private static Attachment? Read(Whole whole, MsgProperties attachment, Encoding old, int number, int depth, ReadContext context, ReadContext top)
+    private static Attachment? Read(Whole whole, MsgProperties attachment, Encoding old, int number, int depth, ReadContext context)
     {
         var name = FileNames.Clean(attachment.String(0x3707) ?? attachment.String(0x3704) ?? attachment.String(0x3001));
         var type = attachment.String(0x370E)?.Trim();
@@ -81,8 +81,11 @@ internal static class MsgReader
                 context.Warn(WarningKind.LeftOut, "Mails that lie too deep in other mails were left out.");
                 return null;
             }
-            var own = context.ForInner();
-            var document = Message(whole, inner, 24, old, depth + 1, own, top) with { Warnings = own.Warnings, Hidden = own.Hidden };
+            // The limits are shared, so mails in mails cost no more than one mail. Warnings stay with the outer mail as well: it is the whole file they are about.
+            int warnings = context.Warnings.Count, hidden = context.Hidden.Count;
+            var document = Message(whole, inner, 24, old, depth + 1, context);
+            document = document with { Warnings = context.Warnings[warnings..], Hidden = context.Hidden[hidden..] };
+            context.Hidden.RemoveRange(hidden, context.Hidden.Count - hidden);
             return new(name ?? FileNames.Clean(document.Mail?.Subject) ?? FileNames.For("application/vnd.ms-outlook", number), default) { ContentType = "application/vnd.ms-outlook", Inner = document, IsInline = inline };
         }
         var data = attachment.Binary(0x3701);
