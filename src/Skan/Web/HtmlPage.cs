@@ -1,0 +1,347 @@
+using System.Globalization;
+using System.Text;
+using Skan.Reading;
+
+namespace Skan.Web;
+
+/// <summary>
+/// Turns a page into blocks in one pass, with only the open elements kept: missing and stray end tags are treated as a browser treats them, tables that only lay out the page are taken apart,
+/// and text that a browser would not show is set aside.
+/// </summary>
+internal sealed partial class HtmlPage
+{
+    // Browsers stop nesting at the same depth.
+    private const int MostOpen = 512;
+    private const int LongestItem = 2_000, LongestMenuEntry = 80, LongestBase = 2_048;
+
+    private readonly ReadContext _context;
+    private readonly bool _mail, _keep;
+    private readonly Func<string, (string? Type, ReadOnlyMemory<byte> Data)>? _attached;
+    private readonly HtmlStyleSheet _sheet = new();
+    private readonly Element[] _open = new Element[MostOpen + 1];
+    private readonly int[] _counts = new int[(int)HtmlTag.Xmp + 1];
+    private readonly Stack<List> _lists = new();
+    private readonly Stack<Grid> _grids = new();
+    private readonly List<Block> _blocks = [];
+    private readonly List<Picture> _pictures = [];
+    private readonly InlineText _text = new(), _hidden = new();
+    private char[] _decoded = new char[256];
+    private HiddenReason _hiddenReason;
+    private int _count, _tooDeep;
+    private State _state;
+    private string? _mark;
+    private Uri? _base;
+
+    private struct Element
+    {
+        public HtmlTag Tag;
+        public uint Name;
+        public HtmlLook Look;
+        public TextStyle Own;
+        public HiddenReason? Muted;
+        public string? Link;
+        public bool Menu, Block, Dead, Leads;
+        public State Before;
+    }
+
+    /// <summary>What the next text will be: a heading, or the first text of an item of a list.</summary>
+    private struct State
+    {
+        public int Heading, Level, Lists;
+        public bool Item;
+        public string? Marker;
+    }
+
+    private sealed class List
+    {
+        public bool Ordered;
+        public int Next = 1;
+        public char Kind = '1';
+    }
+
+    /// <param name="context">Limits and findings.</param>
+    /// <param name="mail">Whether the page is the text of a mail: mail programs run no scripts.</param>
+    /// <param name="attached">Finds a picture that came with the mail by its identifier.</param>
+    public HtmlPage(ReadContext context, bool mail = false, Func<string, (string?, ReadOnlyMemory<byte>)>? attached = null) =>
+        (_context, _mail, _attached, _keep) = (context, mail, attached, context.KeepHidden);
+
+    public DocumentInfo Info { get; private set; } = new();
+
+    /// <summary>Whether there is something only a page can say: a table, a heading, a list, a link.</summary>
+    public bool HasStructure => _blocks.Exists(b => b is Table or Heading or ListItem or TextBlock { Spans.Count: > 0 });
+
+    public IReadOnlyList<Block> Read(string html)
+    {
+        ReadStyles(html);
+        _open[_count++] = new() { Look = HtmlLook.Start(!_sheet.Incomplete), Block = true };
+        var tokens = new HtmlTokens(html, _context);
+        while (true)
+        {
+            switch (tokens.Next())
+            {
+                case HtmlToken.Text: Text(tokens.Span); break;
+                case HtmlToken.Open: Start(tokens); break;
+                case HtmlToken.Close: End(tokens); break;
+                default:
+                    while (_count > 1) Pop();
+                    Flush();
+                    FlushMark();
+                    FlushHidden();
+                    if (tokens.BrokenOff) _context.Warn(WarningKind.Damaged, "The page breaks off inside a tag or a comment; what follows it is missing.");
+                    return _blocks;
+            }
+        }
+    }
+
+    // Rules may stand after the elements they are about, so they are read first.
+    private void ReadStyles(ReadOnlySpan<char> html)
+    {
+        var scriptless = false;
+        while (html.IndexOf("<style", StringComparison.OrdinalIgnoreCase) is >= 0 and var start)
+        {
+            // A style for browsers without scripts: only the last mark before it matters.
+            if (html[..start].LastIndexOf("noscript", StringComparison.OrdinalIgnoreCase) is > 0 and var mark) scriptless = html[mark - 1] == '<';
+            html = html[start..];
+            var open = html.IndexOf('>');
+            if (open < 0) return;
+            var media = html[..open].Contains("media", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("screen", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("all", StringComparison.OrdinalIgnoreCase);
+            html = html[(open + 1)..];
+            var end = html.IndexOf("</style", StringComparison.OrdinalIgnoreCase);
+            if (end < 0) end = html.Length;
+            if (!media && !(scriptless && !_mail)) _sheet.Read(html[..end], _context);
+            html = html[end..];
+        }
+    }
+
+    private void Text(ReadOnlySpan<char> text)
+    {
+        if (text.Contains('&'))
+        {
+            if (_decoded.Length < text.Length) _decoded = new char[Math.Max(text.Length, _decoded.Length * 2)];
+            text = _decoded.AsSpan(0, HtmlEntities.Decode(text, _decoded));
+        }
+        ref var top = ref _open[_count - 1];
+        var reason = top.Muted ?? top.Look.Hidden;
+        if (top.Menu && reason is null && !((_counts[(int)HtmlTag.A] > 0 || _counts[(int)HtmlTag.Button] > 0) && text.Length <= LongestMenuEntry)) reason = HiddenReason.Marked;
+        if (reason is { } why)
+        {
+            Hide(text, why);
+            if (!_keep) return;
+        }
+        else if (!_hidden.IsEmpty && !text.IsWhiteSpace()) FlushHidden();
+
+        var style = _state.Heading > 0 ? top.Look.Text & ~TextStyle.Bold : top.Look.Text;
+        if (_counts[(int)HtmlTag.Pre] > 0) _text.Verbatim(_text.IsEmpty ? text.TrimStart("\r\n") : text); // empty lines at the start are not the author's
+        else if (top.Look.KeepsLines) Lines(text, style, top.Link, top.Look.KeepsSpaces);
+        else _text.Append(text, style, top.Link);
+    }
+
+    /// <summary>Text whose line breaks are shown although it is no <c>pre</c>.</summary>
+    private void Lines(ReadOnlySpan<char> text, TextStyle style, string? link, bool spaces)
+    {
+        while (true)
+        {
+            var end = text.IndexOf('\n');
+            var line = end < 0 ? text : text[..end].TrimEnd('\r');
+            if (spaces) _text.Verbatim(line, style, link); else _text.Append(line, style, link);
+            if (end < 0) return;
+            NewLine();
+            text = text[(end + 1)..];
+        }
+    }
+
+    private void Hide(ReadOnlySpan<char> text, HiddenReason reason)
+    {
+        if (reason != _hiddenReason) FlushHidden();
+        _hiddenReason = reason;
+        _hidden.Append(text);
+    }
+
+    private void FlushHidden()
+    {
+        if (_hidden.IsEmpty) return;
+        var (text, _) = _hidden.Take();
+        _context.Characters(text.Length);
+        // Mails fill the space after a preview line with characters that have no shape; they are not a text.
+        foreach (var c in text)
+            if (char.IsLetterOrDigit(c)) { _context.Hide(text, _hiddenReason); return; }
+    }
+
+    private void NewLine()
+    {
+        if (_state.Heading > 0) _text.Space();
+        else if (_text.Line() && !_state.Item) Flush();
+    }
+
+    /// <summary>The edge of a block: what comes next stands on a line of its own.</summary>
+    private void Break()
+    {
+        if (!_hidden.IsEmpty) _hidden.Line();
+        if (_text.IsEmpty && _pictures.Count == 0) return;
+        if (_state.Heading > 0) _text.Space();
+        else if (_state.Item && _text.Length < LongestItem) _text.Line();
+        else Flush();
+    }
+
+    private void Flush(bool code = false)
+    {
+        if (!_text.IsEmpty)
+        {
+            var (text, spans) = _text.Take(code);
+            if (code ? !string.IsNullOrWhiteSpace(text) : text.Length > 0) Add(text, spans, code);
+        }
+        if (_pictures.Count == 0) return;
+        _blocks.AddRange(_pictures);
+        _pictures.Clear();
+    }
+
+    private void Add(string text, IReadOnlyList<TextSpan> spans, bool code)
+    {
+        _context.Characters(text.Length);
+        if (code)
+        {
+            FlushMark();
+            _blocks.Add(new Code(text));
+        }
+        else if (_state.Heading > 0 && IsMark(text))
+        {
+            // "§ 2." is a heading, but a bare "2." or "a)" set as one, as on pages with acts of law, is the mark of the text after it.
+            if (_mark?.Length > 40) FlushMark();
+            _mark = _mark is null ? text : _mark + " " + text;
+        }
+        else if (_state.Heading > 0)
+        {
+            FlushMark();
+            if (_state is { Item: true, Marker: { } number })
+            {
+                text = number + " " + text;
+                if (spans.Count > 0) spans = [.. spans.Select(s => s with { Start = s.Start + number.Length + 1 })];
+            }
+            _state.Item = false;
+            _blocks.Add(new Heading(text, _state.Heading) { Spans = spans });
+        }
+        else if (_state.Item || _mark is not null)
+        {
+            _blocks.Add(new ListItem(text) { Spans = spans, Level = _state.Level, Marker = _state is { Item: true, Marker: { } number } ? number : _mark });
+            _state.Item = false;
+            _mark = null;
+        }
+        else _blocks.Add(new Paragraph(text) { Spans = spans });
+    }
+
+    /// <summary>A mark after which no text came.</summary>
+    private void FlushMark()
+    {
+        if (_mark is null) return;
+        _blocks.Add(new Paragraph(_mark));
+        _mark = null;
+    }
+
+    private static bool IsMark(string text)
+    {
+        if (text.Length is < 2 or > 7 || text[^1] is not ('.' or ')')) return false;
+        var body = text.AsSpan(text[0] == '(' ? 1 : 0)[..^1];
+        var digits = body.IndexOfAnyExceptInRange('0', '9') is >= 0 and var n ? n : body.Length;
+        if (digits > 3 || body.Length - digits > 3 || body[digits..].ContainsAnyExceptInRange('a', 'z')) return false;
+        return digits > 0 || body.Length > 0 && text[^1] == ')';
+    }
+
+    private void End(HtmlTokens token)
+    {
+        var tag = token.Tag;
+        if (_tooDeep > 0) { _tooDeep--; return; } // it was left out when it began
+        if (tag == HtmlTag.Br) { NewLine(); return; }
+        if (tag is HtmlTag.Html or HtmlTag.Body or HtmlTag.Head) return; // what comes after them still belongs to the page
+        var heading = tag is >= HtmlTag.H1 and <= HtmlTag.H6;
+        if (!heading && _counts[(int)tag] == 0)
+        {
+            if (tag == HtmlTag.P) Break();
+            return;
+        }
+        var traits = HtmlTags.Traits(tag);
+        var name = tag == HtmlTag.Other ? Hash(token.Span) : 0;
+        var tabular = tag == HtmlTag.Table || traits.HasFlag(HtmlTraits.Tabular);
+        var blocks = false;
+        for (var i = _count - 1; i > 0; i--)
+        {
+            ref var element = ref _open[i];
+            if (element.Dead) continue;
+            if (element.Tag == tag && element.Name == name || heading && element.Tag is >= HtmlTag.H1 and <= HtmlTag.H6)
+            {
+                if (blocks && traits.HasFlag(HtmlTraits.Formatting)) Kill(i);
+                else while (_count > i) Pop();
+                return;
+            }
+            if (element.Tag == HtmlTag.Table || !tabular && element.Tag is HtmlTag.Td or HtmlTag.Th or HtmlTag.Caption) return;
+            blocks |= element.Block;
+        }
+        _context.Work(_count / 8);
+    }
+
+    /// <summary>Ends an element of the look, such as <c>b</c>, although blocks opened inside it go on.</summary>
+    private void Kill(int index)
+    {
+        ref var dead = ref _open[index];
+        dead.Dead = true;
+        _counts[(int)dead.Tag]--;
+        for (var i = index; i < _count; i++)
+        {
+            _open[i].Look.Text &= ~dead.Own;
+            if (dead.Link is not null && ReferenceEquals(_open[i].Link, dead.Link)) _open[i].Link = null;
+        }
+    }
+
+    private void Pop()
+    {
+        ref var element = ref _open[--_count];
+        if (element.Dead) return;
+        _counts[(int)element.Tag]--;
+        if (element.Muted is not null && !_keep) return;
+        switch (element.Tag)
+        {
+            case HtmlTag.Pre:
+                Flush(code: true);
+                break;
+            case >= HtmlTag.H1 and <= HtmlTag.H6:
+                Flush();
+                _state.Heading = element.Before.Heading;
+                break;
+            case HtmlTag.Li:
+                Flush();
+                _state = element.Before;
+                break;
+            case HtmlTag.Ul or HtmlTag.Ol:
+                Flush();
+                _lists.Pop();
+                break;
+            case HtmlTag.Td or HtmlTag.Th:
+                Flush();
+                FlushMark();
+                _grids.Peek().EndCell(_blocks.Count);
+                _state = element.Before;
+                break;
+            case HtmlTag.Thead or HtmlTag.Tbody or HtmlTag.Tfoot:
+                _grids.Peek().EndGroup(element.Tag == HtmlTag.Thead);
+                break;
+            case HtmlTag.Caption:
+                Flush();
+                _grids.Peek().EndCaption(_blocks);
+                break;
+            case HtmlTag.Table:
+                Flush();
+                FlushMark();
+                _grids.Pop().Finish(_blocks, _context);
+                break;
+            default:
+                if (element.Block) Break();
+                break;
+        }
+    }
+
+    private static uint Hash(ReadOnlySpan<char> name)
+    {
+        var hash = 2166136261;
+        foreach (var c in name) hash = (hash ^ char.ToLowerInvariant(c)) * 16777619;
+        return hash | 1;
+    }
+}
