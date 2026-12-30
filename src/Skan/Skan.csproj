@@ -9,6 +9,8 @@
     <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <EmbeddedResource Include="Pdf/Data/*" LogicalName="%(Filename)" />
     <InternalsVisibleTo Include="Skan.Tests" />
+    <InternalsVisibleTo Include="Skan.Corpus" />
   </ItemGroup>
 </Project>

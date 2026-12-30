@@ -1,8 +1,74 @@
+using System.Text;
+using Skan.Pdf.Layout;
 using Skan.Reading;
 
 namespace Skan.Pdf;
 
+/// <summary>Reads PDF (ISO 32000).</summary>
 internal static class PdfReader
 {
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => throw ReadStopped.Unsupported("Not read yet.");
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context)
+    {
+        var file = new PdfFile(data, context);
+        var pages = file.Pages();
+        context.Pages(pages.Count);
+        if (pages.Count == 0) throw ReadStopped.Damaged("The PDF has no pages that can be read.");
+        if (file.IsRepaired) context.Warn(WarningKind.Damaged, "The PDF is damaged. What could be found was read.");
+        var reader = new PageReader(file, context);
+        var layout = new PageLayout(context);
+        var parts = new List<PageParts>();
+        var output = new List<DocumentPage>();
+        for (var number = 1; number <= pages.Count; number++)
+        {
+            if (!context.Options.Wants(number)) continue;
+            var drawing = reader.Read(pages[number - 1]);
+            var isRecognised = HiddenGlyphs.Mark(drawing, context);
+            var frame = Frame.Of(drawing);
+            var words = WordBuilder.Words(drawing, frame.Turn, g => context.KeepHidden || g.Hidden is null);
+            context.Work(words.Count);
+            foreach (var word in words) Link(word, frame, drawing);
+            Hide(drawing, number, context);
+            var content = ContentOf(drawing, words, isRecognised);
+            output.Add(new(number)
+            {
+                Width = drawing.Width, Height = drawing.Height, Content = content,
+                Words = context.Options.Words ? words.ConvertAll(w => new Word(w.Text, frame.Out(w.Bounds))) : [],
+            });
+            if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
+            else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
+            else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
+            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), []));
+        }
+        return new()
+        {
+            Format = DocumentFormat.Pdf, PageCount = pages.Count, Pages = output, Blocks = new Structure(context).Blocks(parts), Hidden = context.Hidden, Warnings = context.Warnings,
+        };
+    }
+
+    private static void Link(LayoutWord word, Frame frame, PageDrawing page)
+    {
+        if (page.Links.Count == 0) return;
+        var place = frame.Out(word.Bounds);
+        double x = (place.Left + place.Right) / 2, y = (place.Top + place.Bottom) / 2;
+        foreach (var link in page.Links) if (x >= link.Bounds.Left && x <= link.Bounds.Right && y >= link.Bounds.Top && y <= link.Bounds.Bottom) word.Link = link.Address;
+    }
+
+    private static PageContent ContentOf(PageDrawing page, List<LayoutWord> words, bool isRecognised)
+    {
+        var letters = words.Sum(w => w.Text.Length);
+        var covered = page.Pictures.Count == 0 ? 0 : page.Pictures.Max(p => Math.Max(0, Math.Min(page.Width, p.Bounds.Right) - Math.Max(0, p.Bounds.Left)) * Math.Max(0, Math.Min(page.Height, p.Bounds.Bottom) - Math.Max(0, p.Bounds.Top))) / Math.Max(1, page.Width * page.Height);
+        if (page.Unreadable > 20 && page.Unreadable > letters) return PageContent.Unreadable;
+        if (isRecognised && covered > 0.5) return PageContent.ScanWithText;
+        if (covered > 0.6 && letters < 60) return PageContent.Scan;
+        return letters > 0 ? PageContent.Text : page.Pictures.Count > 0 ? PageContent.Scan : PageContent.Empty;
+    }
+
+    private static void Hide(PageDrawing page, int number, ReadContext context)
+    {
+        foreach (var reason in page.Glyphs.Where(g => g.Hidden is not null).Select(g => g.Hidden!.Value).Distinct().Order().ToList())
+        {
+            var words = WordBuilder.Words(page, 0, g => g.Hidden == reason);
+            foreach (var line in LineBuilder.Lines(words, context)) context.Hide(line.Text, reason, number, line.Bounds);
+        }
+    }
 }

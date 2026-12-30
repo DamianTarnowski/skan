@@ -67,7 +67,7 @@ public sealed record ReadLimits
         DocumentFormat.Html, DocumentFormat.Csv, DocumentFormat.Eml, DocumentFormat.Msg, DocumentFormat.Text,
     ];
 
-    /// <summary>The defaults: a file of 100 MB, 5,000 pages, 256 MB unpacked, 20 million characters, every format.</summary>
+    /// <summary>The defaults: a file of 100 MB, 5,000 pages, 512 MB unpacked, 20 million characters, every format.</summary>
     public static ReadLimits Default { get; } = new();
 
     /// <summary>Largest accepted file.</summary>
@@ -76,8 +76,9 @@ public sealed record ReadLimits
     /// <summary>Most pages, slides or sheets that are read.</summary>
     public int MaxPages { get; init; } = 5_000;
 
-    /// <summary>Most bytes that everything packed in the file may take when unpacked. This is what stops a "bomb": a small file that unpacks to gigabytes.</summary>
-    public long MaxUnpackedBytes { get; init; } = 256L * 1024 * 1024;
+    /// <summary>Most bytes that everything packed in the file may take when unpacked. This is what stops a "bomb": a small file
+    /// that unpacks to gigabytes. They are never in memory together; one part alone may take a quarter of it.</summary>
+    public long MaxUnpackedBytes { get; init; } = 512L * 1024 * 1024;
 
     /// <summary>Most characters of the text.</summary>
     public int MaxCharacters { get; init; } = 20_000_000;
