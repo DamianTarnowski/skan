@@ -11,25 +11,46 @@ internal sealed class CMap
     private readonly List<(int Bytes, uint Low, uint High)> _spaces = [];
     private readonly Dictionary<uint, string> _text = [];
     private readonly Dictionary<uint, int> _cids = [];
+    // Ranges stay ranges: many a font says "0 to 65535" and a page uses ten of them.
     private readonly List<(uint Low, uint High, int Cid)> _ranges = [];
+    private readonly List<(uint Low, uint High, byte[] First)> _textRanges = [];
 
-    public bool HasText => _text.Count > 0;
+    public bool HasText => _text.Count + _textRanges.Count > 0;
     public bool HasSpaces => _spaces.Count > 0;
     public bool IsVertical { get; private set; }
 
-    public string? Text(uint code) => _text.GetValueOrDefault(code);
+    public string? Text(uint code)
+    {
+        if (_text.TryGetValue(code, out var text)) return text;
+        var (low, high, first) = Last(_textRanges, code, r => r.Low);
+        if (first is null || code > high) return null;
+        var bytes = (byte[])first.Clone();
+        var add = code - low;
+        for (var k = bytes.Length - 1; k >= 0 && add > 0; k--, add >>= 8)
+        {
+            add += bytes[k];
+            bytes[k] = (byte)add;
+        }
+        return Characters(bytes);
+    }
 
     public int Cid(uint code)
     {
         if (_cids.TryGetValue(code, out var cid)) return cid;
-        int low = 0, high = _ranges.Count;
+        if (Last(_ranges, code, r => r.Low) is var range && range.High >= code && range.Low <= code && _ranges.Count > 0) return range.Cid + (int)(code - range.Low);
+        return _cids.Count + _ranges.Count == 0 ? (int)code : 0;
+    }
+
+    /// <summary>The last of the sorted ranges that does not start after the code.</summary>
+    private static T? Last<T>(List<T> ranges, uint code, Func<T, uint> start)
+    {
+        int low = 0, high = ranges.Count;
         while (low < high)
         {
             var middle = (low + high) / 2;
-            if (_ranges[middle].Low <= code) low = middle + 1; else high = middle;
+            if (start(ranges[middle]) <= code) low = middle + 1; else high = middle;
         }
-        if (low > 0 && _ranges[low - 1] is var range && code <= range.High) return range.Cid + (int)(code - range.Low);
-        return _cids.Count + _ranges.Count == 0 ? (int)code : 0;
+        return low > 0 ? ranges[low - 1] : default;
     }
 
     /// <summary>How many bytes the next code takes: every byte must lie between those of one of the ranges.</summary>
@@ -77,7 +98,7 @@ internal sealed class CMap
                     break;
                 case "endbfrange":
                     for (var i = 0; i + 2 < operands.Count; i += 3)
-                        if (operands[i] is byte[] low && operands[i + 1] is byte[] high) map.AddRange(Code(low), Code(high), operands[i + 2], context);
+                        if (operands[i] is byte[] low && operands[i + 1] is byte[] high) map.AddRange(Code(low), Code(high), operands[i + 2]);
                     break;
                 case "endcidchar":
                     for (var i = 0; i + 1 < operands.Count; i += 2)
@@ -94,26 +115,20 @@ internal sealed class CMap
             operands.Clear();
         }
         map._ranges.Sort((a, b) => a.Low.CompareTo(b.Low));
+        map._textRanges.Sort((a, b) => a.Low.CompareTo(b.Low));
         return map;
     }
 
-    private void AddRange(uint low, uint high, object? to, ReadContext context)
+    private void AddRange(uint low, uint high, object? to)
     {
         if (high < low) return;
-        var count = (int)Math.Min(high - low, 65535) + 1;
         if (to is List<object?> list)
         {
-            for (var i = 0; i < count && i < list.Count; i++) if (list[i] is byte[] one) _text[low + (uint)i] = Characters(one);
+            for (var i = 0; i < list.Count && i <= high - low; i++) if (list[i] is byte[] one) _text[low + (uint)i] = Characters(one);
         }
         else if (to is byte[] { Length: > 0 } first)
         {
-            context.Work(count);
-            var bytes = (byte[])first.Clone();
-            for (var i = 0; i < count; i++)
-            {
-                _text[low + (uint)i] = Characters(bytes);
-                for (var k = bytes.Length - 1; k >= 0 && ++bytes[k] == 0; k--) { }
-            }
+            if (low == high) _text[low] = Characters(first); else _textRanges.Add((low, high, first));
         }
     }
 

@@ -433,5 +433,5 @@ internal sealed class PdfFile
     }
 }
 
-/// <summary>A page with everything it inherits. <paramref name="Box"/> is its visible part, <paramref name="Turns"/> how many quarters it is turned clockwise.</summary>
-internal sealed record PdfPage(Dict Dict, Dict Resources, double[] Box, int Turns, int Number);
+/// <summary>A page with everything it inherits. <paramref name="Box"/> is its visible part, <paramref name="Turns"/> how many quarters it is turned clockwise, <paramref name="Object"/> the number of its object.</summary>
+internal sealed record PdfPage(Dict Dict, Dict Resources, double[] Box, int Turns, int Object);

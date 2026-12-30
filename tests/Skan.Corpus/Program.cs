@@ -18,6 +18,24 @@ Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
 Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
+if (mode == "profile")
+{
+    // Where the time and the memory of one PDF go: reads its pages one by one.
+    var bytes = File.ReadAllBytes(input);
+    for (var page = 1; page <= int.Parse(Value("--pages", "5000"), CultureInfo.InvariantCulture); page++)
+    {
+        var (before, clock) = (GC.GetTotalAllocatedBytes(), Stopwatch.StartNew());
+        if (Document.Read(bytes, new() { FirstPage = args.Contains("--from-start") ? 1 : page, LastPage = page }) is not ReadResult.Done { Document: var one } || page > one.PageCount) break;
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{clock.Elapsed.TotalMilliseconds,9:F1} ms {(GC.GetTotalAllocatedBytes() - before) / 1024,9} kB  page {page}: {one.Pages.Sum(p => p.Words.Count)} words, {one.Blocks.Count} blocks"));
+    }
+    foreach (var whole in (ReadOptions[])[new(), new() { Words = false }, new() { HiddenText = HiddenTextMode.Keep }])
+    {
+        var (before, clock) = (GC.GetTotalAllocatedBytes(), Stopwatch.StartNew());
+        var result = Document.Read(bytes, whole);
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{clock.Elapsed.TotalMilliseconds,9:F1} ms {(GC.GetTotalAllocatedBytes() - before) / 1024,9} kB  whole, words {whole.Words}, hidden {whole.HiddenText}: {(result as ReadResult.Done)?.Document.PageCount} pages, {(result as ReadResult.Done)?.Document.Hidden.Sum(h => h.Text.Length)} hidden characters"));
+    }
+    return;
+}
 var lines = new ConcurrentBag<string>();
 var all = Stopwatch.StartNew();
 var options = new ReadOptions { HiddenText = mode == "words" ? HiddenTextMode.Keep : HiddenTextMode.Separate, Words = mode == "words" };

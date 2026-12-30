@@ -34,7 +34,7 @@ internal sealed class PdfFont
     private readonly Encoding? _codePage;
     private readonly GlyphNames.Cids? _collection;
     private readonly ReadOnlyMemory<byte> _glyphOfCid;
-    private readonly Func<int, string?>? _program; // what a glyph of the embedded font draws, by its number
+    private readonly Lazy<Func<int, string?>?> _program = new((Func<int, string?>?)null); // what a glyph of the embedded font draws, by its number
 
     /// <summary>How the codes of a composite font are cut out of a string.</summary>
     private enum Codes { Simple, TwoBytes, Unicode, CodePage, Map }
@@ -53,7 +53,11 @@ internal sealed class PdfFont
     public double Ascent { get; } = 0.8;
     public double Descent { get; } = 0.2;
 
-    public PdfFont(PdfFile file, Dict font, ReadContext context)
+    /// <param name="file">The file.</param>
+    /// <param name="font">The font.</param>
+    /// <param name="programs">Embedded fonts that were read already: files often have a font of their own for each page around the same letters.</param>
+    /// <param name="context">What is left to spend.</param>
+    public PdfFont(PdfFile file, Dict font, Dictionary<PdfStream, Func<int, string?>?> programs, ReadContext context)
     {
         (_file, _context) = (file, context);
         context.Work(100);
@@ -83,7 +87,7 @@ internal sealed class PdfFont
             }
             ReadWidths(inner?["W"]);
             if (file.Get(inner?["CIDToGIDMap"]) is PdfStream glyphs) _glyphOfCid = file.Data(glyphs);
-            if (_toUnicode is not { HasText: true }) _program = Program(descriptor);
+            _program = new(() => Program(descriptor, programs), LazyThreadSafetyMode.None);
         }
         else
         {
@@ -140,10 +144,10 @@ internal sealed class PdfFont
         if (text is null && _codes == Codes.Unicode) text = Known(Encoding.BigEndianUnicode.GetString(bytes));
         if (text is null && _codePage is not null) text = Known(_codePage.GetString(bytes));
         text ??= Known(_collection?.Text(cid));
-        if (text is null && _program is not null)
+        if (text is null && _program.Value is { } program)
         {
             var map = _glyphOfCid.Span;
-            text = Known(_program(map.IsEmpty ? cid : cid >= 0 && cid * 2L + 1 < map.Length ? map[cid * 2] << 8 | map[cid * 2 + 1] : 0));
+            text = Known(program(map.IsEmpty ? cid : cid >= 0 && cid * 2L + 1 < map.Length ? map[cid * 2] << 8 | map[cid * 2 + 1] : 0));
         }
         var width = _codes is Codes.CodePage or Codes.Unicode && !_widths.ContainsKey(cid) && bytes.Length == 1 ? 0.5 : _widths.GetValueOrDefault(cid, _defaultWidth);
         return new(text, width, bytes.Length == 1 && code == 32);
@@ -192,18 +196,16 @@ internal sealed class PdfFont
     }
 
     /// <summary>What the glyphs of the embedded font draw, by number.</summary>
-    private Func<int, string?>? Program(Dict? descriptor)
+    private Func<int, string?>? Program(Dict? descriptor, Dictionary<PdfStream, Func<int, string?>?> known)
     {
-        if (_file.Get(descriptor?["FontFile2"]) is PdfStream file) return new TrueTypeFont(_file.Data(file), _context).Text;
-        if (_file.Get(descriptor?["FontFile3"]) is not PdfStream file3) return null;
-        var data = _file.Data(file3);
-        if (data.Span.StartsWith("OTTO"u8))
-        {
-            var font = new TrueTypeFont(data, _context);
-            return font.Text;
-        }
-        var cff = new CffFont(data, _context);
-        return cff.IsCid ? null : glyph => cff.NameOf(glyph) is { } name ? GlyphNames.Text(name) : null;
+        var isTrueType = _file.Get(descriptor?["FontFile2"]) is PdfStream;
+        if (_file.Get(descriptor?[isTrueType ? "FontFile2" : "FontFile3"]) is not PdfStream file) return null;
+        if (known.TryGetValue(file, out var there)) return there;
+        var data = _file.Data(file);
+        Func<int, string?>? read = null;
+        if (isTrueType || data.Span.StartsWith("OTTO"u8)) read = new TrueTypeFont(data, _context).Text;
+        else if (new CffFont(data, _context) is { IsCid: false } cff) read = glyph => cff.NameOf(glyph) is { } name ? GlyphNames.Text(name) : null;
+        return known[file] = read;
     }
 
     private FontChar[] Simple(Dict font, string? type, Dict? descriptor)
@@ -256,6 +258,7 @@ internal sealed class PdfFont
     {
         var strange = new List<(int Code, string Name)>();
         int code = 0, known = 0;
+        var isDingbats = Name.Contains("Dingbats", StringComparison.OrdinalIgnoreCase);
         _context.Work(differences.Count);
         foreach (var item in differences)
         {
@@ -265,15 +268,20 @@ internal sealed class PdfFont
             {
                 if (code is >= 0 and < 256)
                 {
-                    text[code] = GlyphNames.Text(glyph.Value);
+                    // Dingbats are called a1 to a206, and so are the letters of many a font made by TeX, where the number is that of the character.
+                    var isNumbered = !isDingbats && GlyphNames.IsNumbered(glyph.Value);
+                    text[code] = isNumbered ? null : GlyphNames.Text(glyph.Value);
                     if (text[code] is not null) known++;
                     else if (glyph.Value != ".notdef") strange.Add((code, glyph.Value));
                 }
                 code++;
             }
         }
-        if (known > strange.Count / 8) return; // a few letters without a name do not make the rest numbers
-        foreach (var (at, name) in strange) text[at] = GlyphNames.Numbered(name);
+        if (strange.Count == 0 || known > strange.Count / 8 && !strange.Exists(s => GlyphNames.IsNumbered(s.Name))) return; // a few letters without a name do not make the rest numbers
+        int tens = strange.Count(s => GlyphNames.Number(s.Name, false) == s.Code), sixteens = strange.Count(s => GlyphNames.Number(s.Name, true) == s.Code);
+        var isHex = sixteens > tens || tens == 0 && strange.Exists(s => GlyphNames.Number(s.Name, false) < 0 && GlyphNames.Number(s.Name, true) >= 0);
+        var areDingbats = !IsType3 && tens * 2 < strange.Count && sixteens * 2 < strange.Count;
+        foreach (var (at, name) in strange) text[at] = (areDingbats ? GlyphNames.Text(name) : null) ?? GlyphNames.Numbered(GlyphNames.Number(name, isHex));
     }
 
     /// <summary>ZapfDingbats: most of its codes follow the Dingbats block of Unicode, which was made from it.</summary>

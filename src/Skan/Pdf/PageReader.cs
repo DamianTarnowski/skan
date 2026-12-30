@@ -25,6 +25,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     }
 
     private readonly Dictionary<Dict, PdfFont> _fonts = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<PdfStream, Func<int, string?>?> _programs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<PdfStream, ArraySegment<byte>> _formContents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<PdfStream> _open = new(ReferenceEqualityComparer.Instance);
     private readonly List<(double X, double Y, bool IsMove, bool IsCurve)> _path = [];
@@ -336,7 +337,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     private PdfFont? FontOf(Dict? font)
     {
         if (font is null) return null;
-        if (!_fonts.TryGetValue(font, out var known)) _fonts[font] = known = new(file, font, context);
+        if (!_fonts.TryGetValue(font, out var known)) _fonts[font] = known = new(file, font, _programs, context);
         return known;
     }
 

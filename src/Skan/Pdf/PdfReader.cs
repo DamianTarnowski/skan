@@ -18,26 +18,26 @@ internal static class PdfReader
         var layout = new PageLayout(context);
         var parts = new List<PageParts>();
         var output = new List<DocumentPage>();
-        foreach (var page in pages)
+        for (var number = 1; number <= pages.Count; number++)
         {
-            if (!context.Options.Wants(page.Number)) continue;
-            var drawing = reader.Read(page);
+            if (!context.Options.Wants(number)) continue;
+            var drawing = reader.Read(pages[number - 1]);
             var isRecognised = HiddenGlyphs.Mark(drawing, context);
             var frame = Frame.Of(drawing);
             var words = WordBuilder.Words(drawing, frame.Turn, g => context.KeepHidden || g.Hidden is null);
             context.Work(words.Count);
             foreach (var word in words) Link(word, frame, drawing);
-            Hide(drawing, page.Number, context);
+            Hide(drawing, number, context);
             var content = ContentOf(drawing, words, isRecognised);
-            output.Add(new(page.Number)
+            output.Add(new(number)
             {
                 Width = drawing.Width, Height = drawing.Height, Content = content,
                 Words = context.Options.Words ? words.ConvertAll(w => new Word(w.Text, frame.Out(w.Bounds))) : [],
             });
-            if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", page.Number);
-            else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", page.Number);
-            else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", page.Number);
-            parts.Add(new(page.Number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), []));
+            if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
+            else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
+            else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
+            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), []));
         }
         return new()
         {

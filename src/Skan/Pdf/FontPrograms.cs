@@ -197,7 +197,8 @@ internal sealed class TrueTypeFont
     private const string MacNamesFrom226 = "ŁłŠšŽž¦ÐðÝýÞþ−×¹²³½¼¾₣ĞğİŞşĆćČčđ";
 
     private readonly FontBytes _d;
-    private readonly Dictionary<int, string> _text = [], _names = [];
+    private readonly Dictionary<int, int> _characters = []; // by glyph; numbers instead of strings, because a font may have 60 thousand and a page use ten
+    private readonly Dictionary<int, string> _names = [];
     private readonly Dictionary<int, int> _symbols = []; // glyphs of codes, for a font of signs
 
     public TrueTypeFont(ReadOnlyMemory<byte> font, ReadContext context)
@@ -215,7 +216,7 @@ internal sealed class TrueTypeFont
     }
 
     /// <summary>What a glyph draws.</summary>
-    public string? Text(int glyph) => _text.GetValueOrDefault(glyph) ?? _names.GetValueOrDefault(glyph);
+    public string? Text(int glyph) => _characters.TryGetValue(glyph, out var code) ? char.ConvertFromUtf32(code) : _names.GetValueOrDefault(glyph);
 
     /// <summary>What the glyph of a code draws in a font whose codes are its own.</summary>
     public string? TextOfCode(int code) => _symbols.TryGetValue(code, out var glyph) || _symbols.TryGetValue(code + 0xF000, out glyph) ? Text(glyph) : null;
@@ -234,7 +235,7 @@ internal sealed class TrueTypeFont
         }
         if (best > 0)
             foreach (var (code, glyph) in Pairs(best, context))
-                if (code is > 32 and < 0x110000 and not (>= 0xD800 and < 0xF900)) _text.TryAdd(glyph, char.ConvertFromUtf32(code));
+                if (code is > 32 and < 0x110000 and not (>= 0xD800 and < 0xF900)) _characters.TryAdd(glyph, code);
         if (symbols > 0)
             foreach (var (code, glyph) in Pairs(symbols, context)) _symbols.TryAdd(code, glyph);
     }

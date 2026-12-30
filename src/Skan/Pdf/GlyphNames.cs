@@ -100,16 +100,19 @@ internal static class GlyphNames
         return null;
     }
 
-    /// <summary>
-    /// Names that only number the glyphs, such as a65 or C65. Where all the names of a font are like that, the numbers are usually those of the characters.
-    /// </summary>
-    public static string? Numbered(string name)
+    /// <summary>Whether a name only numbers a glyph, such as a65, C65 or G41.</summary>
+    public static bool IsNumbered(string name) => Number(name, false) >= 0 || name.Length == 3 && Number(name, true) >= 0;
+
+    /// <summary>The number in such a name, or -1.</summary>
+    public static int Number(string name, bool isHex)
     {
         var letters = 0;
-        while (letters < name.Length && char.IsAsciiLetter(name[letters])) letters++;
-        if (letters is 0 or > 2 || name.Length - letters is 0 or > 3 || !byte.TryParse(name.AsSpan(letters), NumberStyles.None, CultureInfo.InvariantCulture, out var code)) return null;
-        return code < 32 ? Tex[code] : Win[code];
+        while (letters < name.Length && letters < 2 && char.IsAsciiLetter(name[letters]) && (letters == 0 || !isHex)) letters++;
+        return letters > 0 && name.Length - letters is 1 or 2 or 3 && int.TryParse(name.AsSpan(letters), isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number < 256 ? number : -1;
     }
+
+    /// <summary>What a glyph draws that only has a number: where all the names of a font are like that, the numbers are usually those of the characters.</summary>
+    public static string? Numbered(int code) => code < 0 ? null : code < 32 ? Tex[code] : Win[code];
 
     /// <summary>Fonts of signs keep them at private code points that mean nothing without the font. The common ones are given characters of their own.</summary>
     public static string? Private(char c, string font)
