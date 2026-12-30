@@ -11,7 +11,7 @@ internal sealed class XlsxReader
     private const int LastColumn = 16_384, LastRow = 1_048_576, MostMerged = 100_000;
 
     /// <summary>What a cell costs of the work a document may take: many times what its XML does, because it stays in memory.</summary>
-    private const int CellWork = 20;
+    private const int CellWork = 40;
 
     private readonly Package _package;
     private readonly ReadContext _context;
@@ -26,16 +26,18 @@ internal sealed class XlsxReader
 
     private sealed record SheetName(string Name, bool Hidden, string? Relation);
 
-    private XlsxReader(ReadOnlyMemory<byte> data, ReadContext context)
+    private XlsxReader(Package package, string main, ReadContext context)
     {
         _context = context;
-        _package = Package.Open(data, context);
+        _package = package;
         _embedded = new(_package, context);
-        _main = _package.MainPart("xl/workbook.xml");
+        _main = main;
         _relations = _package.Relations(_main);
     }
 
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => new XlsxReader(data, context).Read();
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => OfficeFile.Read(data, context, DocumentFormat.Xlsx);
+
+    public static Document Read(Package package, string main, ReadContext context) => new XlsxReader(package, main, context).Read();
 
     private Document Read()
     {

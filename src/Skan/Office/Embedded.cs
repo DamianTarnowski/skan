@@ -24,7 +24,8 @@ internal sealed class Embedded(Package package, ReadContext context)
         return picture with { Data = bytes, ContentType = type ?? OfExtension(path), PixelWidth = width, PixelHeight = height };
     }
 
-    private static (string? Type, int? Width, int? Height) Kind(ReadOnlySpan<byte> d)
+    /// <summary>What kind of picture some bytes are, and its size, for the kinds that say it plainly.</summary>
+    public static (string? Type, int? Width, int? Height) Kind(ReadOnlySpan<byte> d)
     {
         if (d.StartsWith((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G']) && d.Length >= 24)
             return ("image/png", Positive(BinaryPrimitives.ReadInt32BigEndian(d[16..])), Positive(BinaryPrimitives.ReadInt32BigEndian(d[20..])));

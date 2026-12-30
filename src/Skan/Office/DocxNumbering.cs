@@ -43,6 +43,22 @@ internal sealed class DocxNumbering
         return numbering;
     }
 
+    /// <summary>Adds one level of a definition from a file that is not XML. In the text, %1 to %9 stand for the numbers of the levels.</summary>
+    public void Define(string id, int level, int start, string format, string text, int? restart, bool legal)
+    {
+        if (!_definitions.TryGetValue(id, out var definition)) _definitions[id] = definition = new();
+        if (level is >= 0 and < Levels) definition.Levels[level] = new(start, format, text, null, restart, legal);
+    }
+
+    /// <summary>Adds a list that is numbered as its definition says.</summary>
+    public void Add(string id, string definition) => _instances.TryAdd(id, new(definition));
+
+    /// <summary>Lets a list start from a number of its own.</summary>
+    public void Start(string id, int level, int start)
+    {
+        if (level is >= 0 and < Levels && _instances.TryGetValue(id, out var instance)) instance.Starts[level] = start;
+    }
+
     private void Define(string id, XmlPart xml)
     {
         var definition = new Definition();

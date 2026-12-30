@@ -8,6 +8,7 @@ internal sealed class PptxReader
     private const double UnitsPerPoint = 12_700;
 
     private readonly Package _package;
+    private readonly string _main;
     private readonly ReadContext _context;
     private readonly Shapes _shapes;
     private readonly Dictionary<string, Shapes.Sheet?> _layouts = new(StringComparer.OrdinalIgnoreCase);
@@ -15,20 +16,21 @@ internal sealed class PptxReader
     private readonly List<DocumentPage> _pages = [];
     private double _width, _height;
 
-    private PptxReader(ReadOnlyMemory<byte> data, ReadContext context)
+    private PptxReader(Package package, string main, ReadContext context)
     {
         _context = context;
-        _package = Package.Open(data, context);
+        (_package, _main) = (package, main);
         _shapes = new(_package, new(_package, context), context);
     }
 
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => new PptxReader(data, context).Read();
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => OfficeFile.Read(data, context, DocumentFormat.Pptx);
+
+    public static Document Read(Package package, string main, ReadContext context) => new PptxReader(package, main, context).Read();
 
     private Document Read()
     {
-        var main = _package.MainPart("ppt/presentation.xml");
         var slides = new List<string>();
-        using (var xml = _package.Xml(main) ?? throw ReadStopped.Damaged("The part with the list of slides is missing."))
+        using (var xml = _package.Xml(_main) ?? throw ReadStopped.Damaged("The part with the list of slides is missing."))
         {
             if (!xml.Root()) throw ReadStopped.Damaged("The list of slides is not valid XML.");
             for (var at = xml.Enter(); xml.Next(at);)
@@ -37,7 +39,7 @@ internal sealed class PptxReader
                     for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "sldId" && xml.Prefixed("id") is { } id) slides.Add(id);
         }
         _context.Pages(slides.Count);
-        var relations = _package.Relations(main);
+        var relations = _package.Relations(_main);
         for (var number = _context.Options.FirstPage; number <= slides.Count && _context.Options.Wants(number); number++)
             if (relations.TryGetValue(slides[number - 1], out var slide) && !slide.External && _package.Has(slide.Target)) Slide(slide.Target, number);
             else _context.Warn(WarningKind.Damaged, "A slide is missing from the file.", number);

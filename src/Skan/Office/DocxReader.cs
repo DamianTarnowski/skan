@@ -29,18 +29,20 @@ internal sealed class DocxReader
     private string? _mark; // the number a note starts with
     private bool _floating;
 
-    private DocxReader(ReadOnlyMemory<byte> data, ReadContext context)
+    private DocxReader(Package package, string main, ReadContext context)
     {
         _context = context;
-        _package = Package.Open(data, context);
+        _package = package;
         _embedded = new(_package, context);
-        _main = _package.MainPart("word/document.xml");
+        _main = main;
         _relations = _mainRelations = _package.Relations(_main);
         using (var styles = Part("styles")) _styles = DocxStyles.Read(styles);
         using (var numbering = Part("numbering")) _numbering = DocxNumbering.Read(numbering, _styles);
     }
 
-    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => new DocxReader(data, context).Read();
+    public static Document Read(ReadOnlyMemory<byte> data, ReadContext context) => OfficeFile.Read(data, context, DocumentFormat.Docx);
+
+    public static Document Read(Package package, string main, ReadContext context) => new DocxReader(package, main, context).Read();
 
     private string? PathOf(string type) => _mainRelations.Values.FirstOrDefault(r => r.Type == type && !r.External).Target;
 
@@ -386,6 +388,11 @@ internal sealed class DocxReader
                 line.Fields.Push((new StringBuilder(), line.Link));
                 break;
             case "separate" when line.Fields.TryPop(out var open):
+                if (line.Fields.TryPeek(out var around) && around.Code is not null) // a field in the code of another shows nothing
+                {
+                    line.Fields.Push(open);
+                    break;
+                }
                 line.Fields.Push((null, open.Outer));
                 if (open.Code is not null) line.Link = Links.OfField(open.Code.ToString()) ?? line.Link;
                 break;
