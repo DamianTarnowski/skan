@@ -1,0 +1,201 @@
+using Skan.Reading;
+
+namespace Skan.Pdf.Layout;
+
+/// <summary>A part of a page in the order of reading: lines that stand under each other, or a table.</summary>
+internal sealed class Region
+{
+    public List<LayoutLine> Lines { get; init; } = [];
+    public PlacedTable? Table { get; init; }
+    public Bounds Bounds { get; init; }
+}
+
+/// <summary>Finds the order in which the parts of a page are read: columns, headlines over them, and tables.</summary>
+internal sealed class PageLayout(ReadContext context)
+{
+    private const int Deepest = 48;
+
+    private readonly TableFinder _tables = new(context);
+    private double _body = 10;
+
+    private readonly record struct Item(Bounds Box, LayoutLine? Line, PlacedTable? Table);
+
+    /// <param name="page">The page.</param>
+    /// <param name="frame">How it is turned.</param>
+    /// <param name="words">Its words. Those that end up in tables are taken out.</param>
+    public List<Region> Read(PageDrawing page, Frame frame, List<LayoutWord> words)
+    {
+        var output = new List<Region>();
+        var items = new List<Item>();
+        foreach (var table in _tables.Ruled(page, frame, words)) items.Add(new(table.Bounds, null, table));
+        var lines = LineBuilder.Lines(words, context);
+        _body = Body(lines);
+        // What stands at an angle is not part of any column. It is read after the rest.
+        foreach (var line in lines) if (line.Angle == 0) items.Add(new(line.Bounds, line, null));
+        Cut(items, output, 0);
+        foreach (var line in lines) if (line.Angle != 0) output.Add(new() { Lines = [line], Bounds = line.Bounds });
+        return output;
+    }
+
+    private static double Body(List<LayoutLine> lines)
+    {
+        var sizes = new Dictionary<double, int>();
+        foreach (var line in lines) foreach (var word in line.Words) sizes[Math.Round(word.Size * 2) / 2] = sizes.GetValueOrDefault(Math.Round(word.Size * 2) / 2) + word.Text.Length;
+        return sizes.Count == 0 ? 10 : Math.Max(1, sizes.OrderByDescending(s => s.Value).ThenBy(s => s.Key).First().Key);
+    }
+
+    private void Cut(List<Item> items, List<Region> output, int depth)
+    {
+        if (items.Count == 0) return;
+        context.Work(items.Count * 4L);
+        if (items.Count > 1 && depth < Deepest)
+        {
+            if (Unruled(items) is { } split)
+            {
+                Cut(split.Before, output, depth + 1);
+                output.Add(new() { Table = split.Table, Bounds = split.Table.Bounds });
+                Cut(split.After, output, depth + 1);
+                return;
+            }
+            if (Columns(items) is { } lane)
+            {
+                Cut(items.FindAll(i => i.Box.Right <= lane), output, depth + 1);
+                Cut(items.FindAll(i => i.Box.Right > lane), output, depth + 1);
+                return;
+            }
+            // A headline over two columns hides the lane between them, so the rows are taken apart where that brings columns to light, or where the gap is wide.
+            if (Gap(items, false, _body * 0.25) is { } row)
+            {
+                var above = items.FindAll(i => i.Box.Bottom <= row.Middle);
+                var below = items.FindAll(i => i.Box.Bottom > row.Middle);
+                if (row.Width > _body * 0.9 || Columns(above) is not null || Columns(below) is not null)
+                {
+                    Cut(above, output, depth + 1);
+                    Cut(below, output, depth + 1);
+                    return;
+                }
+            }
+            if (Headline(items) is { } head)
+            {
+                Cut(items.GetRange(0, 0).Concat(items.Where(i => i.Box.Top < head)).ToList(), output, depth + 1);
+                Cut(items.FindAll(i => i.Box.Top >= head), output, depth + 1);
+                return;
+            }
+        }
+        foreach (var table in items.Where(i => i.Table is not null)) output.Add(new() { Table = table.Table, Bounds = table.Box });
+        var lines = items.Where(i => i.Line is not null).Select(i => i.Line!).OrderBy(l => l.Base).ThenBy(l => l.Left).ToList();
+        if (lines.Count == 0) return;
+        // Pieces of one row that stand far apart but in no column are read together.
+        for (var i = 1; i < lines.Count; i++)
+        {
+            if (Math.Abs(lines[i].Base - lines[i - 1].Base) >= 0.35 * _body) continue;
+            var joined = new LayoutLine();
+            foreach (var word in lines[i - 1].Words.Concat(lines[i].Words).OrderBy(w => w.Left)) joined.Add(word);
+            lines[i - 1] = joined.Finish();
+            lines.RemoveAt(i--);
+        }
+        output.Add(new() { Lines = lines, Bounds = Around(items.Where(i => i.Line is not null)) });
+    }
+
+    private static Bounds Around(IEnumerable<Item> items) => items.Select(i => i.Box).Aggregate((a, b) => a.Union(b));
+
+    /// <summary>The lane between two columns, when there are two.</summary>
+    private double? Columns(List<Item> items)
+    {
+        if (items.Count < 4 || Gap(items, true, _body * 0.9) is not { } lane) return null;
+        return IsColumn(items.Where(i => i.Box.Right <= lane.Middle)) && IsColumn(items.Where(i => i.Box.Right > lane.Middle)) ? lane.Middle : null;
+
+        static bool IsColumn(IEnumerable<Item> side)
+        {
+            var count = 0;
+            foreach (var item in side) if (item.Table is not null || ++count >= 3) return true;
+            return false;
+        }
+    }
+
+    /// <summary>The widest white lane between items, upright or level.</summary>
+    private (double Middle, double Width)? Gap(List<Item> items, bool upright, double least)
+    {
+        if (items.Count < 2) return null;
+        context.Work(items.Count * 2L);
+        var spans = new (double From, double To)[items.Count];
+        for (var i = 0; i < spans.Length; i++) spans[i] = upright ? (items[i].Box.Left, items[i].Box.Right) : (items[i].Box.Top, items[i].Box.Bottom);
+        Array.Sort(spans);
+        (double, double)? best = null;
+        var end = spans[0].To;
+        foreach (var (from, to) in spans)
+        {
+            if (from - end > least) (least, best) = (from - end, ((from + end) / 2, from - end));
+            end = Math.Max(end, to);
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The height where columns begin under lines that run over both, when no white row shows it: the first line from which on, for several rows, a lane stays white.
+    /// </summary>
+    private double? Headline(List<Item> items)
+    {
+        if (items.Count is < 8 or > 2_000) return null;
+        var sorted = items.OrderBy(i => i.Box.Top).ToList();
+        // The bottom part has columns; add rows from below until something closes the lane.
+        for (var from = 1; from <= Math.Min(12, sorted.Count - 6); from++)
+        {
+            if (sorted[from].Box.Top <= sorted[from - 1].Box.Top + 1) continue;
+            if (Columns(sorted.GetRange(from, sorted.Count - from)) is not null) return sorted[from].Box.Top;
+        }
+        return null;
+    }
+
+    /// <summary>A table without lines: rows one under another whose pieces stand in the same columns.</summary>
+    private (List<Item> Before, PlacedTable Table, List<Item> After)? Unruled(List<Item> items)
+    {
+        var lines = items.Where(i => i.Line is not null).Select(i => i.Line!).OrderBy(l => l.Base).ToList();
+        if (lines.Count < 6) return null;
+        var rows = new List<List<LayoutLine>>();
+        foreach (var line in lines) if (rows.Count > 0 && Math.Abs(rows[^1][0].Base - line.Base) < 0.4 * _body) rows[^1].Add(line); else rows.Add([line]);
+        for (var from = 0; from < rows.Count; from++)
+        {
+            if (rows[from].Count < 2) continue;
+            int to = from, alone = 0, many = 0;
+            var lanes = new List<(double From, double To)>();
+            for (var k = from; k < rows.Count; k++)
+            {
+                context.Work(4 + rows[k].Count * 2);
+                if (k > from && rows[k].Min(l => l.Top) - rows[k - 1].Max(l => l.Bottom) > 2.2 * _body) break;
+                if (rows[k].Count >= 2) alone = 0; else if (++alone > 1) break;
+                var next = Merge(lanes, rows[k]);
+                if (next.Count < 2 || next.Count < lanes.Count - 1 && k > from + 1) break;
+                lanes = next;
+                if (rows[k].Count < 2) continue;
+                to = k;
+                many++;
+            }
+            if (many < 3) continue;
+            var inside = rows.GetRange(from, to - from + 1).SelectMany(r => r).ToList();
+            var words = LineBuilder.Rows([.. inside.SelectMany(l => l.Words)], context);
+            if (_tables.Grid(words, [], false) is not { } table)
+            {
+                from = to;
+                continue;
+            }
+            var used = new HashSet<LayoutLine>(inside, ReferenceEqualityComparer.Instance);
+            var rest = items.FindAll(i => i.Line is null || !used.Contains(i.Line));
+            if (rest.Exists(i => i.Box.Bottom > table.Bounds.Top + 1 && i.Box.Top < table.Bounds.Bottom - 1))
+            {
+                from = to;
+                continue;
+            }
+            return (rest.FindAll(i => i.Box.Top < table.Bounds.Top), table, rest.FindAll(i => i.Box.Top >= table.Bounds.Top));
+        }
+        return null;
+    }
+
+    private static List<(double From, double To)> Merge(List<(double From, double To)> lanes, List<LayoutLine> more)
+    {
+        var output = new List<(double From, double To)>();
+        foreach (var lane in lanes.Concat(more.Select(l => (From: l.Left, To: l.Right))).OrderBy(l => l.From))
+            if (output.Count > 0 && lane.From < output[^1].To + 1) output[^1] = (output[^1].From, Math.Max(output[^1].To, lane.To)); else output.Add(lane);
+        return output;
+    }
+}

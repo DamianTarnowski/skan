@@ -26,6 +26,9 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
     /// <summary>How many bytes may still be unpacked. A reader that unpacks asks for no more than this, and counts what it got with <see cref="Unpacked"/>.</summary>
     public long UnpackedLeft => _unpacked;
 
+    /// <summary>The most bytes one packed part may take, so that a single one cannot fill the memory.</summary>
+    public int LargestPart => (int)Math.Min(Limits.MaxUnpackedBytes / 4, Array.MaxLength / 2);
+
     /// <summary>Counts work: call it in every loop whose length the file decides.</summary>
     public void Work(long steps = 1)
     {

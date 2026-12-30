@@ -1,0 +1,332 @@
+using System.Text;
+using Skan.Reading;
+
+namespace Skan.Pdf.Layout;
+
+/// <summary>What was found on one page.</summary>
+internal sealed record PageParts(int Number, double Width, double Height, Frame Frame, List<Region> Regions, List<Picture> Pictures);
+
+/// <summary>Makes paragraphs, headings and lists out of lines, by comparing them with the rest of the document.</summary>
+internal sealed class Structure(ReadContext context)
+{
+    private const int LongestHeading = 220;
+
+    private sealed record Draft(List<LayoutLine> Lines, int Page, Frame Frame, BlockRole Role)
+    {
+        public string Text { get; set; } = "";
+        public IReadOnlyList<TextSpan> Spans { get; set; } = [];
+        public double Size { get; init; }
+        public bool IsBold { get; init; }
+        public int Level { get; set; } // of a heading; 0 for none
+        public int Mark { get; set; } // length of the mark of a list item
+        public bool IsBullet { get; set; }
+        public double Left => Lines.Min(l => l.Left);
+        public Bounds Bounds => Lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b));
+        public double GapBefore { get; init; }
+        public bool EndsColumn { get; set; }
+        public int FirstLines { get; set; } // how many of the lines are on the first page or column, when it was joined; 0 when it was not
+    }
+
+    private double _body = 10;
+    private bool _bodyIsBold;
+    private HashSet<string>? _words;
+
+    public List<Block> Blocks(List<PageParts> pages)
+    {
+        Measure(pages);
+        MarkRepeated(pages);
+        var order = new List<object>(); // Draft, Block
+        foreach (var page in pages)
+        {
+            var from = order.Count;
+            foreach (var region in page.Regions)
+            {
+                if (region.Table is { } table) order.Add(table.ToTable(page.Number) with { Bounds = page.Frame.Out(table.Bounds), Cells = Turned(table.Cells, page.Frame) });
+                else Paragraphs(region, page, order);
+            }
+            Insert(order, from, page);
+        }
+        Headings(order.OfType<Draft>().ToList());
+        Join(order);
+        return Finished(order);
+    }
+
+    private static List<TableCell> Turned(List<TableCell> cells, Frame frame) => frame.Turn == 0 ? cells : cells.ConvertAll(c => c with { Bounds = c.Bounds is { } b ? frame.Out(b) : null });
+
+    /// <summary>The size and weight in which most of the document is set.</summary>
+    private void Measure(List<PageParts> pages)
+    {
+        var styles = new Dictionary<(double Size, bool Bold), int>();
+        foreach (var page in pages)
+            foreach (var region in page.Regions)
+                foreach (var line in region.Lines)
+                {
+                    context.Work(line.Words.Count);
+                    foreach (var word in line.Words) styles[(Rounded(word.Size), word.IsBold)] = styles.GetValueOrDefault((Rounded(word.Size), word.IsBold)) + word.Text.Length;
+                }
+        if (styles.Count == 0) return;
+        var bySize = styles.GroupBy(s => s.Key.Size).OrderByDescending(g => g.Sum(s => s.Value)).ThenBy(g => g.Key).First();
+        _body = Math.Max(1, bySize.Key);
+        _bodyIsBold = bySize.Where(s => s.Key.Bold).Sum(s => s.Value) > bySize.Where(s => !s.Key.Bold).Sum(s => s.Value);
+        _words = [];
+        foreach (var page in pages) foreach (var region in page.Regions) foreach (var line in region.Lines) foreach (var word in line.Words) if (_words.Count < 200_000) _words.Add(word.Text.Trim('.', ',', ';', ':', '(', ')', '"', '\u201D', '\u201E', '?', '!'));
+    }
+
+    private static double Rounded(double size) => Math.Round(size * 2) / 2;
+
+    /// <summary>Lines that come back at the same height on page after page, and lone numbers at the edges, are the frame of the pages and not their text.</summary>
+    private void MarkRepeated(List<PageParts> pages)
+    {
+        var seen = new Dictionary<(string Text, int Place), HashSet<int>>();
+        (string, int) Key(LayoutLine line, PageParts page) => (Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
+        IEnumerable<(PageParts Page, LayoutLine Line)> Edges()
+        {
+            foreach (var page in pages)
+                foreach (var region in page.Regions)
+                    foreach (var line in region.Lines)
+                        if (page.Frame.Turn == 0 && line.Text.Length < 300 && (line.Bottom < page.Height * 0.14 || line.Top > page.Height * 0.86)) yield return (page, line);
+        }
+        foreach (var (page, line) in Edges())
+        {
+            context.Work(line.Text.Length / 8 + 1);
+            var key = Key(line, page);
+            if (!seen.TryGetValue(key, out var on)) seen[key] = on = [];
+            on.Add(page.Number);
+        }
+        foreach (var (page, line) in Edges())
+        {
+            var (shape, place) = Key(line, page);
+            var count = 0;
+            for (var near = -1; near <= 1; near++) if (seen.TryGetValue((shape, place + near), out var on)) count = Math.Max(count, on.Count);
+            var isRepeated = pages.Count >= 3 && count >= Math.Max(3, Math.Min(pages.Count / 4, 8)) && shape.Length > 0;
+            var isNumber = IsPageNumber(line.Text) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
+            if (isRepeated || isNumber) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
+        }
+    }
+
+    /// <summary>The text with every number replaced by one sign, so that "Page 3 of 9" and "Page 4 of 9" are the same.</summary>
+    private static string Shape(string text)
+    {
+        var to = new StringBuilder(text.Length);
+        foreach (var c in text) if (!char.IsAsciiDigit(c)) to.Append(c); else if (to.Length == 0 || to[^1] != '0') to.Append('0');
+        return to.ToString();
+    }
+
+    private static bool IsPageNumber(string text)
+    {
+        var trimmed = text.Trim(' ', '-', '\u2013', '\u2014', '|', '[', ']', '.', '\u2022');
+        if (trimmed.Length is 0 or > 24) return false;
+        if (trimmed.Length <= 4 && !trimmed.AsSpan().ContainsAnyExceptInRange('0', '9')) return true;
+        if (trimmed.Length <= 5 && !trimmed.AsSpan().ContainsAnyExcept("ivxlc")) return true;
+        var shape = Shape(trimmed).ToLowerInvariant();
+        return shape is "page 0" or "page 0 of 0" or "strona 0" or "strona 0 z 0" or "str. 0" or "0 / 0" or "0/0" or "0 of 0" or "0 z 0" or "s. 0" or "seite 0" or "seite 0 von 0" or "página 0" or "p. 0";
+    }
+
+    private void Paragraphs(Region region, PageParts page, List<object> output)
+    {
+        var lines = region.Lines;
+        if (lines.Count == 0) return;
+        context.Work(lines.Count * 8L);
+        double right = lines.Max(l => l.Right), left = lines.Min(l => l.Left);
+        var steps = lines.Zip(lines.Skip(1), (a, b) => b.Base - a.Base).Where(s => s > 0).Order().ToList();
+        var step = Math.Min(steps.Count > 0 ? steps[steps.Count / 2] : _body * 1.2, _body * 2);
+        var part = new List<LayoutLine>();
+        double before = 100, last = double.NaN;
+        void Flush()
+        {
+            if (part.Count == 0) return;
+            var text = new TextMaker(_words);
+            foreach (var line in part) text.Add(line);
+            var draft = new Draft([.. part], page.Number, page.Frame, part[0].Role) { Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsBold), GapBefore = before };
+            (draft.Text, draft.Spans) = text.Done();
+            draft.Mark = Lists.Mark(draft.Text, out var isBullet);
+            draft.IsBullet = isBullet;
+            if (draft.Text.Length > 0) output.Add(draft);
+            last = part[^1].Base;
+            part.Clear();
+        }
+        foreach (var line in lines)
+        {
+            if (part.Count > 0 && Breaks(part, line, step, left, right)) Flush();
+            if (part.Count == 0) before = double.IsNaN(last) ? 100 : (line.Base - last) / Math.Max(1, line.Size);
+            part.Add(line);
+        }
+        Flush();
+        if (output.Count > 0 && output[^1] is Draft end) end.EndsColumn = true;
+    }
+
+    private bool Breaks(List<LayoutLine> part, LayoutLine line, double step, double left, double right)
+    {
+        var p = part[^1];
+        var gap = line.Base - p.Base;
+        if (gap > step * 1.35 || gap < 0 || line.Angle != p.Angle || line.Role != p.Role) return true;
+        if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
+        if (Lists.Mark(line.Text, out _) > 0) return true;
+        var isShort = p.Right < right - 3 * _body;
+        if (line.IsBold != p.IsBold && line.Left - p.Left < 3 * _body && isShort) return true;
+        var first = part.Min(l => l.Left);
+        // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.
+        if (part.Count > 1 && line.Left > first + 0.8 * _body && line.Left < p.Left + 4 * _body && p.Left < line.Left - 0.8 * _body && Lists.Mark(part[0].Text, out _) == 0) return true;
+        return p.Right < right - (right - first) * 0.25 && ".:!?".Contains(p.Text[^1]);
+    }
+
+    // ---- headings ----
+
+    private void Headings(List<Draft> drafts)
+    {
+        var styles = new Dictionary<(double Size, bool Bold), List<Draft>>();
+        for (var i = 0; i < drafts.Count; i++)
+        {
+            var draft = drafts[i];
+            context.Work(draft.Text.Length / 8 + 1);
+            if (!MayBeHeading(draft, i + 1 < drafts.Count ? drafts[i + 1] : null)) continue;
+            var key = (Rounded(draft.Size), draft.IsBold);
+            if (!styles.TryGetValue(key, out var list)) styles[key] = list = [];
+            list.Add(draft);
+        }
+        var level = 0;
+        foreach (var style in styles.OrderByDescending(s => s.Key.Size).ThenByDescending(s => s.Key.Bold))
+        {
+            level++;
+            foreach (var draft in style.Value) draft.Level = Math.Min(level, 6);
+        }
+    }
+
+    private bool MayBeHeading(Draft draft, Draft? next)
+    {
+        if (draft.Role != BlockRole.Body || draft.Lines[0].Angle != 0 || draft.IsBullet) return false;
+        var text = draft.Text;
+        if (text.Length > LongestHeading || draft.Lines.Count > 4) return false;
+        var letters = 0;
+        foreach (var c in text) if (char.IsLetter(c)) letters++;
+        if (letters < 2 || letters * 3 < text.Length) return false;
+        if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && draft.Mark == 0) return false;
+        if (draft.Size > 1.15 * _body) return true;
+        return draft.IsBold && !_bodyIsBold && draft.Lines.Count <= 2 && draft.Size >= 0.95 * _body;
+    }
+
+    // ---- joining over columns and pages ----
+
+    private void Join(List<object> order)
+    {
+        Draft? open = null;
+        var at = -1;
+        for (var i = 0; i < order.Count; i++)
+        {
+            context.Work();
+            if (order[i] is Table table)
+            {
+                if (JoinTable(order, i, table)) i--;
+                open = null;
+                continue;
+            }
+            if (order[i] is not Draft draft || draft.Role != BlockRole.Body) continue; // a footer or a picture may stand between the two halves
+            if (open is { EndsColumn: true } && open.Level == 0 && draft.Level == 0 && draft.Mark == 0 && GoesOn(open, draft))
+            {
+                var text = new TextMaker(_words);
+                foreach (var line in open.Lines.Concat(draft.Lines)) text.Add(line);
+                var joined = new Draft([.. open.Lines, .. draft.Lines], open.Page, open.Frame, open.Role) { Size = open.Size, IsBold = open.IsBold, GapBefore = open.GapBefore, EndsColumn = draft.EndsColumn, Mark = open.Mark, IsBullet = open.IsBullet };
+                (joined.Text, joined.Spans) = text.Done();
+                joined.FirstLines = open.FirstLines > 0 ? open.FirstLines : open.Lines.Count;
+                order[at] = open = joined;
+                order.RemoveAt(i--);
+                continue;
+            }
+            (open, at) = (draft, i);
+        }
+    }
+
+    private static bool GoesOn(Draft a, Draft b) =>
+        Math.Abs(a.Size - b.Size) < 0.6 && a.Text.Length > 40 && a.Text[^1] is not ('.' or '!' or '?' or ':' or ';') && (char.IsLower(b.Text[0]) || a.Text[^1] is '-' or '\u00AD' or ',' && char.IsLetterOrDigit(b.Text[0]));
+
+    /// <summary>A table that goes on at the top of the next page is one table.</summary>
+    private static bool JoinTable(List<object> order, int i, Table table)
+    {
+        var k = i - 1;
+        while (k >= 0 && order[k] is Draft { Role: not BlockRole.Body }) k--;
+        if (k < 0 || order[k] is not Table before || before.ColumnCount != table.ColumnCount || (before.LastPage ?? before.Page) != table.Page - 1) return false;
+        if (before.Bounds is not { } a || table.Bounds is not { } b || Math.Abs(a.Left - b.Left) > 6 || Math.Abs(a.Right - b.Right) > 6) return false;
+        var header = before.Cells.Where(c => c.Row == 0).Select(c => c.Text);
+        var isRepeated = header.SequenceEqual(table.Cells.Where(c => c.Row == 0).Select(c => c.Text));
+        var skip = isRepeated ? Math.Max(1, before.HeaderRows) : 0;
+        if (skip > 0 && table.Cells.Any(c => c.Row < skip && c.Row + c.RowSpan > skip)) skip = 0;
+        order[k] = before with
+        {
+            RowCount = before.RowCount + table.RowCount - skip, LastPage = table.Page,
+            Cells = [.. before.Cells, .. table.Cells.Where(c => c.Row >= skip).Select(c => c with { Row = c.Row + before.RowCount - skip, Page = table.Page })],
+        };
+        order.RemoveAt(i);
+        return true;
+    }
+
+    // ---- output ----
+
+    /// <summary>Puts pictures before the first thing that stands under them.</summary>
+    private static void Insert(List<object> order, int from, PageParts page)
+    {
+        foreach (var picture in page.Pictures)
+        {
+            var box = picture.Bounds!.Value;
+            var at = from;
+            for (; at < order.Count; at++)
+            {
+                var other = order[at] is Draft draft ? draft.Frame.Out(draft.Bounds) : ((Block)order[at]).Bounds ?? default;
+                if (order[at] is Draft { Role: BlockRole.PageHeader }) continue;
+                if (other.Top >= box.Top - 1 && other.Left < box.Right && other.Right > box.Left) break;
+            }
+            order.Insert(at, picture);
+        }
+    }
+
+    private List<Block> Finished(List<object> order)
+    {
+        var output = new List<Block>(order.Count);
+        var margins = new List<double>(); // of the lists that are open, for how deep an item is
+        foreach (var item in order)
+        {
+            if (item is Block block)
+            {
+                output.Add(block);
+                continue;
+            }
+            var draft = (Draft)item;
+            Block made;
+            if (draft.Level > 0)
+            {
+                var text = new TextMaker(_words);
+                foreach (var line in draft.Lines) text.Add(line, TextStyle.Bold | TextStyle.Italic);
+                (draft.Text, draft.Spans) = text.Done();
+                made = new Heading(draft.Text, draft.Level) { Spans = draft.Spans };
+            }
+            else if (draft.Mark > 0 && draft.Role == BlockRole.Body)
+            {
+                var left = draft.Left;
+                while (margins.Count > 0 && margins[^1] > left + 3) margins.RemoveAt(margins.Count - 1);
+                if (margins.Count == 0 || margins[^1] < left - 3) margins.Add(left);
+                var start = draft.Mark;
+                while (start < draft.Text.Length && draft.Text[start] == ' ') start++;
+                made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = Math.Min(margins.Count - 1, 8), Spans = Shifted(draft.Spans, start) };
+            }
+            else
+            {
+                made = new Paragraph(draft.Text) { Spans = draft.Spans };
+            }
+            if (made is not ListItem) margins.Clear();
+            var lines = draft.FirstLines > 0 ? draft.Lines.Take(draft.FirstLines) : draft.Lines;
+            output.Add(made with { Page = draft.Page, Role = draft.Role, Bounds = draft.Frame.Out(lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b))) });
+        }
+        return output;
+    }
+
+    private static IReadOnlyList<TextSpan> Shifted(IReadOnlyList<TextSpan> spans, int by)
+    {
+        if (spans.Count == 0) return spans;
+        var output = new List<TextSpan>(spans.Count);
+        foreach (var span in spans)
+        {
+            int start = Math.Max(0, span.Start - by), end = span.Start + span.Length - by;
+            if (end > start) output.Add(span with { Start = start, Length = end - start });
+        }
+        return output;
+    }
+}

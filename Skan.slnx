@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="src/Skan/Skan.csproj" />
+  <Project Path="tests/Skan.Corpus/Skan.Corpus.csproj" />
   <Project Path="tests/Skan.Tests/Skan.Tests.csproj" />
 </Solution>
