@@ -104,22 +104,29 @@ internal static class MarkdownWriter
                 row = table.Cells[cell].Row;
             }
             if (row > 0) to.Append('\n');
-            to.Append('|');
-            for (var column = 0; column < columns; column++)
-            {
-                to.Append(' ');
-                if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && c.Column == column)
-                {
-                    Inline.Markdown(to, c.Text.Trim(), c.Text.Length == c.Text.Trim().Length ? c.Spans : [], options.Styles, cell: true);
-                    cell++;
-                }
-                to.Append(" |");
-            }
-            while (cell < table.Cells.Count && table.Cells[cell].Row <= row) cell++; // a cell outside the table, which no reader makes
+            cell = Row(to, table, cell, row, options);
             if (row > 0) continue;
             to.Append("\n|");
             for (var column = 0; column < columns; column++) to.Append("---|");
         }
+    }
+
+    /// <summary>One row, whose first cell is at <paramref name="cell"/>. Gives the index of the first cell after it.</summary>
+    public static int Row(StringBuilder to, Table table, int cell, int row, MarkdownOptions options)
+    {
+        to.Append('|');
+        for (var column = 0; column < Math.Max(1, table.ColumnCount); column++)
+        {
+            to.Append(' ');
+            if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && c.Column == column)
+            {
+                Inline.Markdown(to, c.Text.Trim(), c.Text.Length == c.Text.Trim().Length ? c.Spans : [], options.Styles, cell: true);
+                cell++;
+            }
+            to.Append(" |");
+        }
+        while (cell < table.Cells.Count && table.Cells[cell].Row <= row) cell++; // a cell outside the table, which no reader makes
+        return cell;
     }
 
     public static void Html(StringBuilder to, Table table)

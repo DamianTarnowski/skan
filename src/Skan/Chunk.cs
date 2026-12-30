@@ -1,0 +1,93 @@
+using Skan.Output;
+
+namespace Skan;
+
+/// <summary>A part of a document small enough to be searched for and shown to a model by itself.</summary>
+/// <param name="Index">Its number, from 0.</param>
+/// <param name="Text">The text as Markdown.</param>
+public sealed record Chunk(int Index, string Text)
+{
+    /// <summary>The headings it lies under, from the outermost, as plain text. One it starts with is included. When small sections were joined, those of the first one.</summary>
+    public IReadOnlyList<string> Headings { get; init; } = [];
+
+    /// <summary>How many tokens <see cref="Text"/> has, by <see cref="ChunkOptions.CountTokens"/>.</summary>
+    public int Tokens { get; init; }
+
+    /// <summary>
+    /// How many characters at the start of <see cref="Text"/> are repeated from elsewhere: the headings above and the <see cref="ChunkOptions.Overlap"/>. What follows is new,
+    /// except for the header of a table that goes on.
+    /// </summary>
+    public int Repeated { get; init; }
+
+    /// <summary>The page (slide, sheet) it starts on; null in formats without pages.</summary>
+    public int? Page { get; init; }
+
+    /// <summary>The page it ends on.</summary>
+    public int? LastPage { get; init; }
+
+    /// <summary>Where its new text is on the pages, to be shown to a person: about one area for each block. Empty in formats without places on a page.</summary>
+    public IReadOnlyList<PageArea> Areas { get; init; } = [];
+
+    /// <summary>Index in <see cref="Document.Blocks"/> of the block its new text starts in.</summary>
+    public int FirstBlock { get; init; }
+
+    /// <summary>Index in <see cref="Document.Blocks"/> of the block it ends in. A long block may go on in the next chunk.</summary>
+    public int LastBlock { get; init; }
+}
+
+/// <summary>How <see cref="Document.Chunks"/> cuts.</summary>
+public sealed record ChunkOptions
+{
+    /// <summary>The defaults: up to 512 tokens, sections under 64 tokens joined with the next one, no overlap, headings included.</summary>
+    public static ChunkOptions Default { get; } = new();
+
+    /// <summary>
+    /// Most tokens in a chunk, everything repeated included. It is exceeded only when a single character does not fit.
+    /// </summary>
+    public int MaxTokens { get; init; } = 512;
+
+    /// <summary>
+    /// A new section starts a new chunk, unless the chunk before it would have fewer tokens than this. 0 never joins two sections. The last chunk may be smaller.
+    /// </summary>
+    public int MinTokens { get; init; } = 64;
+
+    /// <summary>
+    /// How many tokens from the end of a chunk to repeat at the start of the next, in whole sentences when they fit. Only where a text was cut because of its length: not
+    /// where a section starts, and not in tables, whose header is repeated anyway.
+    /// </summary>
+    public int Overlap { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Chunk.Text"/> starts with the headings it lies under. A paragraph rarely says what it is about, so both search and a model do better with them.
+    /// Outer headings are left out when all would take over a third of the chunk.
+    /// </summary>
+    public bool IncludeHeadings { get; init; } = true;
+
+    /// <summary>
+    /// Counts the tokens of a text; give the tokenizer of your model here. It is called about once for each block and twice for each chunk, always for short texts except in a very long block.
+    /// The default is <see cref="EstimateTokens"/>.
+    /// </summary>
+    public Func<string, int> CountTokens { get; init; } = EstimateTokens;
+
+    /// <summary>How to write the text of the chunks.</summary>
+    public MarkdownOptions Markdown { get; init; } = MarkdownOptions.Default;
+
+    /// <summary>
+    /// Guesses the number of tokens from the kinds of letters and the lengths of words, without any tokenizer. It is made for the tokenizers of 2024 and later (o200k and the like).
+    /// </summary>
+    public static int EstimateTokens(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return TokenEstimate.Of(text);
+    }
+
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxTokens);
+        ArgumentOutOfRangeException.ThrowIfNegative(MinTokens);
+        ArgumentOutOfRangeException.ThrowIfNegative(Overlap);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(Overlap, MaxTokens / 2);
+        ArgumentNullException.ThrowIfNull(CountTokens);
+        ArgumentNullException.ThrowIfNull(Markdown);
+    }
+}

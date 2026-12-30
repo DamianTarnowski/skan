@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Skan.Output;
 using Skan.Quotes;
 
@@ -16,6 +17,18 @@ public sealed partial record Document
     public string ToText(bool pageHeadersAndFooters = false) => MarkdownWriter.Plain(Blocks, pageHeadersAndFooters);
 
     /// <summary>
+    /// Cuts the document into parts for search and for a model that cannot take all of it (RAG). The cuts follow the structure: a heading stays with the text under it, a table is cut
+    /// between rows with its header repeated, a list is not torn without need, a long paragraph is cut between sentences and a long sentence between words.
+    /// Together the chunks hold the whole text, and nothing twice except headings, headers of tables and the overlap that was asked for.
+    /// </summary>
+    public IReadOnlyList<Chunk> Chunks(ChunkOptions? options = null)
+    {
+        options ??= ChunkOptions.Default;
+        options.Validate();
+        return new Chunker(this, options).Cut();
+    }
+
+    /// <summary>
     /// Finds where a quotation stands in the document, so that a program can check whether what a model quotes is really there, and show it on the page. An empty list means
     /// that it is not there: a text that is only similar is never given. Differences that come from typesetting and not from the author are forgiven, and
     /// <see cref="QuoteMatch.Kind"/> says so. The best matches come first, equal ones in the order of the document.
@@ -30,5 +43,29 @@ public sealed partial record Document
         options ??= LocateOptions.Default;
         options.Validate();
         return QuoteIndex.Of(this).Locate(quote, options);
+    }
+
+    /// <summary>
+    /// The document as JSON, to be kept or sent to another program: text, structure and places, without the bytes of pictures and attachments. The shape is described in docs/json.md
+    /// and changes only together with its version.
+    /// </summary>
+    /// <param name="indented">Whether to write it in lines with indents, for people.</param>
+    public string ToJson(bool indented = false) => ToJson(JsonOptions.Default with { Indented = indented });
+
+    /// <summary>The document as JSON, with a choice of what to write.</summary>
+    public string ToJson(JsonOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return JsonOut.Write(this, options);
+    }
+
+    /// <summary>Reads what <see cref="ToJson(bool)"/> wrote. The JSON may come from a stranger: its size, its places and its order are checked.</summary>
+    /// <param name="json">The JSON.</param>
+    /// <param name="limits">How long the JSON may be, how many pages and how much text it may hold.</param>
+    /// <exception cref="JsonException">It is not JSON, not a document, or goes over a limit. The message says what is wrong and where, and holds nothing from the document.</exception>
+    public static Document FromJson(string json, ReadLimits? limits = null)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        return JsonIn.Read(json, Checked(limits));
     }
 }
