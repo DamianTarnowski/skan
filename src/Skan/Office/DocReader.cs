@@ -265,7 +265,7 @@ internal sealed class DocReader
 
         private void Reveal()
         {
-            if (_unseen.Length > 0) _context.Hide(_unseen.ToString().Trim(), _reason);
+            if (_unseen.Length > 0) _context.Hide(Whole(_unseen.ToString().Trim()), _reason);
             _unseen.Clear();
         }
 
@@ -274,7 +274,7 @@ internal sealed class DocReader
         {
             var data = _file.Data;
             if (place < 0 || place + 80 > data.Length || _codes != 1) return;
-            data = data[(place + DocFile.U16(data, place + 4))..];
+            data = data[Math.Min(place + DocFile.U16(data, place + 4), data.Length)..];
             var bits = DocFile.U16(data, 4);
             if (DocFile.U32(data, 0) != uint.MaxValue || (bits & 3) != 1) return;
             var state = bits >> 2 & 31;
@@ -292,6 +292,7 @@ internal sealed class DocReader
         {
             Reveal();
             var (text, spans) = _text.Take();
+            text = Whole(text);
             var depth = Math.Min(_setting.Depth > 0 ? _setting.Depth : _setting.InTable || sign == '\a' ? 1 : 0, MostNested);
             if (sign == '\a' && depth == 0) depth = 1;
             Close(depth);
@@ -325,6 +326,17 @@ internal sealed class DocReader
                 table.Cells.Add(Taken(table));
                 table.AfterCell = true;
             }
+        }
+
+        /// <summary>The text with a sign for every half of a letter that has lost its other half, which no program could write down.</summary>
+        private static string Whole(string text)
+        {
+            if (!text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF')) return text;
+            var signs = text.ToCharArray();
+            for (var i = 0; i < signs.Length; i++)
+                if (char.IsHighSurrogate(signs[i]) && i + 1 < signs.Length && char.IsLowSurrogate(signs[i + 1])) i++;
+                else if (char.IsSurrogate(signs[i])) signs[i] = '\uFFFD';
+            return new(signs);
         }
 
         private Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark)
@@ -372,7 +384,7 @@ internal sealed class DocReader
             _context.Work(edges.Count);
             edges.Sort();
             var kept = 0;
-            foreach (var edge in edges) if (kept == 0 || edge - edges[kept - 1] > Hair) edges[kept++] = edge;
+            for (var i = 0; i < edges.Count; i++) if (kept == 0 || edges[i] - edges[kept - 1] > Hair) edges[kept++] = edges[i];
             edges.RemoveRange(kept, edges.Count - kept);
             var table = new TableBuilder(_context);
             var headers = 0;
