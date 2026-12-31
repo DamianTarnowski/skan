@@ -267,6 +267,7 @@ internal sealed class XlsxReader
                 if (xml.Name != "row") continue;
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
                 row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= LastRow ? said : row + 1;
+                if (row > LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
                 var unseen = hidden is "1" or "true" || height is "0";
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
@@ -275,7 +276,7 @@ internal sealed class XlsxReader
                     var (reference, style, type) = xml.Three("r", "s", "t");
                     var (ownRow, ownColumn) = reference is null ? default : Address(reference);
                     column = ownColumn > 0 ? ownColumn : column + 1;
-                    if (column > LastColumn || row > LastRow) continue;
+                    if (column > LastColumn) continue;
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
                     Cell(xml, ownRow > 0 ? ownRow : row, column, reference, style, type, unseen);
                 }

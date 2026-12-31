@@ -71,7 +71,7 @@ internal sealed class NumberFormat
     {
         if (value == Math.Floor(value) && Math.Abs(value) < 1e15) return ((long)value).ToString(CultureInfo.InvariantCulture);
         var size = Math.Abs(value);
-        if (size is >= 1e-9 and < 1e-4) return ((decimal)value).ToString("0.####################", CultureInfo.InvariantCulture);
+        if (size is >= 1e-9 and < 1e-4) return Digits15(value).ToString("0.####################", CultureInfo.InvariantCulture);
         return value.ToString("G15", CultureInfo.InvariantCulture);
     }
 
@@ -161,6 +161,10 @@ internal sealed class NumberFormat
                 }
         }
     }
+
+    /// <summary>The number with the 15 digits Excel keeps. The conversion of the framework is not used, because its versions do not round alike.</summary>
+    private static decimal Digits15(double value) => value == Math.Floor(value) && Math.Abs(value) < 1e15 ? (long)value
+        : decimal.Parse(value.ToString("E14", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
 
     /// <summary>Works out what a section is for and what its signs mean together.</summary>
     private static void Settle(Section section)
@@ -286,7 +290,7 @@ internal sealed class NumberFormat
             if (Math.Round(value, Math.Min(section.Decimals, 15)) >= Math.Pow(10, step)) (value, exponent) = (value / Math.Pow(10, step), exponent + step);
         }
         // Through decimal, which keeps the 15 digits Excel does: 1.005 is 1.01 there, although the number behind it is a hair under.
-        var digits = value < 1e27 ? decimal.Round((decimal)value, Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero).ToString("F" + section.Decimals, CultureInfo.InvariantCulture)
+        var digits = value < 1e27 ? decimal.Round(Digits15(value), Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero).ToString("F" + section.Decimals, CultureInfo.InvariantCulture)
             : value.ToString("F" + section.Decimals, CultureInfo.InvariantCulture);
         var point = digits.IndexOf('.');
         var (whole, rest) = point < 0 ? (digits, "") : (digits[..point], digits[(point + 1)..]);

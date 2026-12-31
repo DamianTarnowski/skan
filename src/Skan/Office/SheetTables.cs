@@ -18,34 +18,33 @@ internal static class SheetTables
     {
         var spans = new Dictionary<(int, int), Area>();
         foreach (var area in merged) spans.TryAdd((area.Top, area.Left), area);
-        foreach (var band in Bands(cells, spans, context))
+        foreach (var band in Bands(cells.ToArray(), spans, context))
             foreach (var part in Sides(band, spans, context))
                 yield return Make(part, spans, headers, frozen, name, page);
     }
 
     /// <summary>Parts cells at every gap of empty rows.</summary>
-    private static List<List<Cell>> Bands(List<Cell> cells, Dictionary<(int, int), Area> spans, ReadContext context)
+    private static List<ArraySegment<Cell>> Bands(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, ReadContext context)
     {
-        var bands = new List<List<Cell>>();
-        var band = new List<Cell>();
+        var bands = new List<ArraySegment<Cell>>();
         var columns = new HashSet<int>();
-        int last = 0, rows = 0;
-        foreach (var cell in cells)
+        int from = 0, last = 0, rows = 0, row = 0;
+        for (var i = 0; i < cells.Count; i++)
         {
+            ref readonly var cell = ref cells.Array![cells.Offset + i];
             // Cells strewn about would make a table with far more empty places than cells, so such a sheet is cut into several.
-            var strewn = (long)rows * columns.Count > 1_000_000 + 64L * band.Count;
-            if (band.Count > 0 && cell.Row > last && (cell.Row - last > EmptyRowsBetween || strewn))
+            if (i > from && cell.Row > last && (cell.Row - last > EmptyRowsBetween || (long)rows * columns.Count > 10_000 + 10L * (i - from)))
             {
-                bands.Add(band);
-                (band, rows) = ([], 0);
+                bands.Add(cells[from..i]);
+                (from, rows) = (i, 0);
                 columns.Clear();
             }
-            if (band.Count == 0 || cell.Row != band[^1].Row) rows++;
-            band.Add(cell);
+            if (i == from || cell.Row != row) rows++;
+            row = cell.Row;
             columns.Add(cell.Column);
-            last = Math.Max(last, spans.TryGetValue((cell.Row, cell.Column), out var area) ? area.Bottom : cell.Row);
+            last = Math.Max(last, spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var area) ? area.Bottom : cell.Row);
         }
-        if (band.Count > 0) bands.Add(band);
+        if (cells.Count > from) bands.Add(cells[from..]);
         context.Work(cells.Count);
         return bands;
     }
@@ -59,16 +58,16 @@ internal static class SheetTables
     }
 
     /// <summary>Parts a band where an empty column has a full table on both sides, and the two do not go row by row together.</summary>
-    private static List<List<Cell>> Sides(List<Cell> band, Dictionary<(int, int), Area> spans, ReadContext context)
+    private static List<ArraySegment<Cell>> Sides(ArraySegment<Cell> band, Dictionary<(int, int), Area> spans, ReadContext context)
     {
-        var columns = new SortedDictionary<int, (Extent Extent, int Right)>();
+        var columns = new Dictionary<int, (Extent Extent, int Right)>();
         foreach (var cell in band)
         {
-            var area = spans.TryGetValue((cell.Row, cell.Column), out var found) ? found : new(cell.Row, cell.Column, cell.Row, cell.Column);
+            var area = spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var found) ? found : new(cell.Row, cell.Column, cell.Row, cell.Column);
             var here = columns.TryGetValue(cell.Column, out var known) ? known : (Extent.None with { Columns = 1 }, cell.Column);
             columns[cell.Column] = (here.Item1.With(new(1, 0, area.Top, area.Bottom)), Math.Max(here.Item2, area.Right));
         }
-        var list = columns.ToArray();
+        var list = columns.OrderBy(c => c.Key).ToArray();
         var after = new Extent[list.Length + 1];
         after[^1] = Extent.None;
         for (var i = list.Length - 1; i >= 0; i--) after[i] = after[i + 1].With(list[i].Value.Extent);
@@ -96,14 +95,19 @@ internal static class SheetTables
             sides[side >= 0 ? side + 1 : ~side].Add(cell);
         }
         // A side may be lower than the other and so have a gap of rows of its own.
-        return [.. sides.SelectMany(side => Bands(side, spans, context))];
+        return [.. sides.SelectMany(side => Bands(side.ToArray(), spans, context))];
     }
 
-    private static Table Make(List<Cell> cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page)
+    private static Table Make(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page)
     {
-        var rows = cells.Select(c => c.Row).Distinct().ToList();
-        var columns = cells.Select(c => c.Column).Distinct().ToList();
-        columns.Sort();
+        var rows = new List<int>();
+        var known = new HashSet<int>();
+        foreach (var cell in cells)
+        {
+            if (rows.Count == 0 || rows[^1] != cell.Row) rows.Add(cell.Row);
+            known.Add(cell.Column);
+        }
+        List<int> columns = [.. known.Order()];
         var made = new List<TableCell>(cells.Count);
         var row = 0;
         foreach (var cell in cells)
