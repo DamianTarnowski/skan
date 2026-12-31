@@ -446,6 +446,8 @@ internal sealed class HtmlStyleSheet
         {
             css = css.TrimStart();
             if (css.StartsWith("<!--")) css = css[4..];
+            else if (css.StartsWith("<![CDATA[")) css = css[9..]; // in a page that is XML
+            else if (css.StartsWith("]]>")) css = css[3..];
             else if (css.StartsWith("-->")) css = css[3..];
             else if (css.StartsWith("/*")) css = css[2..].IndexOf("*/") is >= 0 and var end ? css[(end + 4)..] : default;
             else return css;

@@ -21,7 +21,7 @@ internal sealed partial class HtmlPage
             if (tokens.Tag == HtmlTag.Body) break;
             if (HtmlTags.Traits(tokens.Tag).HasFlag(HtmlTraits.Raw) && !tokens.SelfClosing) tokens.RawText();
             if (tokens.Tag == HtmlTag.Link && tokens.Raw(HtmlAttribute.Rel).Contains("stylesheet", StringComparison.OrdinalIgnoreCase) && !tokens.Raw(HtmlAttribute.Rel).Contains("alternate", StringComparison.OrdinalIgnoreCase)
-                && tokens[HtmlAttribute.Href] is { } address && seen.Add(address)) addresses.Add(address);
+                && !IsElsewhere(tokens) && tokens[HtmlAttribute.Href] is { } address && seen.Add(address)) addresses.Add(address);
         }
         if (addresses.Count > 0) _sheet = Book!.Styles(addresses, html.Contains("<style", StringComparison.OrdinalIgnoreCase));
         _stylesKnown = !_sheet.Incomplete;

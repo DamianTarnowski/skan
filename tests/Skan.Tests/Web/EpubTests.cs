@@ -54,6 +54,29 @@ public class EpubTests
         Assert.Equal(0, Assert.Single(Read(Sample()).Blocks.OfType<Picture>()).Data.Length);
     }
 
+    [Theory]
+    [InlineData("<script src=\"x.js\"/><style>.x { display: none }</style>", true)]
+    [InlineData("<title/><style>.x { display: none }</style>", true)]
+    [InlineData("<style/><p/><style>.x { display: none }</style>", true)]
+    [InlineData("<style><![CDATA[.x { display: none }]]></style>", true)]
+    [InlineData("<style media=\"print\">.x { display: none }</style>", false)]
+    [InlineData("<link rel=\"stylesheet\" href=\"media/x.css\"/>", true)]
+    [InlineData("<link rel=\"stylesheet\" media=\"print\" href=\"media/x.css\"/>", false)]
+    public void Styles_hold_where_they_are_meant_to(string head, bool hides)
+    {
+        var book = Read(Book(Package(Item("a", "a.html"), "<itemref idref=\"a\"/>"), ("OPS/a.html", Page("<p>seen</p><p class=\"x\">other</p>", head)), ("OPS/media/x.css", ".x { display: none }")));
+        Assert.Equal(hides ? "seen" : "seen other", string.Join(' ', book.Blocks.OfType<Paragraph>().Select(p => p.Text)));
+        Assert.Equal(hides ? ["other"] : [], book.Hidden.Select(h => h.Text));
+    }
+
+    [Fact]
+    public void Characters_in_a_section_stand_for_themselves_and_short_names_name_pictures()
+    {
+        var book = Read(Book(Package(Item("a", "a.html"), "<itemref idref=\"a\"/>"), ("OPS/a.html", Page("<p>x &lt; <![CDATA[&lt; y]]></p><img src=\"1.png\"/>")), ("OPS/1.png", "not a picture")), new() { PictureData = true });
+        Assert.Equal("x < &lt; y", Assert.Single(book.Blocks.OfType<Paragraph>()).Text);
+        Assert.Equal(13, Assert.Single(book.Blocks.OfType<Picture>()).Data.Length);
+    }
+
     [Fact]
     public void Only_the_pages_asked_for()
     {

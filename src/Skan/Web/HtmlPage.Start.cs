@@ -234,7 +234,7 @@ internal sealed partial class HtmlPage
         }
         if (description is not null) _context.Characters(description.Length);
         var picture = new Picture { Description = description, PixelWidth = width > 1 ? width : null, PixelHeight = height > 1 ? height : null };
-        if (token.Raw(HtmlAttribute.Src).Length > 5) picture = WithData(picture, token[HtmlAttribute.Src]!.Trim());
+        if (token.Raw(HtmlAttribute.Src).Length > (Book is null ? 5 : 0)) picture = WithData(picture, token[HtmlAttribute.Src]!.Trim());
         else if (Book is not null && (token[HtmlAttribute.XlinkHref] ?? token[HtmlAttribute.Href]) is { } drawn) picture = WithData(picture, drawn.Trim()); // a cover, mostly: a drawing around a picture
         _pictures.Add(picture);
     }
