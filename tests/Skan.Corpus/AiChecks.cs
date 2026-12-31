@@ -104,9 +104,9 @@ internal static class AiChecks
             break;
         }
         clock.Restart();
-        var json = document.ToJson();
+        var json = document.ToJson(new JsonOptions { Data = true });
         var back = Document.FromJson(json, new() { MaxBytes = int.MaxValue / 2 });
         sums.Json += clock.Elapsed.TotalMilliseconds;
-        if (back.ToJson() != json || back.ToMarkdown() != document.ToMarkdown()) { sums.JsonDiffers++; note("json differs", ""); }
+        if (back.ToJson(new JsonOptions { Data = true }) != json || back.ToMarkdown() != document.ToMarkdown()) { sums.JsonDiffers++; note("json differs", ""); }
     }
 }
