@@ -195,7 +195,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
                 "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
-                "units" => string.Concat(document.Provisions().All.Select(u => Unit(u))),
+                "units" => string.Concat(document.Provisions().All.Select(u => Unit(u) + (document.Provisions().Find(u.Address).Contains(u) ? "" : $"lost\t{u.Address}\n"))), // each is to be found by its own address
                 "blocks" => string.Concat(document.Blocks.Select(b => $"{b.Page}\t{b.Role}\t{b.GetType().Name}\t{b.Bounds}\t{(b is TextBlock { Parts.Count: > 0 } whole ? string.Join('/', whole.Parts.Select(p => p.Area.Page)) : "")}\t{(b is TextBlock t ? t.Text.ReplaceLineEndings(" ") : "")}\n")),
                 _ => document.ToText(),
             };

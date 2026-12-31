@@ -11,7 +11,7 @@ internal static class Citation
     private const int Annex = 1 << (int)ProvisionKind.Annex, Part = 1 << (int)ProvisionKind.Part, Book = 1 << (int)ProvisionKind.Book, Title = 1 << (int)ProvisionKind.Title, Division = 1 << (int)ProvisionKind.Division,
         Chapter = 1 << (int)ProvisionKind.Chapter, Subchapter = 1 << (int)ProvisionKind.Subchapter, Article = 1 << (int)ProvisionKind.Article, Section = 1 << (int)ProvisionKind.Section, Clause = 1 << (int)ProvisionKind.Clause,
         Paragraph = 1 << (int)ProvisionKind.Paragraph, Point = 1 << (int)ProvisionKind.Point, Letter = 1 << (int)ProvisionKind.Letter, Item = 1 << (int)ProvisionKind.Item, Indent = 1 << (int)ProvisionKind.Indent;
-    private const int Small = Clause | Paragraph | Point | Letter | Item, Sentence = 0;
+    private const int Small = Clause | Paragraph | Point | Letter | Item, Sentence = 0, Named = (Clause << 1) - 1;
 
     // Whole words, and for longer ones their beginnings, because Polish and German words change their ends: "ustępu 2", "Buchstaben a".
     private static readonly (string Word, bool IsStart, int Kinds)[] Words =
@@ -27,12 +27,12 @@ internal static class Citation
         ("zd", false, Sentence), ("zdani", true, Sentence), ("sentence", true, Sentence), ("satz", false, Sentence),
     ];
 
-    /// <summary>One step of an address: "ust. 2" may be of these kinds and has this number.</summary>
-    private readonly record struct Step(int Kinds, string Number, bool InBrackets = false);
+    /// <summary>One step of an address: "ust. 2" may be of these kinds and has this number. "Article IV" is worth 4, but Exhibit C is C and not a hundred, so both are looked for.</summary>
+    private readonly record struct Step(int Kinds, string Number, bool InBrackets = false, string? Worth = null);
 
     public static IReadOnlyList<Provision> Find(ProvisionTree tree, string address)
     {
-        if (tree.Count == 0 || address.Length > Longest || Read(address, tree.Tongue) is not { Count: > 0 } steps) return [];
+        if (tree.Count == 0 || address.Length > Longest || Read(address) is not { Count: > 0 } steps) return [];
         var found = Search(tree, steps);
         if (found.Count == 0) found = Search(tree, Split(steps));
         if (found.Count == 0) found = Search(tree, Raised(steps));
@@ -41,9 +41,12 @@ internal static class Citation
 
     private static IReadOnlyList<Provision> Search(ProvisionTree tree, List<Step> steps)
     {
-        return steps.Count == 0 ? [] : tree.ByNumber.TryGetValue(steps[^1].Number, out var units) && Among(units) is { Length: > 0 } found ? found : Among(tree.Ranges);
-
-        Provision[] Among(IEnumerable<Provision> units) => [.. units.Where(u => Is(u, steps)).OrderBy(u => u.IsQuoted)];
+        if (steps.Count == 0) return [];
+        IEnumerable<Provision> units = tree.Ranges;
+        if (tree.ByNumber.TryGetValue(steps[^1].Number, out var known)) units = known.Concat(units);
+        if (steps[^1].Worth is { } worth && worth != steps[^1].Number && tree.ByNumber.TryGetValue(worth, out known)) units = known.Concat(units);
+        // Those of the document itself first, then those of its annexes, then those of others that it quotes.
+        return [.. units.Where(u => Is(u, steps)).Distinct().OrderBy(u => u.IsQuoted ? 2 : Addresses.IsOfAnnex(u) ? 1 : 0).ThenBy(u => u.FirstBlock).ThenBy(u => u.Start)];
     }
 
     /// <summary>"Article 4.2" may be the second paragraph of Article 4.</summary>
@@ -91,7 +94,7 @@ internal static class Citation
     private static bool IsImplied(Provision unit, Provision above) =>
         unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(above.Number + ".", StringComparison.Ordinal));
 
-    private static bool Agrees(Provision unit, Step step) => (step.Kinds & 1 << (int)unit.Kind) != 0 && (KeyOf(unit) == step.Number || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
+    private static bool Agrees(Provision unit, Step step) => ((step.Kinds & 1 << (int)unit.Kind) != 0 || (step.Kinds & Article) != 0 && unit.Mark.Digits == Digits.Dotted) && (KeyOf(unit) is var key && (key == step.Number || key == step.Worth) || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
 
     /// <summary>The value of "7a" or "109^2"; null for anything else.</summary>
     private static Order? OrderOf(string number)
@@ -131,7 +134,7 @@ internal static class Citation
 
     // ---- Reading an address
 
-    private static List<Step>? Read(string text, Tongue tongue)
+    private static List<Step>? Read(string text)
     {
         var steps = new List<Step>();
         text = Plain(text.Trim());
@@ -144,7 +147,7 @@ internal static class Citation
             if (text[at] == '(' || char.IsAsciiDigit(text[at]))
             {
                 var brackets = text[at] == '(';
-                if (Number(text, ref at, tongue, false) is not { } alone) return null;
+                if (Number(text, ref at) is not { } alone) return null;
                 steps.Add(new(brackets ? Small : Section | Small, alone, brackets));
                 continue;
             }
@@ -159,7 +162,7 @@ internal static class Citation
             Spaces(text, ref at);
             if (kinds == Annex && (Is(text, at, "nr") || Is(text, at, "no"))) { at += 2; Spaces(text, ref at); }
             var before = at;
-            if (Number(text, ref at, tongue, kinds < Article && kinds != Sentence, kinds is Sentence or Indent || kinds < Article) is { } number)
+            if (Number(text, ref at) is { } number)
             {
                 // "art. 41–43" is cited as it is printed; "ust. 1–2" of what is not printed so is nothing.
                 var dash = at;
@@ -168,10 +171,10 @@ internal static class Citation
                 {
                     at = dash + 1;
                     Spaces(text, ref at);
-                    if (Number(text, ref at, tongue, false) is not { } last) return null;
+                    if (Number(text, ref at) is not { } last) return null;
                     number = $"{number}–{last}";
                 }
-                if (kinds != Sentence) steps.Add(new(kinds, number));
+                if (kinds != Sentence) steps.Add(new(kinds, number, Worth: (kinds & Named) != 0 || kinds == Indent ? Worth(number, kinds != Indent) : null));
             }
             else if (kinds == Annex) { steps.Add(new(kinds, "")); at = before; }
             else return null;
@@ -185,7 +188,7 @@ internal static class Citation
         while (at < text.Length && (char.IsWhiteSpace(text[at]) || text[at] == '.')) at++;
     }
 
-    private static string? Number(string text, ref int at, Tongue tongue, bool roman, bool words = false)
+    private static string? Number(string text, ref int at)
     {
         var open = at < text.Length && text[at] == '(';
         if (open) at++;
@@ -195,8 +198,13 @@ internal static class Citation
         while (at < text.Length && char.IsLetter(text[at])) at++;
         // "7ust. 2": a word that stuck to the number is not a part of it.
         var suffix = text[letters..at];
-        if (suffix.Length > (letters > from ? 3 : 14) || letters > from && suffix.Length > 0 && Array.Exists(Words, w => w.Word == suffix)) at = letters;
-        if (at == from) return null;
+        if (suffix.Length > (letters > from ? 3 : 14) || letters > from && suffix.Length > 0 && Array.Exists(Words, w => w.Word == suffix) && HasNumber(text, at)) at = letters;
+        // "załącznik art. 1": the annex has no number, and "art" is none.
+        if (at == from || letters == from && !open && Array.Exists(Words, w => w.IsStart ? suffix.StartsWith(w.Word, StringComparison.Ordinal) : suffix == w.Word))
+        {
+            at = from;
+            return null;
+        }
         var number = text[from..at];
         if (open)
         {
@@ -205,9 +213,23 @@ internal static class Citation
         }
         else if (at < text.Length && text[at] == ')') at++;
         if (letters > from) return number;
-        if (words && UnitWords.Ordinals.TryGetValue(number.ToUpperInvariant(), out var ordinal)) return ordinal.ToString(CultureInfo.InvariantCulture);
-        if (UnitWords.Names.Contains(number.ToUpperInvariant())) return number;
-        if (number.Length > 6) return null;
-        return roman && MarkReader.Roman(number) is > 0 and var value ? value.ToString(CultureInfo.InvariantCulture) : number;
+        var upper = number.ToUpperInvariant();
+        return number.Length <= 6 || UnitWords.Ordinals.ContainsKey(upper) || UnitWords.Names.Contains(upper) || MarkReader.Roman(number) > 0 ? number : null;
+    }
+
+    /// <summary>Whether a number or a letter comes next: "7ust. 2" is art. 7 ust. 2, but art. 62zd is an article.</summary>
+    private static bool HasNumber(string text, int at)
+    {
+        Spaces(text, ref at);
+        return at < text.Length && (char.IsAsciiDigit(text[at]) || char.IsLetter(text[at]) && (at + 1 == text.Length || !char.IsLetter(text[at + 1])));
+    }
+
+    /// <summary>What a Roman number or one in words is worth: "iva" is 4a, "drugie" 2.</summary>
+    private static string? Worth(string number, bool roman)
+    {
+        if (UnitWords.Ordinals.TryGetValue(number.ToUpperInvariant(), out var ordinal)) return ordinal.ToString(CultureInfo.InvariantCulture);
+        for (var end = number.Length; roman && end > 0 && end >= number.Length - 2; end--)
+            if (MarkReader.Roman(number.AsSpan(0, end)) is > 0 and var value) return value.ToString(CultureInfo.InvariantCulture) + number[end..];
+        return null;
     }
 }

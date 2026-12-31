@@ -6,7 +6,7 @@ namespace Skan.Units;
 internal sealed class MarkReader(Tongue tongue)
 {
     private const int Looked = 400, MostMarks = 5, MostParts = 8;
-    private static readonly System.Buffers.SearchValues<char> Opening = System.Buffers.SearchValues.Create("„“«”»");
+    private static readonly System.Buffers.SearchValues<char> Opening = System.Buffers.SearchValues.Create("„“«”»,'");
     private static readonly System.Buffers.SearchValues<char> Cuts = System.Buffers.SearchValues.Create("„“«\")–");
 
     /// <summary>What stands after a range of numbers, because only what is gone is printed so.</summary>
@@ -20,7 +20,7 @@ internal sealed class MarkReader(Tongue tongue)
     private readonly List<int> _notes = []; // where the numbers of footnotes stood
 
     // Places in the middle of blocks that may start a unit cost a look each, so a text made of nothing else would take long.
-    private int _looks = 200_000;
+    private int _looks = 200_000, _seen;
 
     public void Read(List<Lead> to, int index, Block block)
     {
@@ -35,10 +35,11 @@ internal sealed class MarkReader(Tongue tongue)
             var next = Cut(text.Text, at);
             if (next < 0) break;
             at = next;
-            _looks--;
             Take(null, text, at, text.Text.Length);
+            _looks -= 1 + _seen / Looked;
             var end = 0;
-            if (One(ref end, [], hasMarker: false) is null) continue;
+            // "(clauses 1.1, 2.2) Payment" has a number before a bracket too; only with the number of a footnote does it start something.
+            if (One(ref end, [], hasMarker: false) is not { } mark || char.IsLetterOrDigit(text.Text[at]) && mark is { Noted: false, Word: null }) continue;
             to.Add(Part(index, text, from, at));
             from = at;
         }
@@ -144,7 +145,8 @@ internal sealed class MarkReader(Tongue tongue)
         }
         var own = text.Text.AsSpan(from, to - from);
         Ends(lead, own);
-        lead.StartsQuote = lead.Open > 0 && own.TrimStart() is ['„' or '“' or '«', ..];
+        lead.StartsWithMark = own.TrimStart() is ['“' or '„', ..];
+        lead.StartsQuote = lead.Open > 0 && own.TrimStart() is ['„' or '“' or '«' or '”', ..] or [',', ',', ..];
         return lead;
     }
 
@@ -172,8 +174,9 @@ internal sealed class MarkReader(Tongue tongue)
         var spans = block.Spans;
         int next = 0, high = spans.Count;
         while (next < high) if (spans[(next + high) / 2] is var middle && middle.Start + middle.Length <= start) next = (next + high) / 2 + 1; else high = (next + high) / 2;
-        for (var i = start; i < stop && _length < Looked; i++)
+        for (var i = start; i < stop && _length < Looked && i - start < 8 * Looked; i++) // what nobody sees may be long
         {
+            _seen = i - start;
             while (next < spans.Count && spans[next].Start + spans[next].Length <= i) next++;
             if (!(next < spans.Count && spans[next].Start <= i && spans[next].Style.HasFlag(TextStyle.Superscript)) && !IsRaised(text[i]))
             {
@@ -263,7 +266,8 @@ internal sealed class MarkReader(Tongue tongue)
         var dot = At(at) is '.' or ':';
         if (dot) at++;
         var noted = false;
-        if (At(at) is not ('\0' or ' ' or '–' or '—' or '-')) 
+        var isGlued = !dot && kind >= ProvisionKind.Article && At(at) == '(' && IsBeforeText(at);
+        if (!isGlued && At(at) is not ('\0' or ' ' or '–' or '—' or '-'))
         {
             // "Art. 5.2)": the number of a footnote that nobody raised.
             var note = at;
@@ -277,7 +281,21 @@ internal sealed class MarkReader(Tongue tongue)
         // What follows tells a start from a sentence that begins with "§ 5 ust. 1 stosuje się…" or "Section 4.2 applies to…".
         if (kind == ProvisionKind.Annex ? char.IsLower(c) && !Same("do ", next) && !Same("to ", next) && !Same("zu", next) : c is ',' or ';' or ')' || char.IsLower(c) && !(dot && kind is >= ProvisionKind.Article && _length - next > 30 && !Same("ust", next) && !Same("pkt", next) && !Same("abs", next)))
             return null;
-        return mark.Value with { Word = kind, Label = label, Noted = noted };
+        return mark.Value with { Word = kind, Label = label, Noted = noted, IsGlued = isGlued };
+    }
+
+    /// <summary>Whether a text starts after "(b)(iv)", and not the rest of a sentence as in "Section 7(b)(iv) applies to…".</summary>
+    private bool IsBeforeText(int at)
+    {
+        for (var groups = 0; At(at) == '(' && groups < 4; groups++)
+        {
+            var from = ++at;
+            while (char.IsAsciiLetterOrDigit(At(at)) && at - from < 5) at++;
+            if (at == from || At(at) != ')') return false;
+            at++;
+        }
+        while (At(at) == ' ') at++;
+        return At(at) is '\0' or '„' or '“' or '"' || char.IsUpper(At(at));
     }
 
     private bool Same(string word, int at)
@@ -304,7 +322,7 @@ internal sealed class MarkReader(Tongue tongue)
             while (dotted && At(at) == '.' && char.IsAsciiDigit(At(at + 1)) && parts < MostParts)
             {
                 before = new(_text, from, at - from);
-                if (++at < _length && _text[at] == '0' && char.IsAsciiDigit(At(at + 1))) return null; // a date
+                if (++at < _length && _text[at] == '0' && char.IsAsciiDigit(At(at + 1)) && !any && tongue != Tongue.English) return null; // a date, but in English contracts 1.01 is a number
                 main = 0;
                 var start = at;
                 while (char.IsAsciiDigit(At(at)) && !_raised[at])
@@ -315,20 +333,25 @@ internal sealed class MarkReader(Tongue tongue)
                 parts++;
             }
             if (dotted && At(at) == '.' && char.IsAsciiDigit(At(at + 1))) return null; // more levels than anything has
+            if (!any && parts == 3 && main >= 1000) return null; // 1.12.2031
             var raised = 0;
             var high = at;
             while (at < _length && _raised[at] && char.IsAsciiDigit(_text[at]) && at - high < 4) raised = raised * 10 + (_text[at++] - '0');
             var letters = at;
             while (at < _length && at - letters < 4 && char.IsAsciiLetterLower(_text[at])) at++;
+            // Section 1A, or everything in capitals: ART. 5A.
+            if (at == letters) while (at < _length && at - letters < 2 && char.IsAsciiLetterUpper(_text[at])) at++;
             if (at - letters > 3 || char.IsLetterOrDigit(At(at))) return null;
             var suffix = new string(_text, letters, at - letters);
             var number = high == letters ? new string(_text, from, at - from) : string.Concat(_text.AsSpan(from, high - from), Up(_text.AsSpan(high, letters - high)), suffix);
-            return new(parts > 1 ? Digits.Dotted : Digits.Number, Around.None, number, new(main, raised, suffix, before));
+            return new(parts > 1 ? Digits.Dotted : Digits.Number, Around.None, number, new(main, raised, suffix.ToLowerInvariant(), before));
         }
         if (!any) return null;
         while (char.IsLetter(At(at)) && at - from < 14) at++;
         if (at == from || char.IsLetterOrDigit(At(at))) return null;
         var word = _text.AsSpan(from, at - from);
+        // "Article V" or "Exhibit V": the builder tells by those before it, and this is only what is more likely.
+        if (word is ['L' or 'C']) return new(Digits.UpperLetter, Around.None, new(word), new(word[0] - 'A' + 1)) { Roman = Roman(word) };
         if (UpperRoman(word) is { } roman) return new(Digits.UpperRoman, Around.None, new(word), new(roman.Value, 0, roman.Letters)) { Roman = roman.Value };
         if (word.Length == 1 && char.IsAsciiLetterUpper(word[0])) return new(Digits.UpperLetter, Around.None, new(word), new(word[0] - 'A' + 1));
         var upper = new string(word).ToUpperInvariant();
@@ -343,13 +366,15 @@ internal sealed class MarkReader(Tongue tongue)
         return new(to);
     }
 
-    /// <summary>XII, or IVa.</summary>
+    /// <summary>XII, or IVa, or in a heading of capitals IVA.</summary>
     private static (int Value, string Letters)? UpperRoman(ReadOnlySpan<char> word)
     {
         var end = word.IndexOfAnyExcept("IVXLC");
         if (end < 0) end = word.Length;
-        if (end == 0 || end > 9 || word.Length - end > 2 || end < word.Length && word[end..].ContainsAnyExceptInRange('a', 'z')) return null;
-        return Roman(word[..end]) is > 0 and var value ? (value, new(word[end..])) : null;
+        if (end == 0 || end > 9 || word.Length - end > 2) return null;
+        var isCapital = word[end..] is [>= 'A' and <= 'H'];
+        if (end < word.Length && !isCapital && word[end..].ContainsAnyExceptInRange('a', 'z')) return null;
+        return Roman(word[..end]) is > 0 and var value && !(isCapital && value >= 40) ? (value, new string(word[end..]).ToLowerInvariant()) : null;
     }
 
     /// <summary>What a Roman number is worth; 0 when it is none.</summary>
@@ -440,8 +465,8 @@ internal sealed class MarkReader(Tongue tongue)
         var first = char.ToLowerInvariant(word[0]) - 'a' + 1;
         var text2 = new string(word);
         if (word.Length == 1) return new(isLower ? Digits.Letter : Digits.UpperLetter, closing, text2, new(first)) { Roman = roman, Noted = isNoted };
-        if (word.Length == 2 && roman == 0 && isLower && closing != Around.Dot) return new(tongue == Tongue.Polish ? Digits.Letter : Digits.Double, closing, text2, new(first, 0, text2[1..]));
-        return roman > 0 && (word.Length > 1) ? new(isLower ? Digits.Roman : Digits.UpperRoman, closing, text2, new(roman)) { Roman = roman } : null;
+        if (word.Length == 2 && isLower && closing != Around.Dot) return new(tongue == Tongue.Polish ? Digits.Letter : Digits.Double, closing, text2, new(first, 0, text2[1..])) { Roman = roman, Noted = isNoted };
+        return roman > 0 && (word.Length > 1) ? new(isLower ? Digits.Roman : Digits.UpperRoman, closing, text2, new(roman)) { Roman = roman, Noted = isNoted } : null;
     }
 
     private bool Free(int at) => At(at) is '\0' or ' ' or '„' or '“' or '"' or '[' or '–' or '(';
@@ -456,7 +481,7 @@ internal sealed class MarkReader(Tongue tongue)
         var quote = end;
         while (quote > 0 && text[quote - 1] is '.' or ',' or ';' or ')' or ' ' or >= '0' and <= '9' && end - quote < 8) quote--;
         var last = quote > 0 ? text[quote - 1] : '\0';
-        lead.EndsQuote = last is '”' or '»' or '"' || last == '“' && (tongue == Tongue.German || text[..(quote - 1)].Contains('„')) || last == '\'' && quote > 1 && text[quote - 2] == '\'';
+        lead.EndsQuote = last is '”' or '»' or '"' || last == '“' && tongue != Tongue.English || last == '\'' && quote > 1 && text[quote - 2] == '\'';
         lead.EndsStraight = last == '"';
         if (end > 0)
         {
@@ -466,13 +491,28 @@ internal sealed class MarkReader(Tongue tongue)
             lead.EndsSentence = c is '.' or '!' or '?' || lead.EndsQuote;
         }
         var open = 0;
-        var polish = tongue != Tongue.English;
-        for (var rest = text; rest.IndexOfAny(Opening) is >= 0 and var i; rest = rest[(i + 1)..])
-            open += rest[i] switch { '„' or '«' => 1, '“' => tongue == Tongue.English ? 1 : -1, '»' => -1, _ => polish && i == 0 && rest.Length == text.Length ? 1 : -1 };
+        for (var i = 0; i < text.Length && text[i..].IndexOfAny(Opening) is >= 0 and var step; i++)
+        {
+            i += step;
+            var next = i + 1 < text.Length ? text[i + 1] : ' ';
+            if (text[i] is ',' or '\'')
+            {
+                // ,,typed'' with commas and apostrophes.
+                if (next != text[i] || tongue == Tongue.English) continue;
+                if (text[i] == '\'') open -= i > 0 && !char.IsWhiteSpace(text[i - 1]) ? 1 : 0;
+                else if (IsBeforeWord(text, i, i + 2)) open++;
+                i++;
+            }
+            else open += text[i] switch { '„' or '«' => 1, '»' => -1, '“' when tongue == Tongue.English => 1, '”' when tongue == Tongue.English => -1, _ => IsBeforeWord(text, i, i + 1) ? 1 : -1 };
+        }
         lead.Open = open;
         lead.IsContents = IsContents(text[..end]);
         lead.IsSignature = end is > 0 and < 160 && IsSignature(text[..end]);
     }
+
+    /// <summary>Outside English “ and ” open or close, and only what stands around them tells which.</summary>
+    private static bool IsBeforeWord(ReadOnlySpan<char> text, int from, int to) =>
+        (from == 0 || char.IsWhiteSpace(text[from - 1]) || text[from - 1] == '(') && to < text.Length && (char.IsLetterOrDigit(text[to]) || text[to] == '§');
 
     /// <summary>Whether the last word joins what follows: "…, or".</summary>
     private static bool Ending(ReadOnlySpan<char> text)

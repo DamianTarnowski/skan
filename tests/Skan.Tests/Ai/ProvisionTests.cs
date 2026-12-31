@@ -9,12 +9,18 @@ public class ProvisionTests
     private static Document Doc(params Block[] blocks) => new() { Format = DocumentFormat.Docx, Blocks = blocks };
 
     /// <summary>Lines as blocks: "# " starts a heading, "[1)] " an item with that mark, "[] " a bullet, everything else is a paragraph.</summary>
-    private static Document Lines(string text) => Doc([.. text.ReplaceLineEndings("\n").Trim().Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Select(Line)]);
+    internal static Document Lines(string text) => Doc([.. text.ReplaceLineEndings("\n").Trim().Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Select(Line)]);
 
     private static Block Line(string line) => line.StartsWith("# ") ? new Heading(line[2..], 2) : line.StartsWith('[') && line.IndexOf("] ") is var end and > 0
         ? new ListItem(line[(end + 2)..]) { Marker = end > 1 ? line[1..end] : null } : new Paragraph(line);
 
-    private static string[] Addresses(Document document) => [.. document.Provisions().All.Select(p => p.IsQuoted ? "> " + p.Address : p.Address)];
+    /// <summary>The addresses of all provisions, "> " before quoted ones. Each has to be found by its own address.</summary>
+    internal static string[] Addresses(Document document)
+    {
+        var tree = document.Provisions();
+        Assert.All(tree.All, p => Assert.True(tree.Find(p.Address).Contains(p), $"{p.Address} is not found"));
+        return [.. tree.All.Select(p => p.IsQuoted ? "> " + p.Address : p.Address)];
+    }
 
     private static Provision One(Document document, string address) => Assert.Single(document.Provisions().Find(address));
 

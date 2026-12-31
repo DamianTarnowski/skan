@@ -58,6 +58,9 @@ public sealed class Provision
 
     /// <summary>The last part with a number such as 4.2, and which ways to write a number were used for the parts: asked for at every new one, so not looked for among them.</summary>
     internal Provision? LastDotted { get; private set; }
+
+    /// <summary>The last part that is quoted no deeper than this one.</summary>
+    internal Provision? LastOwn { get; private set; }
     private long _forms;
 
     internal bool HasForm(Mark mark) => (_forms & Form(mark)) != 0;
@@ -66,6 +69,9 @@ public sealed class Provision
     internal void Add(Provision part)
     {
         Inside.Add(part);
+        // What is quoted here has numbers of its own, which do not count among those of the provision.
+        if (part.Quote != Quote) return;
+        LastOwn = part;
         _forms |= Form(part.Mark);
         if (part.Mark.Digits == Digits.Dotted) LastDotted = part;
     }

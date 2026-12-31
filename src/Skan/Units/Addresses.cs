@@ -30,6 +30,9 @@ internal static class Addresses
     /// <summary>An announcement puts the whole text of an act in its annex, and nobody cites that act as an annex.</summary>
     private static bool IsWholeAct(Provision annex) => annex is { Number: "", AnnouncesAct: true };
 
+    /// <summary>Whether the address starts with an annex.</summary>
+    public static bool IsOfAnnex(Provision unit) => Annex(unit) is { } annex && !IsWholeAct(annex);
+
     private static Provision? Annex(Provision unit)
     {
         for (var above = unit.Parent; above is not null; above = above.Parent)

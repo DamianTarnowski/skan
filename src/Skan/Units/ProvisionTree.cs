@@ -66,8 +66,10 @@ public sealed partial class ProvisionTree
             // "Annex 2" printed at the top of its first page looks like the header of the pages, and often it is that too.
             else if (block is TextBlock { Role: BlockRole.PageHeader, Text.Length: < 40 })
             {
+                var before = leads.Count;
                 reader.Read(leads, i, block);
-                if (leads[^1].Marks is not [{ Word: ProvisionKind.Annex, Number.Length: > 0 }]) leads.RemoveAt(leads.Count - 1);
+                if (leads.Count == before + 1 && leads[^1].Marks is [{ Word: ProvisionKind.Annex, Number.Length: > 0 }]) leads[^1].IsHeader = true;
+                else leads.RemoveRange(before, leads.Count - before);
             }
         }
         return leads;
@@ -236,8 +238,9 @@ public sealed partial class ProvisionTree
         for (var i = unit.FirstBlock; i <= unit.LastBlock; i++)
         {
             var block = Document.Blocks[i];
-            if (block.Role != BlockRole.Body) continue;
+            if (block.Role != BlockRole.Body && i != unit.FirstBlock) continue;
             var (from, to) = Range(unit, i);
+            if (block is TextBlock && to <= from) continue;
             if (block is Table table) Chunker.AreasOfCells(areas, table, 0, table.Cells.Count);
             else if (block is TextBlock text && (from > 0 || to < text.Text.Length))
             {
