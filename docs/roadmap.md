@@ -240,6 +240,16 @@ Does it matter to a model what reads the document? 262 questions about 21 Polish
 - With the whole act in front of it the model does as well with the text of Poppler: 120 of 141, and 122 with that of Skan. The same is true of copying a provision word for word (55 provisions: 47 with Skan, 45 with Poppler, 44 with the PDF itself) and of finding a value in a table of the competition above (169 questions: 169, 166 and 167). None of these differences is more than chance.
 - For these questions about tables we first took the wrong half by mistake: eight of the 16 files kept aside went to the model, and single questions about four of them were on the screen. The answers were thrown away unread, and no rule was changed for them.
 
+What changed between two versions? The same model was asked to list the changes in 32 acts of up to 200,000 letters, 366 changes that a program had made (paragraphs that were only moved are not counted). It got either both versions as Markdown, or the answer of `compare_documents`. Three rounds, because the answers of the model differ from one to the next:
+
+| What the model gets | Found, of 366 | Named, though it was not changed | Tokens for a pair |
+|---|---|---|---|
+| Both versions | 317, 329, 302 | 62, 80, 86 | 35,500 |
+| The answer of `compare_documents` | 289, 343, 348 | 6, 12, 7 | 1,360 |
+
+- In the first round with the tool the model answered twice that nothing had changed (0 of 42 and 0 of 24), with a full list in front of it. Asked again it named 39 to 42 and 21 or 22 of them, and once more nothing. So a program should show the comparison itself, and not only what a small model makes of it.
+- These are files from the half that the rules of the comparison were made with; the table above on two versions has the numbers for the other half.
+
 ## Files made to do harm
 
 22 files, each in a process of its own with 1 GB of memory and 20 seconds: packed bombs of 2 and 4 GB, a hundred thousand tables in each other, forms that draw each other, lists that run in circles, entities of XML, one text used a hundred thousand times. A program passes when it gives text or an ordinary error; it fails when it is killed for time or memory, or takes the process down with it. Only the files of formats that a program reads are counted.
