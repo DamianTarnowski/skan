@@ -8,6 +8,9 @@ internal sealed class Region
     public List<LayoutLine> Lines { get; init; } = [];
     public PlacedTable? Table { get; init; }
     public Bounds Bounds { get; init; }
+
+    /// <summary>How it is turned, when not like the rest of its page: a table printed sideways beside a column of level text.</summary>
+    public Frame? Frame { get; init; }
 }
 
 /// <summary>Finds the order in which the parts of a page are read: columns, headlines over them, and tables.</summary>
@@ -18,7 +21,7 @@ internal sealed class PageLayout(ReadContext context)
     private readonly TableFinder _tables = new(context);
     private double _body = 10;
 
-    private readonly record struct Item(Bounds Box, LayoutLine? Line, PlacedTable? Table);
+    private readonly record struct Item(Bounds Box, LayoutLine? Line, PlacedTable? Table, List<Region>? Aside = null);
 
     /// <param name="page">The page.</param>
     /// <param name="frame">How it is turned.</param>
@@ -28,15 +31,56 @@ internal sealed class PageLayout(ReadContext context)
     {
         var output = new List<Region>();
         var items = new List<Item>();
+        List<Region> last = [];
+        int Turned(short angle) => words.Count(w => w.Angle == angle);
+        var (up, down) = (Turned(270), Turned(90));
         if (tags is not null) foreach (var table in _tables.Tagged(page, frame, tags, words)) items.Add(new(table.Bounds, null, table));
+        context.Work(words.Count / 2);
+        foreach (var (angle, count) in ((short, int)[])[(90, down), (270, up)])
+        {
+            // Words that the tags put into a table are gone, and the letters of the page would bring them back.
+            if (count < 12 || Turned(angle) != count || Sideways(page, frame, words, angle) is not var (box, inside, rest)) continue;
+            items.Add(new(box, null, null, inside));
+            last.AddRange(rest);
+        }
         foreach (var table in _tables.Ruled(page, frame, words)) items.Add(new(table.Bounds, null, table));
         var lines = LineBuilder.Lines(words, context);
         _body = Body(lines);
+        _tables.Text = lines.Count > 0 ? (lines.Min(l => l.Top), lines.Max(l => l.Bottom)) : (0, 1);
         // What stands at an angle is not part of any column. It is read after the rest.
         foreach (var line in lines) if (line.Angle == 0) items.Add(new(line.Bounds, line, null));
         Cut(items, output, 0);
         foreach (var line in lines) if (line.Angle != 0) output.Add(new() { Lines = [line], Bounds = line.Bounds });
+        output.AddRange(last);
         return output;
+    }
+
+    /// <summary>
+    /// A table that runs up or down a page whose other text is level. Its words are laid out in their own direction, together with the title over it and the notes under it, and taken out of the words of the page.
+    /// </summary>
+    private (Bounds Box, List<Region> Inside, List<Region> Others)? Sideways(PageDrawing page, Frame frame, List<LayoutWord> words, short angle)
+    {
+        var turned = new Frame((short)((frame.Turn + angle) % 360));
+        var own = WordBuilder.Words(page, turned.Turn, (in g) => g.Angle == turned.Turn && (context.KeepHidden || g.Hidden is null));
+        context.Work(own.Count);
+        foreach (var word in own) PdfReader.Link(word, turned, page, context);
+        var regions = Read(page, turned, own, null).ConvertAll(r => new Region { Lines = r.Lines, Table = r.Table, Bounds = r.Bounds, Frame = turned });
+        if (regions.Find(r => r.Table is not null) is not { } first) return null;
+        // What stands far from the tables, such as a stamp along the edge of the page, is read after everything else.
+        var (box, inside, rest) = (first.Bounds, new List<Region>(), new List<Region>());
+        foreach (var region in regions) if (region.Table is not null) box = box.Union(region.Bounds);
+        foreach (var region in regions)
+        {
+            var b = region.Bounds;
+            var isNear = b.Left < box.Right && b.Right > box.Left && b.Top < box.Bottom + 4 * _body && b.Bottom > box.Top - 4 * _body;
+            (isNear ? inside : rest).Add(region);
+            if (isNear) box = box.Union(b);
+        }
+        var place = frame.In(turned.Out(box));
+        // Level text all over it means that it does not stand beside the text but behind it.
+        if (words.Count(w => w.Angle == 0 && w.Middle > place.Left && w.Middle < place.Right && (w.Top + w.Bottom) / 2 is var y && y > place.Top && y < place.Bottom) > 5) return null;
+        words.RemoveAll(w => w.Angle == angle);
+        return (place, inside, rest);
     }
 
     private static double Body(List<LayoutLine> lines)
@@ -85,11 +129,11 @@ internal sealed class PageLayout(ReadContext context)
             }
         }
         // Tables that no lane parts from the text next to them: the text above, the table, the text below.
-        foreach (var table in items.Where(i => i.Table is not null).OrderBy(i => i.Box.Top).ToList())
+        foreach (var table in items.Where(i => i.Line is null).OrderBy(i => i.Box.Top).ToList())
         {
             var middle = (table.Box.Top + table.Box.Bottom) / 2;
             Lines(items.FindAll(i => i.Line is not null && (i.Box.Top + i.Box.Bottom) / 2 < middle), output);
-            output.Add(new() { Table = table.Table, Bounds = table.Box });
+            if (table.Aside is { } aside) output.AddRange(aside); else output.Add(new() { Table = table.Table, Bounds = table.Box });
             items = items.FindAll(i => i.Line is not null && (i.Box.Top + i.Box.Bottom) / 2 >= middle);
         }
         Lines(items.FindAll(i => i.Line is not null), output);
@@ -203,9 +247,12 @@ internal sealed class PageLayout(ReadContext context)
             for (var k = from; k < rows.Count; k++)
             {
                 context.Work(4 + rows[k].Count * 2);
-                if (k > from && rows[k].Min(l => l.Top) - rows[k - 1].Max(l => l.Bottom) > 2.2 * _body) break;
-                if (rows[k].Count >= 2) alone = 0; else if (++alone > 1) break;
                 var next = Merge(lanes, rows[k]);
+                // Several columns that all go on under a wider gap are one table still.
+                var gap = k > from ? rows[k].Min(l => l.Top) - rows[k - 1].Max(l => l.Bottom) : 0;
+                if (gap > 2.2 * _body && !(gap < 5 * _body && lanes.Count >= 4 && next.Count == lanes.Count && rows[k].Count >= 3)) break;
+                // The text of one cell may go on for some lines beside empty ones, as long as it keeps to its column.
+                if (rows[k].Count >= 2) alone = 0; else if (++alone > (lanes.Count >= 3 && next.Count == lanes.Count && (many >= 2 || lanes.Count >= 5) ? 12 : 1)) break;
                 if (next.Count < 2 || next.Count < lanes.Count - 1 && k > from + 1) break;
                 lanes = next;
                 if (rows[k].Count < 2) continue;

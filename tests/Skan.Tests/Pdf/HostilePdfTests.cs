@@ -27,9 +27,9 @@ public class HostilePdfTests(ITestOutputHelper log)
     }
 
     /// <summary>A page with tables that tags describe.</summary>
-    private static byte[] Tagged(int tables, int cells, int columns, string attributes, Func<int, (double X, double Y)> place) => With(b =>
+    private static byte[] Tagged(int tables, int cells, int columns, string attributes, Func<int, (double X, double Y)> place, string drawn = "") => With(b =>
     {
-        var page = b.Page("BT /F1 1 Tf " + Repeat(tables * cells, i => $"/TD <</MCID {i}>> BDC 1 0 0 1 {place(i).X:0.0} {place(i).Y:0.0} Tm (a) Tj EMC ".Replace(',', '.')) + "ET");
+        var page = b.Page(drawn + "BT /F1 1 Tf " + Repeat(tables * cells, i => $"/TD <</MCID {i}>> BDC 1 0 0 1 {place(i).X:0.0} {place(i).Y:0.0} Tm (a) Tj EMC ".Replace(',', '.')) + "ET");
         var root = b.Add("");
         var mark = 0;
         var all = new System.Text.StringBuilder();
@@ -137,6 +137,10 @@ public class HostilePdfTests(ITestOutputHelper log)
         }),
         ["paragraphs without end"] = () => OnePage("BT /F1 1 Tf " + Repeat(40_000, i => $"1 0 0 1 {i % 7 * 80 + 10} {840 - i / 7 * 0.14:0.00} Tm (word and word and word.) Tj ".Replace(',', '.')) + "ET"),
         ["words that turn a little each time"] = () => OnePage("BT /F1 5 Tf " + Repeat(50_000, i => $"{Math.Cos(i):0.0000} {Math.Sin(i):0.0000} {-Math.Sin(i):0.0000} {Math.Cos(i):0.0000} {i % 590} {i % 839} Tm (ab) Tj ".Replace(',', '.')) + "ET"),
+        ["fifty thousand pieces in one cell"] = () => OnePage(At(20, 700, "Name") + At(80, 700, new string('m', 100), 9) + At(20, 688, "One") + "BT /F1 0.02 Tf " + Repeat(50_000, i => FormattableString.Invariant($"1 0 0 1 {80 + i * 0.01:0.000} 688 Tm (ii) Tj ")) + "ET " + Repeat(20, i => At(20, 676 - 12 * i, "More") + At(80, 676 - 12 * i, "and more"))),
+        ["a page full of points"] = () => OnePage(Repeat(200_000, i => FormattableString.Invariant($"{i % 1000 * 0.58:0.00} {840 - i / 1000 * 4} 0.4 0.4 re ")) + "f " + Lines(72, 700, 4, [.. Enumerable.Range(0, 150).Select(i => $"word {i} and more")])),
+        ["thousands of lines written with full stops"] = () => OnePage("BT /F1 2 Tf " + Repeat(60_000, i => FormattableString.Invariant($"1 0 0 1 {i % 10 * 58} {840 - i / 10 * 0.14:0.00} Tm ({(i % 11 == 0 ? "a word" : "............")}) Tj ")) + "ET"),
+        ["thousands of short lines beside tagged rows"] = () => Tagged(1, 12_000, 3, "", i => (40 + i % 3 * 150, 830 - i / 3 * 0.2), Repeat(50_000, i => FormattableString.Invariant($"{40 + i % 40 * 11} {830 - i / 40 * 0.6:0.00} m {40 + i % 40 * 11} {824 - i / 40 * 0.6:0.00} l S "))),
         ["an inline picture that never ends"] = () => OnePage(Repeat(50_000, _ => "BI /W 9 /H 9 ID ") + "EI " + At(72, 700, "end")),
         ["arrays in arrays"] = () => OnePage(new string('[', 1_000_000) + " " + At(72, 700, "end")),
         ["ten million empty names in one object"] = () => Packed(1, "[" + new string('/', 10_000_000) + "]"),

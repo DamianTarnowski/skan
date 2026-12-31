@@ -39,6 +39,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         public Bounds Bounds => Lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b));
         public double GapBefore { get; init; }
         public bool IsAtEdge { get; init; } // of the page, where its running title stands
+        public bool IsAside { get; init; } // runs up or down a page of level text
         public bool EndsColumn { get; set; }
         public bool ContinuesNote { get; set; } // which began on the page before, or in the column before
         public IReadOnlyList<TextPart> Parts { get; init; } = []; // when it was joined over columns or pages
@@ -63,7 +64,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             {
                 if (region.Table is { } table)
                 {
-                    var placed = table.ToTable(page.Number) with { Bounds = page.Frame.Out(table.Bounds), Cells = Turned(table.Cells, page.Frame) };
+                    var frame = region.Frame ?? page.Frame;
+                    var placed = table.ToTable(page.Number) with { Bounds = frame.Out(table.Bounds), Cells = Turned(table.Cells, frame) };
                     if (table.Source is { } source) _sources[placed] = source;
                     order.Add(placed);
                 }
@@ -114,7 +116,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             foreach (var page in pages)
                 foreach (var region in page.Regions)
                     foreach (var line in region.Lines)
-                        if (page.Frame.Turn == 0 && line.Text.Length < 300 && (line.Bottom < page.Height * 0.14 || line.Top > page.Height * 0.86)) yield return (page, line);
+                        if (page.Frame.Turn == 0 && region.Frame is null && line.Text.Length < 300 && (line.Bottom < page.Height * 0.14 || line.Top > page.Height * 0.86)) yield return (page, line);
         }
         foreach (var (page, line) in Edges())
         {
@@ -268,7 +270,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (part.Count == 0) return;
             var text = new TextMaker(_words);
             foreach (var line in part) text.Add(line);
-            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsWhollyBold), GapBefore = before, Tag = TagOf(part[0], page), IsAtEdge = part[^1].Bottom < page.Height * 0.09 || part[0].Top > page.Height * 0.9 };
+            var draft = new Draft([.. part], page.Number, region.Frame ?? page.Frame) { IsAside = region.Frame is not null || part[0].Angle != 0, Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsWhollyBold), GapBefore = before, Tag = TagOf(part[0], page), IsAtEdge = part[^1].Bottom < page.Height * 0.09 || part[0].Top > page.Height * 0.9 };
             (draft.Text, draft.Spans) = text.Done();
             draft.Mark = Lists.Mark(draft.Text, out var isBullet);
             draft.IsBullet = isBullet;
@@ -386,7 +388,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 Leave(isWhole: isOpen);
                 (page, isOpen, highest, isRaised) = (draft.Page, true, -1, false);
             }
-            if (draft.Lines[0].Angle != 0 || !isOpen) { above.Clear(); continue; }
+            if (draft.IsAside || !isOpen) { above.Clear(); continue; }
             if (draft.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
             var isNote = draft.Tag?.Kind == TagKind.Note || draft.Size < 0.95 * _body && StartsAsNote(draft);
             if (draft.Level > 0 || draft.Role != BlockRole.Body || !isNote && draft.Size > 0.95 * _body)
@@ -452,7 +454,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
 
     private bool MayBeHeading(Draft draft)
     {
-        if (draft.Role != BlockRole.Body || draft.Lines[0].Angle != 0 || draft.IsBullet) return false;
+        if (draft.Role != BlockRole.Body || draft.IsAside || draft.IsBullet) return false;
         var text = draft.Text;
         if (text.Length > LongestHeading || draft.Lines.Count > 4) return false;
         var letters = 0;
@@ -471,8 +473,11 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var space = text.IndexOf(' ');
         if (space is < 3 or > 11 || space + 1 >= text.Length) return false;
         var number = space + 1;
+        var roman = number; // Table IX.
+        while (roman < text.Length && text[roman] is 'I' or 'V' or 'X' or 'L') roman++;
+        var isRoman = roman > number && roman - number <= 7 && (roman == text.Length || text[roman] is '.' or ':' || text[roman] == ' ' && roman + 1 < text.Length && char.IsUpper(text[roman + 1]));
         if (number + 2 < text.Length && char.IsAsciiLetterUpper(text[number])) number += text[number + 1] is '-' or '.' or '–' ? 2 : 1; // Table A-2, Table B1
-        if (!char.IsAsciiDigit(text[number])) return false;
+        if (!isRoman && !char.IsAsciiDigit(text[number])) return false;
         return text.AsSpan(0, space).TrimEnd('.').ToString().ToLowerInvariant() is "figure" or "fig" or "table" or "tab" or "chart" or "exhibit" or "rysunek" or "rys" or "tabela" or "wykres" or "abbildung" or "abb" or "tabelle" or "figura" or "tabla" or "tableau";
     }
 

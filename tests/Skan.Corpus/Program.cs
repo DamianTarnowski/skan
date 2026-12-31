@@ -34,6 +34,27 @@ if (mode == "lines")
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));
     return;
 }
+if (mode == "rows")
+{
+    // What the model of the rows of a table sees, one table in a line of JSON, for artifacts that teach it.
+    var file = "";
+    using var to = new StreamWriter(Path.Combine(output, "rows.jsonl"), true, new UTF8Encoding(false));
+    Skan.Pdf.Layout.RowModel.Seen = (lines, signs, rows) => to.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        file, rows, blind = Skan.Pdf.Layout.TableModel.IsBlind, lines = lines.Select(l => new { @base = Math.Round(l.Base, 1), size = Math.Round(l.Size, 1), cells = l.Cells.ToDictionary(c => c.Key, c => c.Value.Text) }), signs = signs.Select(s => s.Select(v => Math.Round(v, 4))),
+    }));
+    using var shapes = new StreamWriter(Path.Combine(output, "shapes.jsonl"), true, new UTF8Encoding(false));
+    Skan.Pdf.Layout.TableModel.Seen = (words, signs) => shapes.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { file, blind = Skan.Pdf.Layout.TableModel.IsBlind, text = string.Join(' ', words.Select(w => w.Text)), signs = signs.Select(v => Math.Round(v, 4)) }));
+    foreach (var isBlind in (bool[])[false, true])
+        foreach (var path in files)
+        {
+            file = Path.GetFileNameWithoutExtension(path);
+            Skan.Pdf.Layout.TableModel.IsBlind = isBlind;
+            Document.Read(File.ReadAllBytes(path));
+        }
+    Skan.Pdf.Layout.TableModel.IsBlind = false;
+    return;
+}
 if (mode == "glyphs")
 {
     // glyphs <file> <page>
@@ -151,6 +172,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
                 "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
+                "blocks" => string.Concat(document.Blocks.Select(b => $"{b.Page}\t{b.Role}\t{b.GetType().Name}\t{b.Bounds}\t{(b is TextBlock { Parts.Count: > 0 } whole ? string.Join('/', whole.Parts.Select(p => p.Area.Page)) : "")}\t{(b is TextBlock t ? t.Text.ReplaceLineEndings(" ") : "")}\n")),
                 _ => document.ToText(),
             };
             detail = string.Join(' ', document.Warnings.Select(w => w.Kind).Distinct());

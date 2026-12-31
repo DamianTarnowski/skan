@@ -57,7 +57,7 @@ internal static class PdfReader
         return frame.Turn != 0 ? [] : [.. page.Rules.Where(r => r.Y1 - r.Y0 < 1 && r.X1 - r.X0 > 30 && r.Y0 > page.Height * 0.2).OrderByDescending(r => r.Y0).Take(40)];
     }
 
-    private static void Link(LayoutWord word, Frame frame, PageDrawing page, ReadContext context)
+    internal static void Link(LayoutWord word, Frame frame, PageDrawing page, ReadContext context)
     {
         if (page.Links.Count == 0) return;
         context.Work(page.Links.Count / 8);
