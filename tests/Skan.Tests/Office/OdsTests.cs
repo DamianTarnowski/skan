@@ -75,6 +75,14 @@ public class OdsTests
         Assert.StartsWith("A1: ", Assert.IsType<Paragraph>(document.Blocks.Single(b => b.Role == BlockRole.Comment)).Text);
     }
 
+    [Fact]
+    public void Letters_in_their_own_colour_are_seen_when_they_are_outlines()
+    {
+        string Style(string name, string more) => $"<style:style style:name=\"{name}\" style:family=\"text\"><style:text-properties fo:color=\"#000000\" fo:background-color=\"#000000\" {more}/></style:style>";
+        var document = Read(Ods(Row(Cell("<text:span text:style-name=\"A\">seen</text:span>") + Cell("<text:span text:style-name=\"B\">not</text:span>")), Style("A", "style:text-outline=\"true\"") + Style("B", "")));
+        Assert.Equal(("seen", "not"), (One(document).Cells[0].Text, Assert.Single(document.Hidden).Text));
+    }
+
     [Theory]
     [InlineData("rows")]
     [InlineData("columns")]

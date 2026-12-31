@@ -99,7 +99,8 @@ internal sealed class OdtStyles
         Strike = xml["text-line-through-style"] is { } line ? line != "none" : null,
         Raised = Raised(xml["text-position"]),
         Hidden = xml["display"] is { } display ? display == "none" : null,
-        Colour = xml.Is("use-window-font-color") ? Look.Unknown : Colour(xml["color"]),
+        // Letters drawn as outlines are seen in front of their own colour too.
+        Colour = xml.Is("use-window-font-color") || xml.Is("text-outline") ? Look.Unknown : Colour(xml["color"]),
         Behind = Colour(xml["background-color"]),
         Size = xml["font-size"] is { } size && size.EndsWith("pt", StringComparison.Ordinal) && double.TryParse(size.AsSpan(0, size.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var points) ? points : null,
     };
