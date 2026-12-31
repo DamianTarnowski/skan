@@ -84,6 +84,6 @@ internal sealed class XlsxStyles
     }
 
     // The first two colours of the theme are white paper and black ink in every workbook but a few, and so are these places of the palette.
-    private static int Colour(XmlPart xml) => xml["tint"] is not (null or "0") ? Look.Unknown
+    private static int Colour(XmlPart xml) => xml["tint"] is { } tint && !XlsxReader.IsZero(tint) ? Look.Unknown
         : Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
 }
