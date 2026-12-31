@@ -8,6 +8,9 @@ internal record struct Look
     /// <summary>A colour that cannot be told, such as one that depends on what is behind it.</summary>
     public const int Unknown = -1;
 
+    /// <summary>For what lies behind: nothing, whatever the style below says, so that one sees through to the paper.</summary>
+    public const int Clear = -2;
+
     public bool? Bold { get; set; }
     public bool? Italic { get; set; }
     public bool? Strike { get; set; }
@@ -33,7 +36,7 @@ internal record struct Look
     {
         if (Hidden == true) return HiddenReason.Marked;
         if (Size is > 0 and <= 2) return HiddenReason.TooSmall;
-        return Colour is { } colour and not Unknown && (Behind ?? background) is { } behind and not Unknown && Near(colour, behind) ? HiddenReason.SameColour : null;
+        return Colour is { } colour and not Unknown && (Behind is Clear ? background : Behind ?? background) is { } behind and not Unknown && Near(colour, behind) ? HiddenReason.SameColour : null;
     }
 
     /// <summary>Whether the eye cannot tell two colours apart.</summary>

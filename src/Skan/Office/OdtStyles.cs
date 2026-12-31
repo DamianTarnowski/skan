@@ -57,6 +57,7 @@ internal sealed class OdtStyles
     /// <summary>Reads the styles under the current element.</summary>
     public void Read(XmlPart xml, ReadContext context)
     {
+        _styles.Clear(); // the part with the text gives other styles the names that headers and footers have used
         for (var at = xml.Enter(); xml.Next(at);)
         {
             context.Work(8);
@@ -78,7 +79,7 @@ internal sealed class OdtStyles
         var heading = xml.Int("default-outline-level") is >= 1 and <= Levels and var level ? level : name == "Title" ? 1 : (int?)null;
         for (var at = xml.Enter(); xml.Next(at);)
             if (xml.Name == "text-properties") look = Letters(xml);
-            else if (xml.Name == "paragraph-properties") behind = Colour(xml["background-color"]);
+            else if (xml.Name == "paragraph-properties") behind = Fill(xml["background-color"]);
         _written[family + name] = new(below, look, behind, heading, name);
     }
 
@@ -90,8 +91,8 @@ internal sealed class OdtStyles
         Raised = Raised(xml["text-position"]),
         Hidden = xml["display"] is { } display ? display == "none" : null,
         Colour = xml.Is("use-window-font-color") ? Look.Unknown : Colour(xml["color"]),
-        Behind = Colour(xml["background-color"]),
-        Size = xml["font-size"] is { } size && size.EndsWith("pt", StringComparison.Ordinal) && double.TryParse(size.AsSpan(0, size.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var points) ? points : null,
+        Behind = Fill(xml["background-color"]),
+        Size = Points(xml["font-size"]),
     };
 
     // Either a word or by how much of the size of the letters, as in "33% 58%".
@@ -105,6 +106,15 @@ internal sealed class OdtStyles
     };
 
     private static int? Colour(string? text) => text is ['#', .. var digits] ? Look.Rgb(digits) : null;
+
+    private static int? Fill(string? text) => text is "transparent" ? Look.Clear : Colour(text);
+
+    /// <summary>A length in points; null for a part of another, such as "58%".</summary>
+    private static double? Points(string? length)
+    {
+        if (length is not { Length: > 2 } || !double.TryParse(length.AsSpan(0, length.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return null;
+        return length.AsSpan(length.Length - 2) switch { "pt" => number, "pc" => number * 12, "in" => number * 72, "cm" => number * 72 / 2.54, "mm" => number * 72 / 25.4, "px" => number * 0.75, _ => null };
+    }
 
     private static Level?[] Numbers(XmlPart xml)
     {

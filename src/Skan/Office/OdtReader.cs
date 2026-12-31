@@ -6,6 +6,8 @@ namespace Skan.Office;
 /// <summary>Reads OpenDocument texts (ISO/IEC 26300, OASIS ODF 1.3). Text and elements mix as in HTML, and so does the white space.</summary>
 internal sealed class OdtReader
 {
+    private const int DeepestObject = 8; // each may again nest as deep as XML may
+
     private readonly Package _package;
     private readonly ReadContext _context;
     private readonly Embedded _embedded;
@@ -154,7 +156,7 @@ internal sealed class OdtReader
         var style = _styles.OfParagraph(name);
         var level = _xml.Name == "h" ? Math.Max(1, _xml.Int("outline-level") ?? 1) : (int?)null;
         var counted = !_xml.Is("is-list-header");
-        var line = new Line(_context) { Look = style.Look, Behind = style.Behind ?? place.Behind };
+        var line = new Line(_context) { Look = style.Look, Behind = style.Behind is { } own and not Look.Clear ? own : place.Behind };
         if (_mark is not null)
         {
             line.Seen.Text.Append(_mark, TextStyle.Superscript);
@@ -167,11 +169,11 @@ internal sealed class OdtReader
 
         string? mark = null;
         var item = false;
-        if (place.Item is { Fresh: true } own)
+        if (place.Item is { Fresh: true } first)
         {
-            own.Fresh = false;
+            first.Fresh = false;
             item = true;
-            mark = Count(own.Style, own.Level, own.Start);
+            mark = Count(first.Style, first.Level, first.Start);
         }
         else if (level is { } depth && counted && place.Item is null && depth <= OdtStyles.Levels) mark = Count(OdtStyles.Outline, depth - 1, null);
         var outer = to;
@@ -200,6 +202,7 @@ internal sealed class OdtReader
         var counts = Counts(style!);
         counts[level] = start ?? counts[level] + 1 ?? levels[level]?.Start ?? 1;
         Array.Clear(counts, level + 1, counts.Length - level - 1);
+        if (levels[level] is { } own) _context.Work((own.Before.Length + own.After.Length) / 8); // also for paragraphs without a text
         return OdtStyles.Mark(levels, level, counts);
     }
 
@@ -238,9 +241,11 @@ internal sealed class OdtReader
                     break;
                 case "a":
                     var outer = line.Link;
+                    var plain = line.Look;
                     line.Link = Links.Safe(_xml["href"]) ?? outer;
+                    line.Look = _styles.OfText(_xml["style-name"]).Over(plain);
                     Inline(line, place);
-                    line.Link = outer;
+                    (line.Link, line.Look) = (outer, plain);
                     break;
                 case "s":
                     var count = Math.Clamp(_xml.Int("c") ?? 1, 1, 10_000);
@@ -254,12 +259,14 @@ internal sealed class OdtReader
                 case "ruby":
                     for (var ruby = _xml.Enter(); _xml.Next(ruby);)
                         if (_xml.Name == "ruby-base") Inline(line, place);
-                        else if (_xml.Name == "ruby-text" && _xml.Value() is { } reading) Put(line, place, "(" + reading + ")");
+                        else if (_xml.Name == "ruby-text" && _xml.Value() is { } reading) { Put(line, place, "(" + reading + ")"); line.Space = false; }
                     break;
                 case "hidden-paragraph": line.Concealed |= _xml.Is("is-hidden"); break;
                 case "hidden-text" when !_xml.Is("is-hidden") && _xml["is-hidden"] is not null: Inline(line, place); break; // its condition does not hold, so it is shown
                 case "hidden-text":
-                    if (_xml["string-value"] is { } unseen && !string.IsNullOrWhiteSpace(unseen)) _context.Hide(unseen.Trim(), HiddenReason.Marked);
+                    var space = line.Space;
+                    if (_xml["string-value"] is { } unseen && !string.IsNullOrWhiteSpace(unseen)) Put(line, place with { Hidden = true }, unseen);
+                    line.Space = space;
                     break;
                 case "p" or "h" or "list" or "table" or "frame" or "g" or "custom-shape" or "rect" or "ellipse" or "circle" or "line" or "polyline" or "polygon" or "path" or "regular-polygon" or "connector" or "caption" or "measure":
                     Flow(line.After, around with { Item = null });
@@ -304,12 +311,15 @@ internal sealed class OdtReader
         for (var at = _xml.Enter(); _xml.Next(at);)
             if (_xml.Name == "note-citation" && _xml.Value() is { } citation)
             {
-                number = citation;
-                if (!place.Hidden) line.Seen.Text.Append(citation, TextStyle.Superscript);
+                var look = line.Look with { Raised = TextStyle.Superscript };
+                number = place.Hidden || look.Unseen(line.Behind) is not null ? null : citation;
+                var from = line.Text.Length;
+                line.Text.Append(citation);
+                line.Seen.Judge(from, look, line.Behind, place.Hidden, null);
             }
             else if (_xml.Name == "note-body")
             {
-                _mark = place.Hidden ? null : number;
+                _mark = number;
                 var blocks = new List<Block>(); // apart, since a note may hold another one
                 Children(blocks, new(BlockRole.Footnote, 0xFFFFFF, place.Hidden));
                 _notes.AddRange(blocks);
@@ -363,6 +373,11 @@ internal sealed class OdtReader
     {
         path = path.TrimStart('.', '/').TrimEnd('/') + "/content.xml";
         if (path.Contains(':') || _objects.Count > 0 && _objects.Contains(path)) return;
+        if (_objects.Count == DeepestObject)
+        {
+            _context.Warn(WarningKind.LeftOut, $"Objects that lie in one another more than {DeepestObject} deep were left out.");
+            return;
+        }
         using var xml = _package.Xml(path);
         if (xml is null || !xml.Root()) return;
         _objects.Add(path);
@@ -446,7 +461,7 @@ internal sealed class OdtReader
                 _context.Work(1 + cells.Count);
                 if (header && headers == table.Rows - 1) headers++;
                 foreach (var cell in cells)
-                    if (cell.Again < 0 || cell.Text.Length == 0 && cell.Columns == 1) table.Skip(Math.Abs(cell.Again));
+                    if (cell.Again < 0 || cell.Text.Length == 0 && (cell.Columns == 1 || cell.Again > 1)) table.Skip(Math.Abs(cell.Again));
                     else
                         for (var j = 0; j < cell.Again; j++)
                         {

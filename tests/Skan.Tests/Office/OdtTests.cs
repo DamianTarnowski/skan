@@ -57,7 +57,7 @@ public class OdtTests
         var document = Read(Odt($"<text:p>seen<text:span text:style-name=\"H\">secret{note}<draw:frame><draw:text-box><text:p>quiet box</text:p></draw:text-box></draw:frame></text:span></text:p>",
             "<style:style style:name=\"H\" style:family=\"text\"><style:text-properties text:display=\"none\"/></style:style>"));
         Assert.Equal("seen", ((Paragraph)Assert.Single(document.Blocks)).Text);
-        Assert.Equal(["quiet box", "quiet note", "secret"], document.Hidden.Select(h => h.Text.Replace("1 ", "")).Order());
+        Assert.Equal(["quiet box", "quiet note", "secret1"], document.Hidden.Select(h => h.Text).Order());
     }
 
     [Fact]
@@ -75,5 +75,83 @@ public class OdtTests
     {
         var text = ((Paragraph)Assert.Single(Read(Odt("<text:p>" + string.Concat(Enumerable.Repeat("word  \n", 1_000_000)) + "</text:p>")).Blocks)).Text;
         Assert.Equal(5_000_000 - 1, text.Length);
+    }
+
+    [Fact]
+    public void A_row_wider_than_numbers_go_is_turned_away() => Assert.Equal(ReadRejection.TooLarge, Refused(Odt("<table:table><table:table-row>"
+        + string.Concat(Enumerable.Repeat("<table:table-cell table:number-columns-repeated=\"9999\"/>", 2_200_000)) + "<table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>")).Reason);
+
+    private static string Letters(string name, string look, string below = "") => $"<style:style style:name=\"{name}\" style:family=\"text\"{(below.Length > 0 ? $" style:parent-style-name=\"{below}\"" : "")}><style:text-properties {look}/></style:style>";
+
+    [Fact]
+    public void Objects_in_objects_end_before_the_stack_does()
+    {
+        const int many = 2_000;
+        static string Inside(int next) => string.Concat(Enumerable.Repeat("<g>", 100)) + $"<frame><object href=\"o{next}\"/></frame>" + string.Concat(Enumerable.Repeat("</g>", 100));
+        var document = Read(Odt("<text:p>text</text:p><draw:frame><draw:object xlink:href=\"./o0\"/></draw:frame>", "", [.. Enumerable.Range(0, many).Select(i => ($"o{i}/content.xml", $"<d><body><text>{(i == 3 ? "<p>inner</p>" : "")}{Inside(i + 1)}</text></body></d>"))]));
+        Assert.Equal(["text", "inner"], document.Blocks.OfType<Paragraph>().Select(p => p.Text));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
+    [Fact]
+    public void Styles_of_headers_are_not_those_of_the_text()
+    {
+        const string header = "<d><automatic-styles><style name=\"T1\" family=\"text\"><text-properties font-weight=\"bold\"/></style></automatic-styles><master-styles><master-page><header><p><span style-name=\"T1\">head</span></p></header></master-page></master-styles></d>";
+        var document = Read(Odt("<text:p>seen<text:span text:style-name=\"T1\">secret</text:span></text:p>", Letters("T1", "text:display=\"none\""), ("styles.xml", header)));
+        Assert.Equal(["head", "seen"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Equal("secret", Assert.Single(document.Hidden).Text);
+    }
+
+    [Theory]
+    [InlineData("0.3mm")]
+    [InlineData("0.02in")]
+    [InlineData("0.05cm")]
+    [InlineData("1px")]
+    [InlineData("0.1pc")]
+    public void Small_letters_are_small_in_any_unit(string size)
+    {
+        var document = Read(Odt("<text:p>seen<text:span text:style-name=\"T1\">secret</text:span></text:p>", Letters("T1", $"fo:font-size=\"{size}\"")));
+        Assert.Equal("seen", ((Paragraph)Assert.Single(document.Blocks)).Text);
+        Assert.Equal(HiddenReason.TooSmall, Assert.Single(document.Hidden).Reason);
+    }
+
+    [Fact]
+    public void Transparent_lets_the_paper_through()
+    {
+        var styles = Letters("Dark", "fo:background-color=\"#000000\" fo:color=\"#ffffff\"") + Letters("Clear", "fo:background-color=\"transparent\"", "Dark") + Letters("Black", "fo:background-color=\"transparent\" fo:color=\"#000000\"", "Dark");
+        var document = Read(Odt("<text:p><text:span text:style-name=\"Dark\">dark</text:span><text:span text:style-name=\"Clear\">secret</text:span><text:span text:style-name=\"Black\"> black</text:span></text:p>", styles));
+        Assert.Equal("dark black", ((Paragraph)Assert.Single(document.Blocks)).Text);
+        Assert.Equal("secret", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void Links_and_signs_of_notes_are_looked_at_like_other_text()
+    {
+        var document = Read(Odt("<text:p>seen <text:a xlink:href=\"https://example.com\" text:style-name=\"W\">one</text:a><text:span text:style-name=\"W\"><text:note><text:note-citation>two</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:span></text:p>",
+            Letters("W", "fo:color=\"#ffffff\"")));
+        Assert.Equal(["seen", "note"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Equal("onetwo", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void Hidden_fields_are_counted_and_kept_when_asked_for()
+    {
+        const string field = "<text:p>a <text:hidden-text text:string-value=\"secret\"/>b</text:p>";
+        Assert.Equal("a secretb", ((Paragraph)Read(Odt(field), new() { HiddenText = HiddenTextMode.Keep }).Blocks[0]).Text);
+        Assert.Equal("a b", ((Paragraph)Read(Odt(field)).Blocks[0]).Text);
+        var many = string.Concat(Enumerable.Repeat($"<text:p><text:hidden-text text:string-value=\"{new string('x', 10_000)}\"/></text:p>", 200));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Odt(many), limits: new() { MaxCharacters = 1_000_000 })).Reason);
+    }
+
+    [Fact]
+    public void Long_signs_of_empty_items_and_wide_empty_cells_are_paid_for()
+    {
+        var style = $"<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\" style:num-prefix=\"{new string('x', 5_000_000)}\"/></text:list-style>";
+        Assert.Equal(ReadRejection.TooLarge, Refused(Odt("<text:list text:style-name=\"L\">" + string.Concat(Enumerable.Repeat("<text:list-item><text:p/></text:list-item>", 50_000)) + "</text:list>", style)).Reason);
+        const string text = "<table:table-cell><text:p>a</text:p></table:table-cell>";
+        var table = Assert.IsType<Table>(Assert.Single(Read(Odt("<table:table><table:table-row table:number-rows-repeated=\"3800\">" + text + "<table:table-cell table:number-columns-spanned=\"2\" table:number-columns-repeated=\"16384\"/>" + text + "</table:table-row></table:table>")).Blocks));
+        Assert.Equal((3800, 2), (table.RowCount, table.ColumnCount));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Odt("<table:table><table:table-row table:number-rows-repeated=\"300\"><table:table-cell table:number-columns-repeated=\"9000\"><text:p>a</text:p></table:table-cell></table:table-row></table:table>"),
+            limits: new() { MaxUnpackedBytes = 100_000_000 })).Reason);
     }
 }

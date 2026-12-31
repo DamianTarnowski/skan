@@ -6,7 +6,7 @@ namespace Skan.Office;
 /// <summary>Puts a table together from rows of cells, as the formats list them.</summary>
 internal sealed class TableBuilder(ReadContext context)
 {
-    private const int WidestCell = 1_000;
+    private const int WidestCell = 1_000, WidestGap = 1 << 14, MostColumns = 1_000_000;
 
     private record struct Slot(int Row, int Column, int Rows, int Columns, string Text, IReadOnlyList<TextSpan> Spans);
 
@@ -27,19 +27,26 @@ internal sealed class TableBuilder(ReadContext context)
     {
         if (columns <= 0) return;
         _merged = true;
-        _column += Math.Min(columns, WidestCell);
+        Move(Math.Min(columns, WidestGap));
     }
 
     /// <summary>Adds a cell. Listed says whether the format also lists the places a merged cell covers, so that they are left out one by one with <see cref="Skip"/>.</summary>
     public void Add(string text, IReadOnlyList<TextSpan> spans, int columns = 1, int rows = 1, bool listed = false)
     {
         context.Work(4);
+        context.Held(64);
         if (_row < 0) _row = 0;
         (columns, rows) = (Math.Clamp(columns, 1, WidestCell), Math.Max(rows, 1));
         _merged |= columns > 1;
         _above[_column] = _slots.Count;
         _slots.Add(new(_row, _column, rows, columns, text, spans));
-        _column += listed ? 1 : columns;
+        Move(listed ? 1 : columns);
+    }
+
+    // No program makes a table so wide, and the number of the column must not run over.
+    private void Move(int columns)
+    {
+        if ((_column += columns) > MostColumns) throw new ReadStopped(ReadRejection.TooLarge, $"A table has more than {MostColumns} columns.");
     }
 
     /// <summary>A cell that only goes on with the one above it.</summary>
@@ -48,7 +55,7 @@ internal sealed class TableBuilder(ReadContext context)
         if (_above.TryGetValue(_column, out var index) && _slots[index] is var above && above.Row + above.Rows == _row)
         {
             _slots[index] = above with { Rows = above.Rows + 1 };
-            _column += above.Columns;
+            Move(above.Columns);
         }
         else Add("", [], columns);
     }
@@ -63,15 +70,17 @@ internal sealed class TableBuilder(ReadContext context)
         }
         columns = Math.Clamp(columns, 1, WidestCell);
         _slots[^1] = left with { Columns = left.Columns + columns };
-        (_merged, _column) = (true, _column + columns);
+        _merged = true;
+        Move(columns);
     }
 
     /// <summary>The table, or null when there is no text in it.</summary>
     public Table? Build(string? name = null, int headers = 0, int? page = null, BlockRole role = BlockRole.Body, Bounds? bounds = null)
     {
         if (!_slots.Exists(s => s.Text.Length > 0)) return null;
+        if (_merged) context.Work(_slots.Count * 4L);
         var starts = _merged ? Starts() : null;
-        var cells = new List<TableCell>(_slots.Count);
+        var cells = new List<TableCell>(_slots.Count(s => s.Text.Length > 0));
         var width = 0;
         foreach (var slot in _slots)
         {
