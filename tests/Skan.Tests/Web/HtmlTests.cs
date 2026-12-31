@@ -284,7 +284,9 @@ public class HtmlTests
     [InlineData("<mtable><mtr><mtd><mi>x</mi></mtd><mtd><mo>=</mo><mn>1</mn></mtd><mtd></mtd><mtd/></mtr><mtr><mtd></mtd><mtd><mo>=</mo><mi>y</mi></mtd></mtr><mtr><mtd></mtd><mtd></mtd></mtr></mtable>", "x, =1; , =y")]
     [InlineData("<mi>f</mi><mfenced><mi>x</mi><mi>y</mi></mfenced><mo>=</mo><mi>sin</mi><mo>&#x2061;</mo><mi>x</mi><mo>&InvisibleTimes;</mo><mi>y</mi><mspace width='1em'/><mtext>if </mtext><mi>x</mi>", "f(x, y)=sin xy if x")]
     [InlineData("<mfenced open='&#x2016;' close='&#x2016;'><mi>v</mi></mfenced><mo>+</mo><msup><mfenced open='[' close=']' separators=''><mi>A</mi><mi>B</mi></mfenced><mn>2</mn></msup>", "\u2016v\u2016+([AB])^2")]
-    [InlineData("<mover><mrow><mi>x</mi></mrow><mo>&#xAF;</mo></mover><mo>=</mo><mover><mi>A</mi><mi>T</mi></mover><mo>+</mo><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>&#xAF;</mo></mover>", "x\u0304=A^T+(a+b)\u00AF")]
+    [InlineData("<mover><mrow><mi>x</mi></mrow><mo>&#xAF;</mo></mover><mo>=</mo><mover><mi>A</mi><mi>T</mi></mover><mo>+</mo><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>&#xAF;</mo></mover>", "x\u0304=A^T+(a+b)^\u00AF")]
+    [InlineData("<mtable><mtr>x</mtr><mtr><span>y</span></mtr><mtr><mtd><mi>z</mi></mtd>!<mtd></mtd></mtr></mtable>", "x; y; z!")]
+    [InlineData("<mfrac><a href='#u'><mi>a</mi></a><mi>b</mi></mfrac>", "a/b")]
     public void Formulas_are_written_as_people_type_them(string formula, string expected)
     {
         Assert.Equal($"So {expected} holds.", Read($"<p>So <math>{formula}</math> holds.</p>").ToText().Trim());
@@ -298,6 +300,10 @@ public class HtmlTests
         Assert.Equal("So 1/2 holds.", document.ToText().Trim());
         Assert.Equal("\\frac{1}{2}", Assert.Single(document.Hidden).Text);
     }
+
+    [Fact]
+    public void What_is_hidden_in_a_formula_leaves_no_sign() =>
+        Assert.Equal("So x holds.", Read("<p>So <math><mover><mi>x</mi><mi style='visibility:hidden'>n</mi></mover></math> holds.</p>").ToText().Trim());
 
     [Fact]
     public void A_formula_left_open_does_not_swallow_the_page() =>

@@ -39,6 +39,7 @@ internal sealed class InlineText
     /// <summary>Puts brackets around the text from a place on, unless it is one word or has them. Gives back how much text there was.</summary>
     public int Bracket(int from)
     {
+        var all = _length - from;
         while (from < _length && _text[from] == ' ') from++;
         var length = _length - from;
         int depth = 0, inside = 0;
@@ -50,7 +51,7 @@ internal sealed class InlineText
             if (c == '(') depth++; else if (c == ')') depth--;
             if (depth > 0) inside++;
         }
-        if (isWord || depth == 0 && _text[from] == '(' && inside == length - 1) return length;
+        if (isWord || depth == 0 && _text[from] == '(' && inside == length - 1) return all;
         Room(2);
         _text.AsSpan(from, length).CopyTo(_text.AsSpan(from + 1));
         _text[from] = '(';
@@ -62,7 +63,7 @@ internal sealed class InlineText
             var isLast = span.Start + span.Length == from + length;
             _spans[i] = span.Start > from ? span with { Start = span.Start + 1, Length = span.Length + (isLast ? 1 : 0) } : span with { Length = span.Length + (isLast ? 2 : 1) };
         }
-        return length;
+        return all;
     }
 
     /// <summary>Ends the line. Two ends in a row are given back as true: people part paragraphs this way.</summary>

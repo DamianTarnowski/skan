@@ -46,7 +46,7 @@ internal sealed partial class HtmlPage
         public MathPart Math;
         public bool Stands, Over, Closes; // a part of a formula that needs brackets unless it is one word; one that is drawn over a letter; one that a bracket was opened for
         public string? Between, After; // what stands between the parts of this one, and what closes it
-        public int Parts, From, Inner, Taken;
+        public int Parts, From, Inner, Last, Taken;
         public State Before;
     }
 
@@ -140,8 +140,6 @@ internal sealed partial class HtmlPage
             if (top.Math != MathPart.Words) text = text.Trim(" \t\r\n\f\u2062\u2063\u2064");
             if (text is "\u2061") text = " ";
             if (text.IsEmpty) return;
-            if (top.Over && top.Muted is null) text = Over(text, ref top);
-            if (_index == _text.Length && char.IsLetterOrDigit(text[0]) && top.Muted is null) _text.Space(); // x^2 y, not x^2y
         }
         var reason = top.Muted ?? top.Look.Hidden;
         if (top.Menu && reason is null && !((_counts[(int)HtmlTag.A] > 0 || _counts[(int)HtmlTag.Button] > 0) && text.Length <= LongestMenuEntry)) reason = HiddenReason.Marked;
@@ -152,6 +150,11 @@ internal sealed partial class HtmlPage
         }
         else if (!_hidden.IsEmpty && !text.IsWhiteSpace()) FlushHidden();
 
+        if (top.Math != MathPart.None)
+        {
+            if (top.Over) text = Over(text, ref top);
+            if (_index == _text.Length && char.IsLetterOrDigit(text[0])) _text.Space(); // x^2 y, not x^2y
+        }
         var style = _state.Heading > 0 ? top.Look.Text & ~TextStyle.Bold : top.Look.Text;
         if (_counts[(int)HtmlTag.Pre] > 0) _text.Verbatim(_text.IsEmpty ? text.TrimStart("\r\n") : text); // empty lines at the start are not the author's
         else if (top.Look.KeepsLines) Lines(text, style, top.Link, top.Look.KeepsSpaces);

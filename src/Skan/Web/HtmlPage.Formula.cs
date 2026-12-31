@@ -20,6 +20,7 @@ internal sealed partial class HtmlPage
     private static MathPart Part(ReadOnlySpan<char> name, HtmlTag tag, MathPart around)
     {
         if (tag == HtmlTag.Math) return MathPart.Group;
+        if (tag == HtmlTag.A && around != MathPart.None) return MathPart.Group;
         if (tag != HtmlTag.Other) return MathPart.None; // elements of pages end a formula that was left open
         if (name.IndexOf(':') is >= 0 and < 5 and var colon) name = name[(colon + 1)..]; // books write "m:mfrac"
         else if (around == MathPart.None) return MathPart.None;
@@ -50,6 +51,9 @@ internal sealed partial class HtmlPage
     private void StartPart(HtmlTokens token, ref Element around, ref Element element)
     {
         var part = ++around.Parts;
+        if (around.Math == MathPart.None) _index = -1;
+        // Where the last cell with something in it ends.
+        if (around.Math is MathPart.Row or MathPart.Rows && _text.Length != around.Last) around.Inner = _text.Length;
         var before = (around.Math, part) switch
         {
             (MathPart.Fraction, 2) => "/",
@@ -64,6 +68,7 @@ internal sealed partial class HtmlPage
         };
         if (around.Math == MathPart.Row) _text.Append(before, around.Look.Text, around.Link); // the first cell may be empty, and then the space after the row above stays
         else if (before.Length > 0) Sign(before, around);
+        around.Last = _text.Length;
         element.Over = around.Math == MathPart.Accent && part == 2 && element.Math == MathPart.Leaf;
         element.Closes = around.Math == MathPart.Root && part == 2;
         element.Stands = around.Math is MathPart.Fraction or MathPart.Above or MathPart.Accent or MathPart.Below or MathPart.Both or MathPart.Root && element.Math is not (MathPart.Leaf or MathPart.Words or MathPart.Space);
@@ -75,7 +80,7 @@ internal sealed partial class HtmlPage
             (element.Between, element.After) = (Fence(HtmlAttribute.Separators, ",") is { Length: > 0 } sign ? sign + " " : "", Fence(HtmlAttribute.Close, ")"));
         }
         else if (element.Math == MathPart.Space) _text.Space();
-        element.Inner = _text.Length;
+        element.Inner = element.Last = _text.Length;
 
         // A bracket is one letter; anything longer is no bracket.
         string Fence(HtmlAttribute side, string otherwise) => token[side]?.Trim() is { Length: <= 4 } sign ? sign : otherwise;
@@ -98,7 +103,7 @@ internal sealed partial class HtmlPage
         };
         _text.NoSpace();
         if (accent.Length > 0 && _text.EndsWithLetter) return accent;
-        if (accent.Length == 0) Sign("^", element);
+        Sign("^", element);
         return text;
     }
 
@@ -106,12 +111,11 @@ internal sealed partial class HtmlPage
     {
         var isHere = element.Taken == _text.Taken;
         if (isHere && element.Math == MathPart.Square) _context.Work(1 + _text.Bracket(element.Inner) / 16);
-        if (isHere && element.Math is MathPart.Row or MathPart.Rows) _text.Cut(element.Inner); // no commas for the empty cells at the end
+        if (isHere && element.Math is MathPart.Row or MathPart.Rows && _text.Length == element.Last) _text.Cut(element.Inner); // no commas for the empty cells at the end
         if (element.After is { Length: > 0 }) Sign(element.After, element);
         if (isHere && element.Stands) _context.Work(1 + _text.Bracket(element.From) / 16);
         if (element.Closes) Sign(")", element);
         if (element.Math is MathPart.Fraction or MathPart.Above or MathPart.Accent or MathPart.Below or MathPart.Both) _index = _text.Length;
-        if (_open[_count - 1] is { Math: MathPart.Row or MathPart.Rows } && isHere && _text.Length > element.From) _open[_count - 1].Inner = _text.Length;
     }
 
     private void Sign(string sign, in Element element)
