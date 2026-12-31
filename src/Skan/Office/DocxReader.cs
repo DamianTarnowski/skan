@@ -110,7 +110,7 @@ internal sealed class DocxReader
             case "del" or "moveFrom": Deleted(); break;
             case "sectPr": Section(); break;
             case "altChunk": _context.Warn(WarningKind.LeftOut, "A file of another format put into the document was left out."); break;
-            case "AlternateContent": Alternative(() => { var count = to.Count; Children(to, place); return to.Count > count; }); break;
+            case "AlternateContent": Alternative(() => { var count = to.Count + _context.TimesHidden; Children(to, place); return to.Count + _context.TimesHidden > count; }); break;
             case "sdtPr" or "sdtEndPr" or "tblPr" or "tblGrid" or "tcPr" or "trPr" or "customXmlPr" or "smartTagPr": break;
             default: Children(to, place); break;
         }
@@ -260,7 +260,9 @@ internal sealed class DocxReader
             case "del" or "moveFrom": Deleted(); break;
             case "oMath":
                 var from = line.Text.Length;
-                Equations.Write(_xml, line.Text.Text);
+                var unseen = new StringBuilder();
+                Equations.Write(_xml, line.Text.Text, unseen);
+                _context.Hide(unseen.ToString(), HiddenReason.Marked);
                 Judge(line, place, from);
                 break;
             case "ruby": Ruby(line, place); break;
@@ -283,24 +285,23 @@ internal sealed class DocxReader
                 _context.Characters(art.Length);
                 if (hidden) _context.Hide(art, HiddenReason.Marked); else line.After.Add(new Paragraph(art) { Role = place.Role });
                 break;
-            case "chart" when !hidden:
+            case "chart" or "relIds":
                 line.Drawn = true;
-                _embedded.Chart(Related(_xml.Prefixed("id")), line.After, role: place.Role);
-                break;
-            case "relIds" when !hidden:
-                line.Drawn = true;
-                _embedded.Diagram(Related(_xml.Prefixed("dm")), line.After, role: place.Role);
+                var drawn = hidden ? [] : line.After;
+                if (_xml.Name == "chart") _embedded.Chart(Related(_xml.Prefixed("id")), drawn, role: place.Role);
+                else _embedded.Diagram(Related(_xml.Prefixed("dm")), drawn, role: place.Role);
+                if (hidden) _embedded.Conceal(drawn, HiddenReason.Marked, line.After);
                 break;
             case "AlternateContent":
                 Alternative(() =>
                 {
-                    var (text, after) = (line.Text.Length, line.After.Count);
+                    var before = (line.Text.Length, line.Unseen.Length, line.After.Count, _context.TimesHidden);
                     Pieces(line, place);
-                    return line.Text.Length > text || line.After.Count > after;
+                    return before != (line.Text.Length, line.Unseen.Length, line.After.Count, _context.TimesHidden); // what is hidden was found too
                 });
                 break;
             case "sectPr": Section(); break;
-            case "pPr" or "delText" or "delInstrText" or "sdtPr" or "sdtEndPr" or "smartTagPr" or "customXmlPr" or "rt" or "extLst" or "chart" or "relIds" or "bookmarkStart" or "bookmarkEnd" or "proofErr": break;
+            case "pPr" or "delText" or "delInstrText" or "sdtPr" or "sdtEndPr" or "smartTagPr" or "customXmlPr" or "rt" or "extLst" or "bookmarkStart" or "bookmarkEnd" or "proofErr": break;
             default: Pieces(line, place); break;
         }
     }
@@ -597,13 +598,19 @@ internal sealed class DocxReader
 
     private void Notes(List<Block> to, string part, string element, Dictionary<string, string> numbers)
     {
-        if (numbers.Count == 0) return;
         var notes = new Dictionary<string, List<Block>>(StringComparer.Ordinal);
+        var unseen = new List<Block>();
         Other(PathOf(part), () =>
         {
             for (var at = _xml.Enter(); _xml.Next(at);)
             {
-                if (_xml.Name != element || _xml["id"] is not { } id || !numbers.TryGetValue(id, out var number) || notes.ContainsKey(id)) continue;
+                if (_xml.Name != element || _xml["type"] is not (null or "normal") || _xml["id"] is not { } id || notes.ContainsKey(id)) continue; // the other types are lines between the text and the notes
+                if (!numbers.TryGetValue(id, out var number))
+                {
+                    // Nothing that is seen refers to it, so Word does not show it.
+                    Children(unseen, new(BlockRole.Footnote, 0xFFFFFF, true));
+                    continue;
+                }
                 var blocks = notes[id] = [];
                 _mark = number.Length > 0 ? number : null;
                 Children(blocks, new(BlockRole.Footnote, 0xFFFFFF));
@@ -611,6 +618,7 @@ internal sealed class DocxReader
             }
         });
         foreach (var id in numbers.Keys) if (notes.TryGetValue(id, out var blocks)) to.AddRange(blocks);
+        to.AddRange(unseen);
     }
 
     /// <summary>Puts the number in front of a note, as it is printed.</summary>

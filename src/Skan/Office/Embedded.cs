@@ -24,6 +24,13 @@ internal sealed class Embedded(Package package, ReadContext context)
         return picture with { Data = bytes, ContentType = type ?? OfExtension(path), PixelWidth = width, PixelHeight = height };
     }
 
+    /// <summary>Puts what people would not see apart from the rest, as text; it stays in its place too when it was asked for.</summary>
+    public void Conceal(List<Block> blocks, HiddenReason reason, List<Block> to, int? page = null, Bounds? bounds = null)
+    {
+        context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, true).Trim(), reason, page, bounds);
+        if (context.KeepHidden) to.AddRange(blocks);
+    }
+
     /// <summary>What kind of picture some bytes are, and its size, for the kinds that say it plainly.</summary>
     public static (string? Type, int? Width, int? Height) Kind(ReadOnlySpan<byte> d)
     {
@@ -103,7 +110,7 @@ internal sealed class Embedded(Package package, ReadContext context)
         var axes = new List<string>();
         var points = 0;
         Walk(xml);
-        var table = new TableBuilder(context);
+        if (points > MostPoints) context.Warn(WarningKind.LeftOut, $"A chart has more than {MostPoints} numbers; the others were left out.", page);
         if (series.Exists(s => s.Values.Count > 0))
         {
             // The labels are written out with every series; a series with labels of its own, as in a scatter chart, gets a table of its own.
@@ -141,10 +148,16 @@ internal sealed class Embedded(Package package, ReadContext context)
                 switch (chart.Name)
                 {
                     case "tx": Points(chart, (_, text) => name ??= text); break;
-                    case "cat" or "xVal": Points(chart, (i, text) => labels[i] = labels.TryGetValue(i, out var other) ? other + " " + text : text); break;
+                    case "cat" or "xVal": Points(chart, Label); break; // labels of several levels are put together
                     case "val" or "yVal": Points(chart, (i, text) => values[i] = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) ? (NumberFormat.General(number), number) : (text, null)); break;
                 }
             return new(name, labels, values);
+
+            void Label(int index, string text)
+            {
+                if (labels.TryGetValue(index, out var other)) context.Characters(other.Length); // every level copies the ones before
+                labels[index] = other is null ? text : other + " " + text;
+            }
         }
 
         void Points(XmlPart chart, Action<int, string> found)
@@ -156,7 +169,9 @@ internal sealed class Embedded(Package package, ReadContext context)
                         for (var inner = chart.Enter(); chart.Next(inner);)
                             if (chart.Name == "v" && ++points <= MostPoints && chart.Value() is { } text) found(index, text);
                         break;
-                    case "v" when chart.Value() is { } plain: found(0, plain); break;
+                    case "v":
+                        if (++points <= MostPoints && chart.Value() is { } plain) found(0, plain);
+                        break;
                     case "f" or "formatCode" or "extLst": break;
                     default: Points(chart, found); break;
                 }

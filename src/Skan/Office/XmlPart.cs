@@ -86,6 +86,9 @@ internal sealed class XmlPart : IDisposable
 
     public int? Int(string name) => int.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
 
+    /// <summary>A place or a size, which may be longer than an int: what is far outside of a slide must not fall back to its corner.</summary>
+    public long? Long(string name) => long.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
+
     /// <summary>The attribute "val", in which most properties of Office keep their value.</summary>
     public string? Val => this["val"];
 
@@ -104,7 +107,8 @@ internal sealed class XmlPart : IDisposable
     /// <summary>Starts a loop over the children of this element.</summary>
     public int Enter()
     {
-        if (_xml.IsEmptyElement || _broken) return -1;
+        // An element whose text was taken already leaves the reader at its end, and there is nothing in it any more.
+        if (_xml.IsEmptyElement || _xml.NodeType != XmlNodeType.Element || _broken) return -1;
         if (_xml.Depth < MostDepth) return _xml.Depth;
         _context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
         return -1;
@@ -190,6 +194,9 @@ internal sealed class XmlPart : IDisposable
         }
         return _buffer.AsSpan(0, length);
     }
+
+    /// <summary>Counts work done with what was read.</summary>
+    public void Work(long steps) => _context.Work(steps);
 
     private bool Move()
     {

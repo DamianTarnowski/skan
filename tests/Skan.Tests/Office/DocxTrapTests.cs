@@ -113,4 +113,29 @@ public class DocxTrapTests
         Assert.StartsWith("5001.x", Assert.IsType<ListItem>(Assert.Single(Read(file).Blocks)).Marker);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 300 << 20);
     }
+
+    [Fact]
+    public void The_old_way_to_say_a_thing_does_not_bring_back_what_the_new_one_hides()
+    {
+        var document = Read(Docx($"<w:p><w:r><w:t>seen</w:t></w:r><w:r><mc:AlternateContent><mc:Choice>{Box(P("boxed"), "<wp:docPr id=\"1\" name=\"a\" hidden=\"1\"/>")}</mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent>{P("boxed")}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"));
+        Assert.Equal(["seen"], Texts(document));
+        Assert.Equal("boxed", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void Hidden_letters_of_an_equation_are_hidden()
+    {
+        var document = Read(Docx("<w:p><m:oMath><m:r><m:t>a+b</m:t></m:r><m:r><w:rPr><w:vanish/></w:rPr><m:t>secret</m:t></m:r></m:oMath></w:p>"));
+        Assert.Equal(["a+b"], Texts(document));
+        Assert.Equal("secret", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void Notes_that_nobody_sees_referred_to_are_hidden()
+    {
+        var document = Read(Docx($"<w:p><w:r><w:t>seen</w:t></w:r><w:r>{Vanish}<w:footnoteReference w:id=\"2\"/></w:r></w:p>", ("word/_rels/document.xml.rels", Relations("f footnotes footnotes.xml")),
+            ("word/footnotes.xml", Element("w:footnotes", $"<w:footnote w:type=\"separator\" w:id=\"0\">{P("line")}</w:footnote><w:footnote w:id=\"2\">{P("quiet")}</w:footnote><w:footnote w:id=\"3\">{P("nowhere")}</w:footnote>"))));
+        Assert.Equal(["seen"], Texts(document));
+        Assert.Equal(["quiet", "nowhere"], document.Hidden.Select(h => h.Text));
+    }
 }

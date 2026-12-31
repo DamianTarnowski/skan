@@ -74,10 +74,14 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
         if (Warnings.Count < MostWarnings && _said.Add((kind, message, page))) Warnings.Add(new(kind, message) { Page = page });
     }
 
+    /// <summary>How often something was hidden so far, for readers that ask whether a stretch of the file held anything at all.</summary>
+    public int TimesHidden { get; private set; }
+
     /// <summary>Notes text that people would not see. The caller leaves it out of the blocks unless <see cref="KeepHidden"/>.</summary>
     public void Hide(string text, HiddenReason reason, int? page = null, Bounds? bounds = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
+        TimesHidden++;
         if (Hidden.Count < MostHidden) Hidden.Add(new(text, reason) { Page = page, Bounds = bounds });
         Warn(WarningKind.HiddenText, "There is text that people looking at the document would not see.", page);
     }

@@ -136,14 +136,12 @@ internal sealed class XlsxReader
         _strings = [];
         using var xml = _package.Xml(PathOf("sharedStrings"));
         if (xml is null || !xml.Root()) return _strings;
-        var length = 0L;
         for (var at = xml.Enter(); xml.Next(at);)
         {
             if (xml.Name != "si") continue;
-            _context.Work(8); // it stays in memory
             var words = Rich(xml, false);
             // Which of them the sheets use, and how often, is not known yet, so they are not counted as text of the document; but they may not fill the memory.
-            if ((length += words.Text.Length) > _context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"The texts of the sheets have more than {_context.LargestPart} characters.");
+            _context.Held(64 + words.Text.Length * 2L + (words.Spans.Count + (words.Parts?.Count ?? 0)) * 40L);
             _strings.Add(words);
         }
         return _strings;

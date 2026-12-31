@@ -52,6 +52,7 @@ internal sealed class PptxReader
         var relations = _package.Relations(path);
         var sheet = _shapes.Open(path, number, Layout(relations, "slideLayout"), _width, _height);
         var hidden = false;
+        Dress(path, sheet);
         using (var xml = _package.Xml(path)!)
             if (xml.Root())
             {
@@ -67,7 +68,7 @@ internal sealed class PptxReader
             if (!_context.KeepHidden) blocks.Clear();
         }
         _blocks.AddRange(blocks);
-        _pages.Add(new(number) { Name = sheet.Title, Width = _width, Height = _height, Content = blocks.Count == 0 ? PageContent.Empty : PageContent.Text });
+        _pages.Add(new(number) { Name = hidden && !_context.KeepHidden ? null : sheet.Title, Width = _width, Height = _height, Content = blocks.Count == 0 ? PageContent.Empty : PageContent.Text });
     }
 
     /// <summary>Reads what slides, layouts, masters and notes have in common: a background and a tree of shapes.</summary>
@@ -89,6 +90,7 @@ internal sealed class PptxReader
         var below = type == "slideLayout" ? Layout(_package.Relations(path), "slideMaster") : null;
         var sheet = _shapes.Open(path, null, below, _width, _height);
         if (type == "slideMaster") Theme(sheet);
+        Dress(path, sheet);
         using var xml = _package.Xml(path);
         if (xml is null || !xml.Root()) return null;
         for (var at = xml.Enter(); xml.Next(at);)
@@ -99,12 +101,31 @@ internal sealed class PptxReader
                         if (xml.Name == "bg") _shapes.Background(xml, sheet);
                         else if (xml.Name == "spTree") _shapes.Places(xml, sheet);
                     break;
-                case "clrMap" when xml["bg1"] is not "lt1": (sheet.Light, sheet.Dark) = (sheet.Dark, sheet.Light); break;
+            }
+        return _layouts[path] = sheet;
+    }
+
+    /// <summary>Reads what stands after the shapes of a part but says how they look: which colours of the theme are meant, and which levels of text have bullets.</summary>
+    private void Dress(string path, Shapes.Sheet sheet)
+    {
+        using var xml = _package.Xml(path);
+        if (xml is null || !xml.Root()) return;
+        for (var at = xml.Enter(); xml.Next(at);)
+            switch (xml.Name)
+            {
+                case "clrMap": Map(); break;
+                case "clrMapOvr":
+                    for (var inner = xml.Enter(); xml.Next(inner);)
+                        if (xml.Name == "overrideClrMapping") Map();
+                        else if (xml.Name == "masterClrMapping" && sheet.Below is { } below) (sheet.Paper, sheet.Ink) = ((below.Below ?? below).Paper, (below.Below ?? below).Ink); // whatever the layout does
+                    break;
                 case "txStyles":
                     for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "bodyStyle") sheet.Body = Shapes.ListStyle(xml);
                     break;
             }
-        return _layouts[path] = sheet;
+
+        void Map() => (sheet.Paper, sheet.Ink) = (Of(xml["bg1"]), Of(xml["tx1"]));
+        int Of(string? name) => name switch { "lt1" => sheet.Light, "dk1" => sheet.Dark, _ => Look.Unknown };
     }
 
     private void Theme(Shapes.Sheet sheet)
@@ -121,7 +142,7 @@ internal sealed class PptxReader
                             {
                                 var light = xml.Name == "lt1";
                                 for (var inner = xml.Enter(); xml.Next(inner);)
-                                    if (Look.Rgb(xml["lastClr"] ?? xml.Val) is { } rgb) { if (light) sheet.Light = rgb; else sheet.Dark = rgb; }
+                                    if (Look.Rgb(xml["lastClr"] ?? xml.Val) is { } rgb) { if (light) sheet.Light = sheet.Paper = rgb; else sheet.Dark = sheet.Ink = rgb; }
                             }
     }
 
@@ -132,7 +153,7 @@ internal sealed class PptxReader
         var sheet = _shapes.Open(path, number);
         Common(xml, sheet);
         // The picture of the slide is not a note; the header, the date and the number of the page are printed on every one.
-        foreach (var block in sheet.Blocks) if (block is not Picture { Description: null }) to.Add(block.Role == BlockRole.Body ? block with { Role = BlockRole.SpeakerNotes, Bounds = null } : block with { Bounds = null });
+        foreach (var block in sheet.TitleBlocks.Concat(sheet.Blocks)) if (block is not Picture { Description: null }) to.Add(block.Role == BlockRole.Body ? block with { Role = BlockRole.SpeakerNotes, Bounds = null } : block with { Bounds = null });
     }
 
     private void Comments(string path, int number, List<Block> to)

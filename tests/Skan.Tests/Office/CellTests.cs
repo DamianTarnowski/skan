@@ -82,7 +82,7 @@ public class CellTests
         // The texts of all sheets together, although no cell uses them, may take no more memory than one part.
         var cell = "<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>";
         Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([cell], ("xl/sharedStrings.xml", Strings("x", new string('a', 1_100_000)))), null, limits));
-        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([cell], ("xl/sharedStrings.xml", Strings("x", new string('a', 600_000), new string('b', 600_000)))), null, limits));
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([cell], ("xl/sharedStrings.xml", Strings("x", new string('a', 900_000), new string('b', 900_000), new string('c', 900_000)))), null, limits));
         // One long text that a format hides in many cells.
         var hidden = new StringBuilder("<sheetData><row r=\"1\">");
         for (var i = 0; i < 1_000; i++) hidden.Append("<c t=\"s\" s=\"2\"><v>0</v></c>");
