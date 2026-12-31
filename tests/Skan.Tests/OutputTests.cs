@@ -115,4 +115,32 @@ public class OutputTests
     [Fact]
     public void Csv_holds_no_formula_of_a_stranger() =>
         Assert.Equal("'=cmd|x,-5\r\n\"a \"\"b\"\"\"", new Table(2, 2, [new(0, 0, "=cmd|x"), new(0, 1, "-5"), new(1, 0, "a \"b\"")]).ToCsv());
+
+    [Fact]
+    public void Text_does_not_put_a_tag_or_a_link_together_from_its_parts()
+    {
+        static TextSpan[] Bold(int start, int length) => [new(start, length, TextStyle.Bold)];
+        Assert.Equal("[click]\\(javascript:x)\n", new Document { Format = DocumentFormat.Text, Blocks = [new Paragraph("[click](javascript:x)") { Spans = Bold(0, 7) }] }.ToMarkdown(new() { Styles = false }));
+        Assert.Equal("&lt;img src=x>\n", new Document { Format = DocumentFormat.Text, Blocks = [new Paragraph("<img src=x>") { Spans = Bold(1, 3) }] }.ToMarkdown(new() { Styles = false }));
+        Assert.Equal("[click]\\(x) &lt;script>\n", Markdown(new Paragraph("[click]\r(x) <\rscript>")));
+    }
+
+    [Fact]
+    public void Raised_digits_stay_raised_beside_a_space()
+    {
+        Assert.Equal("| 10\u00B3 |\n|---|\n", Markdown(new Table(1, 1, [new(0, 0, " 103 ") { Spans = [new(3, 1, TextStyle.Superscript)] }])));
+        var far = new Table(20_000, 20_000, [.. Enumerable.Range(0, 20_000).Select(i => new TableCell(i, i, "a\r\n103") { Spans = [new(5, 1, TextStyle.Superscript)] })]);
+        Assert.StartsWith("- 1, 1: a 10\u00B3\n", far.ToMarkdown());
+    }
+
+    [Fact]
+    public void Far_cells_do_not_become_gigabytes_of_tabs()
+    {
+        static string Text(params Block[] blocks) => new Document { Format = DocumentFormat.Xlsx, Blocks = blocks }.ToText();
+        Assert.Equal("a\t\tb\nc\n", Text(new Table(2, 3, [new(0, 0, "a"), new(0, 2, "b"), new(1, 0, "c")])));
+        Assert.Equal(200_000, Text(new Table(100_000, 16_384, [.. Enumerable.Range(0, 100_000).Select(i => new TableCell(i, 16_383, "x"))])).Length);
+        Assert.InRange(Text(new Table(16_384, 16_384, [.. Enumerable.Range(0, 16_384).Select(i => new TableCell(i, i, "x"))])).Length, 32_768, 100_000);
+        var lines = Enumerable.Range(0, 100).Select(_ => (Block)new Table(1_000, 1_000, [.. Enumerable.Range(0, 1_000).Select(i => new TableCell(i, i, "x"))])).ToArray();
+        Assert.InRange(Markdown(lines).Length, 100_000, 3_000_000);
+    }
 }

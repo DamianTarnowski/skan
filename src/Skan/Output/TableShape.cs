@@ -5,7 +5,7 @@ namespace Skan.Output;
 /// </summary>
 internal sealed class TableShape
 {
-    private const long AlwaysFine = 1_000_000;
+    private const long AlwaysFine = 10_000; // for each table, of which a document may have thousands
     private const int RoomPerCell = 64;
 
     private readonly int[] _rows, _columns;
@@ -21,7 +21,7 @@ internal sealed class TableShape
         }
         _rows = [.. rows];
         _columns = [.. columns.Order()];
-        IsScattered = (long)Rows * Columns > AlwaysFine + (long)RoomPerCell * table.Cells.Count;
+        IsScattered = table.IsScattered || (long)Rows * Columns > AlwaysFine + (long)RoomPerCell * table.Cells.Count;
     }
 
     public int Rows => _rows.Length;

@@ -24,6 +24,24 @@ internal static class Inline
         to.Append(text, at, text.Length - at);
     }
 
+    /// <summary>A text without the space around it, and its spans moved with it.</summary>
+    public static (string Text, IReadOnlyList<TextSpan> Spans) Trimmed(string text, IReadOnlyList<TextSpan> spans)
+    {
+        var body = text.Trim();
+        if (body.Length == text.Length || spans.Count == 0) return (body, spans);
+        var from = text.Length - text.AsSpan().TrimStart().Length;
+        var moved = new List<TextSpan>();
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (!Fits(span, at, text)) continue;
+            at = span.Start + span.Length;
+            int start = Math.Max(0, span.Start - from), end = Math.Min(body.Length, at - from);
+            if (end > start) moved.Add(span with { Start = start, Length = end - start });
+        }
+        return (body, moved);
+    }
+
     public static void Markdown(StringBuilder to, string text, IReadOnlyList<TextSpan> spans, bool styles, bool cell = false)
     {
         var at = 0;
@@ -154,9 +172,10 @@ internal static class Inline
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            if (c == '<' && i + 1 < text.Length && (char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?')) to.Append("&lt;");
+            // What follows may lie in the next span, and a return is left out.
+            if (c == '<' && (i + 1 == text.Length || char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?' or '\r')) to.Append("&lt;");
             else if (cell && c == '|') to.Append("\\|");
-            else if (c == '(' && i > 0 && text[i - 1] == ']') to.Append("\\(");
+            else if (c == '(' && to.Length > 0 && to[^1] == ']') to.Append("\\(");
             else if (c == '\n' && cell) to.Append("<br>");
             else if (c == '\n')
             {
