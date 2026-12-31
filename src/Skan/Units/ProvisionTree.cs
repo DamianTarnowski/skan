@@ -57,7 +57,16 @@ public sealed partial class ProvisionTree
         var reader = new MarkReader(Tongue);
         var leads = new List<Lead>();
         for (var i = 0; i < Document.Blocks.Count; i++)
-            if (Document.Blocks[i].Role == BlockRole.Body && Document.Blocks[i] is not TextBlock { Text.Length: 0 }) leads.Add(reader.Read(i, Document.Blocks[i]));
+        {
+            var block = Document.Blocks[i];
+            if (block.Role == BlockRole.Body && block is not TextBlock { Text.Length: 0 }) reader.Read(leads, i, block);
+            // "Annex 2" printed at the top of its first page looks like the header of the pages, and often it is that too.
+            else if (block is TextBlock { Role: BlockRole.PageHeader, Text.Length: < 40 })
+            {
+                reader.Read(leads, i, block);
+                if (leads[^1].Marks is not [{ Word: ProvisionKind.Annex, Number.Length: > 0 }]) leads.RemoveAt(leads.Count - 1);
+            }
+        }
         return leads;
     }
 
@@ -77,7 +86,7 @@ public sealed partial class ProvisionTree
         {
             if (!lead.IsText || lead.IsHeading || lead.IsContents) continue;
             all += lead.Length;
-            if (!starts.Contains(lead.Block)) continue;
+            if (!starts.Contains(lead.Block) || lead.Marks.Length == 0) continue;
             numbered += lead.Length;
             if (lead.Marks[0].Digits == Digits.Dotted && lead.Length >= 40 && (lead.EndsSentence || lead.EndsWithColon || lead.EndsWithComma)) sentences++;
         }
@@ -160,7 +169,7 @@ public sealed partial class ProvisionTree
         for (var i = unit.FirstBlock; i <= unit.LastBlock && i < Document.Blocks.Count; i++)
         {
             var block = Document.Blocks[i];
-            if (block.Role != BlockRole.Body) continue;
+            if (block.Role != BlockRole.Body && i != unit.FirstBlock) continue;
             var (from, to) = Range(unit, i);
             if (block is not TextBlock text || from == 0 && to == text.Text.Length) yield return block;
             else if (to > from) yield return from == 0 ? text with { Text = text.Text[..to], Spans = Within(text.Spans, 0, to) } : new Paragraph(text.Text[from..to]) { Spans = Within(text.Spans, from, to), Page = block.Page };

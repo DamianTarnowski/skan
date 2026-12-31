@@ -78,14 +78,14 @@ internal static class Citation
                 if (above.Kind >= ProvisionKind.Article && !(IsImplied(below, above))) return false;
             if (above is null) return false;
         }
-        for (; above is { Kind: >= ProvisionKind.Article } && above.IsQuoted == below.IsQuoted; below = above, above = above.Parent)
+        for (; above is { Kind: >= ProvisionKind.Article } && above.Quote == below.Quote; below = above, above = above.Parent)
             if (!IsImplied(below, above)) return false;
         return true;
     }
 
     /// <summary>4.2 says already that it lies in 4, and Section 1.2 needs no Article I.</summary>
     private static bool IsImplied(Provision unit, Provision above) =>
-        unit.Mark.Digits == Digits.Dotted && above.IsQuoted == unit.IsQuoted && (unit.Mark.Word is not null || unit.Number.StartsWith(above.Number + ".", StringComparison.Ordinal));
+        unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(above.Number + ".", StringComparison.Ordinal));
 
     private static bool Agrees(Provision unit, Step step) => (step.Kinds & 1 << (int)unit.Kind) != 0 && KeyOf(unit) == step.Number;
 

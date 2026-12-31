@@ -7,24 +7,89 @@ internal sealed class MarkReader(Tongue tongue)
 {
     private const int Looked = 400, MostMarks = 5, MostParts = 8;
     private static readonly System.Buffers.SearchValues<char> Opening = System.Buffers.SearchValues.Create("„“«”»");
+    private static readonly System.Buffers.SearchValues<char> Cuts = System.Buffers.SearchValues.Create("„“«\")");
 
     // The start of the text without the numbers of footnotes and without doubled spaces; for each character its place in the block and whether it is raised.
     private readonly char[] _text = new char[Looked + 1];
     private readonly int[] _from = new int[Looked + 1];
     private readonly bool[] _raised = new bool[Looked + 1];
     private int _length;
+    private readonly List<int> _notes = []; // where the numbers of footnotes stood
 
-    public Lead Read(int index, Block block)
+    // Places in the middle of blocks that may start a unit cost a look each, so a text made of nothing else would take long.
+    private int _looks = 200_000;
+
+    public void Read(List<Lead> to, int index, Block block)
     {
-        var lead = new Lead { Block = index, Left = block.Bounds?.Left, Page = block.Page, IsHeading = block is Heading };
-        if (block is not TextBlock text) return lead;
-        var item = block as ListItem;
+        if (block is not TextBlock text)
+        {
+            to.Add(new Lead { Block = index, Left = block.Bounds?.Left, Page = block.Page });
+            return;
+        }
+        var from = 0;
+        for (var at = 1; at < text.Text.Length && _looks > 0; at++)
+        {
+            var next = Cut(text.Text, at);
+            if (next < 0) break;
+            at = next;
+            _looks--;
+            Take(null, text, at, text.Text.Length);
+            var end = 0;
+            if (One(ref end, [], hasMarker: false) is null) continue;
+            to.Add(Part(index, text, from, at));
+            from = at;
+        }
+        to.Add(Part(index, text, from, text.Text.Length));
+    }
+
+    /// <summary>The next place inside a text where a unit may start: a quotation after a colon, "…in the following wording: „Art. 5.", or a number with that of a footnote, "…; 5)19) a copy".</summary>
+    private static int Cut(string text, int from)
+    {
+        for (var at = from; ; at++)
+        {
+            var step = text.AsSpan(at).IndexOfAny(Cuts);
+            if (step < 0) return -1;
+            at += step;
+            var start = at;
+            if (text[at] == ')')
+            {
+                while (start > from && char.IsAsciiDigit(text[start - 1]) && at - start < 4) start--;
+                if (start == at || start == 0 || text[start - 1] is not (')' or '.')) continue;
+                start--;
+                for (var letters = 0; start > from && char.IsAsciiLetterLower(text[start - 1]) && letters < 3; letters++) start--;
+                while (start > from && char.IsAsciiDigit(text[start - 1]) && at - start < 14) start--;
+                if (start <= from || !char.IsLetterOrDigit(text[start]) || text[start - 1] != ' ') continue;
+                var before = start - 1;
+                while (before > 0 && text[before] == ' ') before--;
+                if (text[before] is ';' or ':' or ')' or ',' || text[before] == '.' && !IsShort(text, before)) return start;
+            }
+            else
+            {
+                var before = at - 1;
+                while (before > 0 && char.IsWhiteSpace(text[before])) before--;
+                if (before > 0 && text[before] == ':') return start;
+            }
+        }
+    }
+
+    /// <summary>Whether a dot ends a short word such as "art." and no sentence.</summary>
+    private static bool IsShort(string text, int dot)
+    {
+        var start = dot;
+        while (start > 0 && char.IsLetter(text[start - 1]) && dot - start < 5) start--;
+        return dot - start is > 0 and < 5;
+    }
+
+    private Lead Part(int index, TextBlock block, int from, int to)
+    {
+        var text = block;
+        var lead = new Lead { Block = index, From = from, To = to, Left = from > 0 ? null : block.Bounds?.Left, Page = block.Page, IsHeading = block is Heading };
+        var item = from > 0 ? null : block as ListItem;
         lead.IsText = true;
         lead.IsItem = item is not null;
         lead.IsBullet = item is { Marker: null };
-        lead.Length = text.Text.Length;
-        lead.IsBold = text.Spans is [{ Start: 0 } span, ..] && span.Length >= text.Text.Length && span.Style.HasFlag(TextStyle.Bold);
-        Take(item?.Marker, text);
+        lead.IsBold = from == 0 && text.Spans is [{ Start: 0 } span, ..] && span.Length >= text.Text.Length && span.Style.HasFlag(TextStyle.Bold);
+        Take(item?.Marker, text, from, to);
         var marks = new List<Mark>();
         var at = 0;
         while (marks.Count < MostMarks && One(ref at, marks, item?.Marker is not null) is { } mark) marks.Add(mark);
@@ -36,8 +101,9 @@ internal sealed class MarkReader(Tongue tongue)
             lead.StartsLower = char.IsLower(_text[at]);
             lead.StartsWithDash = IsDash(_text[at]) && at + 1 < _length && _text[at + 1] == ' ';
         }
-        Ends(lead, text.Text);
-        lead.StartsQuote = lead.Open > 0 && text.Text.AsSpan().TrimStart() is ['„' or '“' or '«', ..];
+        var own = text.Text.AsSpan(from, to - from);
+        Ends(lead, own);
+        lead.StartsQuote = lead.Open > 0 && own.TrimStart() is ['„' or '“' or '«', ..];
         return lead;
     }
 
@@ -52,9 +118,10 @@ internal sealed class MarkReader(Tongue tongue)
 
     // ---- The start of a block
 
-    private void Take(string? marker, TextBlock block)
+    private void Take(string? marker, TextBlock block, int start, int stop)
     {
         _length = 0;
+        _notes.Clear();
         if (marker is not null)
         {
             foreach (var c in marker.AsSpan(0, Math.Min(marker.Length, 60))) Put(c, 0, false);
@@ -62,8 +129,9 @@ internal sealed class MarkReader(Tongue tongue)
         }
         var text = block.Text;
         var spans = block.Spans;
-        var next = 0;
-        for (var i = 0; i < text.Length && _length < Looked; i++)
+        int next = 0, high = spans.Count;
+        while (next < high) if (spans[(next + high) / 2] is var middle && middle.Start + middle.Length <= start) next = (next + high) / 2 + 1; else high = (next + high) / 2;
+        for (var i = start; i < stop && _length < Looked; i++)
         {
             while (next < spans.Count && spans[next].Start + spans[next].Length <= i) next++;
             if (!(next < spans.Count && spans[next].Start <= i && spans[next].Style.HasFlag(TextStyle.Superscript)) && !IsRaised(text[i]))
@@ -74,7 +142,7 @@ internal sealed class MarkReader(Tongue tongue)
             // A raised run: a part of the number, as in 109², or the number of a footnote.
             var end = i;
             var note = false;
-            for (var span = next; end < text.Length && end - i < 40; end++)
+            for (var span = next; end < stop && end - i < 40; end++)
             {
                 while (span < spans.Count && spans[span].Start + spans[span].Length <= end) span++;
                 if (!(span < spans.Count && spans[span].Start <= end && spans[span].Style.HasFlag(TextStyle.Superscript)) && !IsRaised(text[end])) break;
@@ -82,6 +150,7 @@ internal sealed class MarkReader(Tongue tongue)
             }
             if (!note && _length > 0 && char.IsAsciiDigit(_text[_length - 1]))
                 for (var k = i; k < end; k++) Put(Lowered(text[k]), k, true);
+            else _notes.Add(_length);
             i = end - 1;
         }
 
@@ -122,7 +191,7 @@ internal sealed class MarkReader(Tongue tongue)
         }
         if (mark is not { } found) return null;
         at = end;
-        return found with { Start = _from[from], Quoted = quoted };
+        return found with { Start = _from[from], Quoted = quoted, Noted = found.Noted || _notes.Exists(n => n > from && n <= end) };
     }
 
     private Mark? Word(ref int at)
@@ -150,12 +219,13 @@ internal sealed class MarkReader(Tongue tongue)
         }
         var dot = At(at) is '.' or ':';
         if (dot) at++;
+        var noted = false;
         if (At(at) is not ('\0' or ' ' or '–' or '—' or '-')) 
         {
             // "Art. 5.2)": the number of a footnote that nobody raised.
             var note = at;
             while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
-            if (dot && note > at && At(note) == ')') at = note + 1;
+            if (dot && note > at && At(note) == ')') (at, noted) = (note + 1, true);
             else if (!(dot && char.IsAsciiDigit(At(at)) && kind is ProvisionKind.Section or ProvisionKind.Article)) return null;
         }
         var next = at;
@@ -164,7 +234,7 @@ internal sealed class MarkReader(Tongue tongue)
         // What follows tells a start from a sentence that begins with "§ 5 ust. 1 stosuje się…" or "Section 4.2 applies to…".
         if (kind == ProvisionKind.Annex ? char.IsLower(c) && !Same("do ", next) && !Same("to ", next) && !Same("zu", next) : c is ',' or ';' or ')' || char.IsLower(c) && !(dot && kind is >= ProvisionKind.Article && _length - next > 30 && !Same("ust", next) && !Same("pkt", next) && !Same("abs", next)))
             return null;
-        return mark.Value with { Word = kind, Label = label };
+        return mark.Value with { Word = kind, Label = label, Noted = noted };
     }
 
     private bool Same(string word, int at)
@@ -291,7 +361,8 @@ internal sealed class MarkReader(Tongue tongue)
             // The number of a footnote that touches the mark: "1a.2)", "14)4)".
             var note = at;
             while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
-            if (around != Around.None && note > at && At(note) == ')') at = note + 1;
+            var noted = around != Around.None && note > at && At(note) == ')';
+            if (noted) at = note + 1;
             if (!Free(at)) return null;
             if (around == Around.None)
             {
@@ -300,7 +371,7 @@ internal sealed class MarkReader(Tongue tongue)
                 while (At(text) == ' ') text++;
                 if (char.IsLower(At(text)) || text >= _length && !hasMarker || number.Digits != Digits.Dotted && before.Count > 0) return null;
             }
-            return number with { Around = number.Digits == Digits.Dotted ? Around.None : around };
+            return number with { Around = number.Digits == Digits.Dotted ? Around.None : around, Noted = noted };
         }
         at = open ? from + 1 : from;
         var start = at;
@@ -310,11 +381,13 @@ internal sealed class MarkReader(Tongue tongue)
         var closing = At(at) == ')' ? open ? Around.Brackets : Around.Bracket : !open && At(at) == '.' && hasMarker | char.IsAsciiLetterLower(word[0]) && At(at + 1) == ' ' ? Around.Dot : Around.None;
         if (closing == Around.None) return null;
         at++;
+        var isNoted = false;
         if (closing != Around.Dot)
         {
             var note = at;
             while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
-            if (note > at && At(note) == ')') at = note + 1;
+            isNoted = note > at && At(note) == ')';
+            if (isNoted) at = note + 1;
         }
         if (!Free(at)) return null;
         var isLower = !word.ContainsAnyExceptInRange('a', 'z');
@@ -322,7 +395,7 @@ internal sealed class MarkReader(Tongue tongue)
         var roman = Roman(word);
         var first = char.ToLowerInvariant(word[0]) - 'a' + 1;
         var text2 = new string(word);
-        if (word.Length == 1) return new(isLower ? Digits.Letter : Digits.UpperLetter, closing, text2, new(first)) { Roman = roman };
+        if (word.Length == 1) return new(isLower ? Digits.Letter : Digits.UpperLetter, closing, text2, new(first)) { Roman = roman, Noted = isNoted };
         if (word.Length == 2 && roman == 0 && isLower && closing != Around.Dot) return new(tongue == Tongue.Polish ? Digits.Letter : Digits.Double, closing, text2, new(first, 0, text2[1..]));
         return roman > 0 && (word.Length > 1) ? new(isLower ? Digits.Roman : Digits.UpperRoman, closing, text2, new(roman)) { Roman = roman } : null;
     }
@@ -331,7 +404,7 @@ internal sealed class MarkReader(Tongue tongue)
 
     // ---- The end of a block
 
-    private void Ends(Lead lead, string text)
+    private void Ends(Lead lead, ReadOnlySpan<char> text)
     {
         var end = text.Length;
         // Numbers of footnotes after the last sign: "…uchylony)6)".
@@ -339,22 +412,22 @@ internal sealed class MarkReader(Tongue tongue)
         var quote = end;
         while (quote > 0 && text[quote - 1] is '.' or ',' or ';' or ')' or ' ' or >= '0' and <= '9' && end - quote < 8) quote--;
         var last = quote > 0 ? text[quote - 1] : '\0';
-        lead.EndsQuote = last is '”' or '»' or '"' || last == '“' && (tongue == Tongue.German || text.AsSpan(0, quote - 1).Contains('„')) || last == '\'' && quote > 1 && text[quote - 2] == '\'';
+        lead.EndsQuote = last is '”' or '»' or '"' || last == '“' && (tongue == Tongue.German || text[..(quote - 1)].Contains('„')) || last == '\'' && quote > 1 && text[quote - 2] == '\'';
         lead.EndsStraight = last == '"';
         if (end > 0)
         {
             var c = text[end - 1];
             lead.EndsWithColon = c == ':';
-            lead.EndsWithComma = c is ',' or ';' || Ending(text.AsSpan(0, end));
+            lead.EndsWithComma = c is ',' or ';' || Ending(text[..end]);
             lead.EndsSentence = c is '.' or '!' or '?' || lead.EndsQuote;
         }
         var open = 0;
         var polish = tongue != Tongue.English;
-        for (var rest = text.AsSpan(); rest.IndexOfAny(Opening) is >= 0 and var i; rest = rest[(i + 1)..])
+        for (var rest = text; rest.IndexOfAny(Opening) is >= 0 and var i; rest = rest[(i + 1)..])
             open += rest[i] switch { '„' or '«' => 1, '“' => tongue == Tongue.English ? 1 : -1, '»' => -1, _ => polish && i == 0 && rest.Length == text.Length ? 1 : -1 };
         lead.Open = open;
-        lead.IsContents = IsContents(text.AsSpan(0, end));
-        lead.IsSignature = end is > 0 and < 160 && IsSignature(text.AsSpan(0, end));
+        lead.IsContents = IsContents(text[..end]);
+        lead.IsSignature = end is > 0 and < 160 && IsSignature(text[..end]);
     }
 
     /// <summary>Whether the last word joins what follows: "…, or".</summary>
@@ -382,6 +455,7 @@ internal sealed class MarkReader(Tongue tongue)
         var colon = text.LastIndexOf(':');
         if (colon < 5 || !char.IsUpper(text[0])) return false;
         var name = text[(colon + 1)..].Trim();
+        if (name.StartsWith("wz. ")) name = name[4..]; // signed for somebody
         return name.Length is >= 4 and < 60 && char.IsUpper(name[0]) && name[1] == '.' && name[^1] != '.' && !name.ContainsAny("0123456789;,");
     }
 }

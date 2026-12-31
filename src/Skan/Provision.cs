@@ -50,6 +50,9 @@ public sealed class Provision
     internal List<Provision> Inside { get; } = [];
     internal double? Left { get; init; }
 
+    /// <summary>Which quotation it is in, counted from 1; 0 when in none. A quoted act may quote another.</summary>
+    internal int Quote { get; init; }
+
     /// <summary>Of an annex: whether it holds the whole act that the text before it announces.</summary>
     internal bool AnnouncesAct { get; init; }
 
@@ -89,7 +92,7 @@ public sealed class Provision
     /// Whether it is a part of a text that another provision quotes, as when an act says how an article of another act is to read. It belongs to that provision and is in force elsewhere,
     /// if at all.
     /// </summary>
-    public bool IsQuoted { get; internal init; }
+    public bool IsQuoted => Quote > 0;
 
     /// <summary>What it lies in; null when it is one of <see cref="ProvisionTree.Roots"/>.</summary>
     public Provision? Parent { get; internal init; }

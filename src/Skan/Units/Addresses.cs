@@ -15,7 +15,7 @@ internal static class Addresses
         if (unit.IsQuoted)
         {
             var outside = unit.Parent;
-            while (outside is { IsQuoted: true }) outside = outside.Parent;
+            while (outside is not null && outside.Quote == unit.Quote) outside = outside.Parent;
             var quoted = unit.Kind < ProvisionKind.Article ? Label(unit) : Own(unit);
             quoted = unit.Tree.Tongue == Tongue.English ? $"“{quoted}”" : unit.Tree.Tongue == Tongue.German ? $"„{quoted}“" : $"„{quoted}”";
             return outside is null ? quoted : $"{PathOf(outside)}, {quoted}";
@@ -40,7 +40,7 @@ internal static class Addresses
     private static string Group(Provision unit)
     {
         var text = Label(unit);
-        for (var above = unit.Parent; above is { Kind: < ProvisionKind.Article } && above.IsQuoted == unit.IsQuoted; above = above.Parent)
+        for (var above = unit.Parent; above is { Kind: < ProvisionKind.Article } && above.Quote == unit.Quote; above = above.Parent)
             if (!IsWholeAct(above)) text = unit.Tree.Tongue == Tongue.English ? $"{Label(above)}, {text}" : $"{Label(above)} {text}";
         return text;
     }
@@ -50,7 +50,7 @@ internal static class Addresses
     /// <summary>The address from the article down.</summary>
     private static string Own(Provision unit)
     {
-        var parent = unit.Parent is { Kind: >= ProvisionKind.Article } above && above.IsQuoted == unit.IsQuoted ? above : null;
+        var parent = unit.Parent is { Kind: >= ProvisionKind.Article } above && above.Quote == unit.Quote ? above : null;
         var tongue = unit.Tree.Tongue;
         if (unit.Mark.Word is not null)
         {
@@ -63,7 +63,7 @@ internal static class Addresses
             // 4.2 says already that it lies in 4.
             var from = parent;
             while (from is not null && from.Mark.Digits is Digits.Dotted or Digits.Number && (unit.Number.StartsWith(from.Number + ".", StringComparison.Ordinal)) && from.Mark.Word is null)
-                from = from.Parent is { Kind: >= ProvisionKind.Article } next && next.IsQuoted == unit.IsQuoted ? next : null;
+                from = from.Parent is { Kind: >= ProvisionKind.Article } next && next.Quote == unit.Quote ? next : null;
             if (from is { Mark: { Word: not null, Label: "Section" or "Clause" or "Article" or "Artikel" } } && unit.Number.StartsWith(from.Number + ".", StringComparison.Ordinal)) return $"{from.Mark.Label} {unit.Number}";
             var number = tongue switch { Tongue.Polish => $"ust. {unit.Number}", Tongue.German => $"Ziffer {unit.Number}", _ => $"Clause {unit.Number}" };
             return from is null ? number : $"{Own(from)}{(tongue == Tongue.English ? ", " : " ")}{number}";

@@ -40,6 +40,9 @@ internal readonly record struct Mark(Digits Digits, Around Around, string Number
     /// <summary>Where it starts in the text of the block.</summary>
     public int Start { get; init; }
 
+    /// <summary>Whether the number of a footnote touches it. Consolidated acts print a changed paragraph so, and when two versions are given both have the same number.</summary>
+    public bool Noted { get; init; }
+
     /// <summary>Whether an opening quotation mark stands before it.</summary>
     public bool Quoted { get; init; }
 
@@ -48,10 +51,10 @@ internal readonly record struct Mark(Digits Digits, Around Around, string Number
     public bool SameForm(Mark other) => Digits == other.Digits && Around == other.Around;
 }
 
-/// <summary>A block as the builder of units sees it.</summary>
+/// <summary>A block as the builder of units sees it, or a part of one when units start in the middle of it.</summary>
 internal sealed class Lead
 {
-    public int Block;
+    public int Block, From, To;
     public Mark[] Marks = [];
 
     /// <summary>What stands after the marks when it is short, without the numbers of footnotes; otherwise null.</summary>
@@ -67,7 +70,7 @@ internal sealed class Lead
     public bool EndsQuote, EndsStraight, StartsQuote;
     public int Open;
 
-    public int Length;
+    public int Length => To - From;
     public double? Left;
     public int? Page;
 }
