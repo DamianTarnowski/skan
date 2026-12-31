@@ -11,7 +11,7 @@ namespace Skan.Office;
 /// The body may read a child, a part of it or nothing: Next goes over what is left. Names are compared without their namespaces, which differ between the dialects of one format.
 /// Where the XML is broken, or nested too deep, the text ends with a warning and what was read before it stays.
 /// </summary>
-internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
+internal sealed class XmlPart : IDisposable
 {
     /// <summary>How deep elements may lie. The readers call themselves once or twice for every level, so this is what keeps the stack whole.</summary>
     private const int MostDepth = 256;
@@ -19,9 +19,23 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     // No DTD and nothing fetched from outside: a document from a stranger does not get to name files of ours.
     private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = true };
 
-    private readonly XmlReader _xml = XmlReader.Create(stream, Settings);
+    private readonly ReadContext _context;
+    private readonly XmlReader _xml;
     private readonly char[] _buffer = new char[1024];
     private bool _broken;
+
+    public XmlPart(Stream stream, ReadContext context)
+    {
+        _context = context;
+        // The first bytes are read right here, to tell the encoding.
+        try { _xml = XmlReader.Create(stream, Settings); }
+        catch (Exception e) when (e is XmlException or InvalidDataException)
+        {
+            stream.Dispose();
+            _xml = XmlReader.Create(Stream.Null, Settings);
+            Break();
+        }
+    }
 
     /// <summary>Name of the element, without its prefix.</summary>
     public string Name => _xml.LocalName;
@@ -91,7 +105,7 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     {
         if (_xml.IsEmptyElement || _broken) return -1;
         if (_xml.Depth < MostDepth) return _xml.Depth;
-        context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
+        _context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
         return -1;
     }
 
@@ -135,7 +149,7 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     {
         try
         {
-            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n)) if (count) context.Characters(n);
+            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n)) if (count) _context.Characters(n);
         }
         catch (Exception e) when (e is XmlException or InvalidDataException) { Break(); }
     }
@@ -177,7 +191,7 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     private bool Move()
     {
         if (_broken) return false;
-        context.Work();
+        _context.Work();
         try { return _xml.Read(); }
         catch (Exception e) when (e is XmlException or InvalidDataException)
         {
@@ -189,7 +203,7 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     private void Break()
     {
         _broken = true;
-        context.Warn(WarningKind.Damaged, "A part of the file is not valid XML; what comes after the damaged place is missing.");
+        _context.Warn(WarningKind.Damaged, "A part of the file is not valid XML; what comes after the damaged place is missing.");
     }
 
     public void Dispose() => _xml.Dispose();
