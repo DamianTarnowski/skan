@@ -34,6 +34,49 @@ if (mode == "lines")
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));
     return;
 }
+if (mode == "tagged")
+{
+    // Tables that the tags of a file describe are a measure for those that are found by looking at the page: how many of their cells come out with the same text in the same row and column.
+    foreach (var path in files)
+    {
+        try
+        {
+            var context = new ReadContext(new(), new(), default);
+            var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(path), context);
+            var tags = new Skan.Pdf.PdfTags(file, context);
+            if (!tags.HasTables) continue;
+            var reader = new Skan.Pdf.PageReader(file, context);
+            var layout = new Skan.Pdf.Layout.PageLayout(context);
+            var pages = file.Pages();
+            int described = 0, taken = 0, cells = 0, same = 0;
+            for (var i = 0; i < pages.Count; i++)
+            {
+                var drawing = reader.Read(pages[i], i + 1);
+                Skan.Pdf.Layout.HiddenGlyphs.Mark(drawing, context);
+                var frame = Skan.Pdf.Layout.Frame.Of(drawing);
+                List<Skan.Pdf.Layout.LayoutWord> Words() => Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, g => g.Hidden is null);
+                var marks = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[i].Object, m.Number) : null);
+                var here = Words().Where(w => w.Mark >= 0).Select(w => marks[w.Mark]?.Cell?.Table).OfType<Skan.Pdf.TagTable>().Distinct().Count();
+                if (here == 0) continue;
+                described += here;
+                var good = new Skan.Pdf.Layout.TableFinder(context).Tagged(drawing, frame, marks, Words());
+                taken += good.Count;
+                var found = layout.Read(drawing, frame, Words(), null).Where(r => r.Table is not null).Select(r => r.Table!).ToList();
+                foreach (var table in good)
+                {
+                    var mine = new HashSet<(int, int, string)>(found.Where(f => f.Bounds.Top < table.Bounds.Bottom && f.Bounds.Bottom > table.Bounds.Top).SelectMany(f => f.Cells).Where(c => c.Text.Length > 0).Select(c => (c.Row, c.Column, c.Text)));
+                    var full = table.Cells.Where(c => c.Text.Length > 0).ToList();
+                    var hits = full.Count(c => mine.Contains((c.Row, c.Column, c.Text)));
+                    (cells, same) = (cells + full.Count, same + hits);
+                    if (args.Contains("--each")) Console.WriteLine($"  page {i + 1}: {table.Rows}x{table.Columns}, {full.Count} cells, {hits} the same; found: {string.Join(", ", found.Select(f => $"{f.Rows}x{f.Columns}"))}");
+                }
+            }
+            Console.WriteLine($"{described}\t{taken}\t{cells}\t{same}\t{Path.GetRelativePath(File.Exists(input) ? Path.GetDirectoryName(input)! : input, path)}");
+        }
+        catch (Exception e) when (e is ReadStopped) { Console.WriteLine($"-\t-\t-\t-\t{path}: {e.Message}"); }
+    }
+    return;
+}
 if (mode == "profile")
 {
     // Where the time and the memory of one PDF go: reads its pages one by one.

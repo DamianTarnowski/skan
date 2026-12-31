@@ -43,6 +43,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     private double _body = 10;
     private bool _bodyIsBold;
     private HashSet<string>? _words;
+    private readonly Dictionary<Table, (TagTable Table, int First, int Last)> _sources = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<int> _contents = []; // pages with a list of what is in the document
 
     public List<Block> Blocks(List<PageParts> pages)
@@ -56,7 +57,12 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             var from = order.Count;
             foreach (var region in page.Regions)
             {
-                if (region.Table is { } table) order.Add(table.ToTable(page.Number) with { Bounds = page.Frame.Out(table.Bounds), Cells = Turned(table.Cells, page.Frame) });
+                if (region.Table is { } table)
+                {
+                    var placed = table.ToTable(page.Number) with { Bounds = page.Frame.Out(table.Bounds), Cells = Turned(table.Cells, page.Frame) };
+                    if (table.Source is { } source) _sources[placed] = source;
+                    order.Add(placed);
+                }
                 else Paragraphs(region, page, order);
             }
             Insert(order, from, page);
@@ -208,7 +214,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         return to.ToString();
     }
 
-    private static bool IsPageNumber(string text)
+    public static bool IsPageNumber(string text)
     {
         var trimmed = text.Trim(' ', '-', '\u2013', '\u2014', '|', '[', ']', '.', '\u2022');
         if (trimmed.Length is 0 or > 24) return false;
@@ -418,7 +424,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             {
                 case Table table:
                     Close();
-                    if (!JoinTable(output, table)) output.Add(new LongTable(table));
+                    if (!JoinTable(output, table)) output.Add(new LongTable(table, _sources.TryGetValue(table, out var source) ? source : null));
                     continue;
                 case Draft { Role: BlockRole.Body } draft: // a footer or a picture may stand between the two halves
                     if (open.Count > 0 && open[^1].EndsColumn && open[0].Level == 0 && draft.Level == 0 && draft.Mark == 0 && GoesOn(open[^1], draft, open.Count > 1))
@@ -456,17 +462,28 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         Math.Abs(a.Size - b.Size) < 0.6 && (isLong || a.Text.Length > 40) && a.Text[^1] is not ('.' or '!' or '?' or ':' or ';') && (char.IsLower(b.Text[0]) || a.Text[^1] is '-' or '\u00AD' or ',' && char.IsLetterOrDigit(b.Text[0]));
 
     /// <summary>A table, and what of it is on the pages after its first.</summary>
-    private sealed class LongTable(Table first)
+    private sealed class LongTable(Table first, (TagTable Table, int First, int Last)? source)
     {
         private readonly List<TableCell> _more = [];
         private readonly List<string> _header = [.. first.Cells.Where(c => c.Row == 0).Select(c => c.Text)];
         private int _rows = first.RowCount;
         private int? _lastPage = first.LastPage;
+        private (TagTable Table, int First, int Last)? _source = source;
+        private List<TableCell>? _cells; // of the first part, once one of them has to change
 
         /// <summary>Takes a table that goes on at the top of the next page, which is one with this one, and says whether it does.</summary>
-        public bool Add(Table table)
+        public bool Add(Table table, (TagTable Table, int First, int Last)? source)
         {
             if (first.ColumnCount != table.ColumnCount || (_lastPage ?? first.Page) != table.Page - 1) return false;
+            if (source is { } next && _source is { } last && next.Table == last.Table)
+            {
+                // The tags know that it is one table, and also when a page ends in the middle of a row.
+                var cut = next.First == last.Last ? 1 : 0;
+                var before = _more.Count > 0 ? _more : _cells ??= [.. first.Cells];
+                foreach (var cell in table.Cells) if (cut == 0 || cell.Row > 0 || !GoesOn(before, cell)) _more.Add(cell with { Row = cell.Row + _rows - cut, Page = table.Page });
+                (_rows, _lastPage, _source) = (_rows + table.RowCount - cut, table.Page, next);
+                return true;
+            }
             if (first.Bounds is not { } a || table.Bounds is not { } b || Math.Abs(a.Left - b.Left) > 6 || Math.Abs(a.Right - b.Right) > 6) return false;
             var isRepeated = _header.SequenceEqual(table.Cells.Where(c => c.Row == 0).Select(c => c.Text));
             var skip = isRepeated ? Math.Max(1, first.HeaderRows) : 0;
@@ -476,14 +493,30 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             return true;
         }
 
-        public Table Done() => _more.Count == 0 && _rows == first.RowCount ? first : first with { RowCount = _rows, LastPage = _lastPage, Cells = [.. first.Cells, .. _more] };
+        /// <summary>Puts the rest of a cell behind its beginning on the page before.</summary>
+        private bool GoesOn(List<TableCell> cells, TableCell cell)
+        {
+            for (var i = cells.Count - 1; i >= 0 && cells[i].Row + 100 > _rows; i--)
+            {
+                if (cells[i].Column != cell.Column || cells[i].Row + cells[i].RowSpan != _rows) continue;
+                var before = cells[i];
+                if (cell.Text.Length == 0) return true;
+                var text = before.Text.Length == 0 ? cell.Text : before.Text + " " + cell.Text;
+                var shift = text.Length - cell.Text.Length;
+                cells[i] = before with { Text = text, Spans = [.. before.Spans, .. cell.Spans.Select(s => s with { Start = s.Start + shift })] };
+                return true;
+            }
+            return cell.Text.Length == 0;
+        }
+
+        public Table Done() => _more.Count == 0 && _rows == first.RowCount ? first : first with { RowCount = _rows, LastPage = _lastPage, Cells = [.. _cells ?? first.Cells, .. _more] };
     }
 
     private bool JoinTable(List<object> output, Table table)
     {
         var k = output.Count - 1;
         for (; k >= 0 && output[k] is Draft { Role: not BlockRole.Body } or Picture; k--) context.Work();
-        return k >= 0 && output[k] is LongTable before && before.Add(table);
+        return k >= 0 && output[k] is LongTable before && before.Add(table, _sources.TryGetValue(table, out var source) ? source : null);
     }
 
     // ---- output ----

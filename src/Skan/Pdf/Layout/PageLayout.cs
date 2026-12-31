@@ -23,10 +23,12 @@ internal sealed class PageLayout(ReadContext context)
     /// <param name="page">The page.</param>
     /// <param name="frame">How it is turned.</param>
     /// <param name="words">Its words. Those that end up in tables are taken out.</param>
-    public List<Region> Read(PageDrawing page, Frame frame, List<LayoutWord> words)
+    /// <param name="tags">What the tags of the file say of its marks, when they describe tables.</param>
+    public List<Region> Read(PageDrawing page, Frame frame, List<LayoutWord> words, List<Tag?>? tags)
     {
         var output = new List<Region>();
         var items = new List<Item>();
+        if (tags is not null) foreach (var table in _tables.Tagged(page, frame, tags, words)) items.Add(new(table.Bounds, null, table));
         foreach (var table in _tables.Ruled(page, frame, words)) items.Add(new(table.Bounds, null, table));
         var lines = LineBuilder.Lines(words, context);
         _body = Body(lines);

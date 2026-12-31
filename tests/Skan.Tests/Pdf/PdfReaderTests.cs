@@ -213,6 +213,114 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void Lines_drawn_cell_by_cell_show_where_columns_end()
+    {
+        static string Line(double y, double middle) => $"72 {y} m {middle} {y} l S {middle} {y} m 520 {y} l S ";
+        var document = Strict.Read(OnePage(string.Concat(new double[] { 720, 680, 640, 600 }.Select(y => Line(y, 300)))
+            + Lines(76, 708, 13, "The first of the methods, with a name", "that takes two lines") + Lines(304, 708, 13, "Says what the first one does", "in as many lines")
+            + Lines(76, 668, 13, "The second of them, and its name", "is long as well") + At(304, 668, "Short.") + Lines(76, 628, 13, "The third") + Lines(304, 628, 13, "And what that one is for, which", "takes two lines again")
+            // Another table of the same width with a headline between them.
+            + At(72, 560, "More of them", 18) + string.Concat(new double[] { 530, 490, 450 }.Select(y => Line(y, 200)))
+            + At(76, 518, "One") + Lines(204, 518, 13, "A text about the first", "of the two") + At(76, 478, "Two") + Lines(204, 478, 13, "A text about the second", "of the two")));
+        var tables = document.Blocks.OfType<Table>().ToList();
+        Assert.Equal([(3, 2), (2, 2)], tables.Select(t => (t.RowCount, t.ColumnCount)));
+        Assert.Equal("The first of the methods, with a name that takes two lines", tables[0][0, 0]!.Text);
+        Assert.Equal("Short.", tables[0][1, 1]!.Text);
+        Assert.Equal("A text about the second of the two", tables[1][1, 1]!.Text);
+        Assert.Contains(document.Blocks.OfType<Heading>(), h => h.Text == "More of them");
+    }
+
+    [Fact]
+    public void Rows_painted_cell_by_cell_are_rows()
+    {
+        // Every other row has a ground, and texts of one to four lines.
+        double[] ends = [72, 150, 260, 330, 520];
+        static string Paint(double[] ends, double top, double bottom) => "0.85 g " + string.Concat(ends.Zip(ends.Skip(1), (a, b) => $"{a} {bottom} {b - a} {top - bottom} re f ")) + "0 g ";
+        string Row(double y, string a, string b, string c, params string[] d) => At(76, y, a, 9) + At(154, y, b, 9) + At(264, y, c, 9) + Lines(334, y, 11, d);
+        var table = Assert.Single(Strict.Read(OnePage(Paint(ends, 720, 700) + Paint(ends, 670, 620) + Paint(ends, 590, 540) + "BT /F1 9 Tf ET "
+            + Row(706, "Project", "Country", "Cost", "What is new") + Row(686, "First", "Poland", "3,400", "The project was nearly done", "by the end of June")
+            + Row(656, "Second", "Brazil", "3,500", "The machines are being built", "and some of them stand", "where they should") + Row(606, "Third", "Chile", "822", "All of it is done", "and works")
+            + Row(576, "Fourth", "Canada", "9,800", "Nothing has been heard", "about it since", "the last report"))).Blocks.OfType<Table>());
+        Assert.Equal((5, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal("The machines are being built and some of them stand where they should", table[2, 3]!.Text);
+        Assert.Equal(["Project", "First", "Second", "Third", "Fourth"], table.Cells.Where(c => c.Column == 0).Select(c => c.Text));
+    }
+
+    [Fact]
+    public void Tags_that_make_a_row_of_each_line_are_not_believed()
+    {
+        var rows = Enumerable.Range(0, 4).SelectMany(i => new[]
+        {
+            new[] { Cell(72, 700 - i * 60, $"Name {i}"), Cell(250, 700 - i * 60, "a text that takes"), Cell(400, 700 - i * 60, "12") },
+            new[] { Cell(72, 688 - i * 60), Cell(250, 688 - i * 60, "more than one line"), Cell(400, 688 - i * 60) },
+        }).ToArray();
+        Assert.DoesNotContain(Strict.Read(TaggedTable(rows)).Blocks.OfType<Table>(), t => t.RowCount == 8);
+    }
+
+    /// <summary>Pages with tables that only their tags describe: each cell is a list of lines at a place, and may go on on the next page.</summary>
+    private static byte[] TaggedTable(params (string Tag, string Attributes, (int Page, double X, double Y, string Text)[] Lines)[][] rows) => With(b =>
+    {
+        int root = b.Add(""), table = b.Add("");
+        var contents = new Dictionary<int, (string Text, int Marks)>();
+        var places = rows.SelectMany(r => r).SelectMany(c => c.Lines).Select(l => l.Page).Distinct().Order().ToDictionary(p => p, _ => b.Add(""));
+        var kids = rows.Select(row => b.Add($"<</S/TR/K[{string.Concat(row.Select(cell =>
+        {
+            var marks = cell.Lines.Select(line =>
+            {
+                var (text, count) = contents.GetValueOrDefault(line.Page, ("", 0));
+                contents[line.Page] = (text + $"/P <</MCID {count}>> BDC " + At(line.X, line.Y, line.Text) + "EMC ", count + 1);
+                return $"<</Type/MCR/Pg {places[line.Page]} 0 R/MCID {count}>>";
+            }).ToList();
+            return $"<</S/{cell.Tag}/A<</O/Table{cell.Attributes}>>/K[{string.Concat(marks)}]>>";
+        }))}]>>")).ToList();
+        b.Set(table, $"<</S/Table/K[{string.Concat(kids.Select(k => $"{k} 0 R "))}]>>");
+        b.Set(root, $"<</Type/StructTreeRoot/K {table} 0 R>>");
+        foreach (var (number, place) in places)
+        {
+            var stream = b.Stream("", Bytes(contents[number].Text));
+            b.Set(place, $"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {stream} 0 R/Resources<</Font {b.Fonts()} 0 R>>>>");
+            b.Adopt(place);
+        }
+        b.Catalogue = $"/StructTreeRoot {root} 0 R/MarkInfo<</Marked true>>";
+    });
+
+    private static (string, string, (int, double, double, string)[]) Cell(double x, double y, params string[] lines) => ("TD", "", [.. lines.Select((l, i) => (1, x, y - 12 * i, l))]);
+
+    [Fact]
+    public void A_table_without_lines_is_read_as_its_tags_describe_it()
+    {
+        var table = Assert.Single(Strict.Read(TaggedTable(
+            [("TH", "", [(1, 72, 700, "What")]), ("TH", "/ColSpan 2", [(1, 250, 700, "How much of it and when")])],
+            [Cell(72, 680, "A thing that is described", "in two lines"), Cell(250, 680, "12"), Cell(400, 680, "in May")],
+            [Cell(72, 650, "Another"), Cell(250, 650), Cell(400, 650, "in the summer", "or later")])).Blocks.OfType<Table>());
+        Assert.Equal((3, 3, 1), (table.RowCount, table.ColumnCount, table.HeaderRows));
+        Assert.Equal(["What", "How much of it and when", "A thing that is described in two lines", "12", "in May", "Another", "", "in the summer or later"], table.Cells.Select(c => c.Text));
+        Assert.Equal(2, table[0, 1]!.ColumnSpan);
+    }
+
+    [Fact]
+    public void A_row_cut_by_the_end_of_a_page_is_one_row()
+    {
+        var table = Assert.Single(Strict.Read(TaggedTable(
+            [Cell(72, 100, "Name"), Cell(250, 100, "What it is")],
+            [Cell(72, 80, "First"), Cell(250, 80, "short")],
+            [Cell(72, 60, "Second"), ("TD", "", [(1, 250, 60, "a text that begins here"), (2, 250, 770, "and ends on the next page")])],
+            [("TD", "", [(2, 60, 750, "Third")]), ("TD", "", [(2, 250, 750, "last")])])).Blocks.OfType<Table>());
+        Assert.Equal((4, 2, 1, 2), (table.RowCount, table.ColumnCount, table.Page, table.LastPage));
+        Assert.Equal("a text that begins here and ends on the next page", table[2, 1]!.Text);
+        Assert.Equal(["Third", "last"], table.Cells.Where(c => c.Row == 3).Select(c => c.Text));
+    }
+
+    [Fact]
+    public void Tags_that_contradict_the_page_make_no_table()
+    {
+        // The rows of the tags stand side by side on the page, and their cells under each other.
+        var document = Strict.Read(TaggedTable([Cell(72, 700, "one"), Cell(72, 680, "two"), Cell(72, 660, "three")], [Cell(300, 700, "four"), Cell(300, 680, "five"), Cell(300, 660, "six")]));
+        Assert.DoesNotContain(document.Blocks.OfType<Table>(), t => t.ColumnCount == 3);
+        foreach (var word in (string[])["one", "two", "three", "four", "five", "six"]) Assert.Contains(word, document.ToText());
+    }
+
+    [Fact]
     public void The_outline_says_what_is_a_heading()
     {
         var document = Strict.Read(With(b =>

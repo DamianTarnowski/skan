@@ -5,6 +5,9 @@ namespace Skan.Pdf.Layout;
 /// <summary>A table with its place on the page.</summary>
 internal sealed record PlacedTable(Bounds Bounds, int Rows, int Columns, List<TableCell> Cells, int HeaderRows, List<LayoutWord> Words)
 {
+    /// <summary>The tags it was made from, and which of their rows it begins and ends with.</summary>
+    public (TagTable Table, int First, int Last)? Source { get; init; }
+
     public Table ToTable(int page) => new(Rows, Columns, Cells) { Page = page, Bounds = Bounds, HeaderRows = HeaderRows };
 }
 
@@ -13,6 +16,8 @@ internal sealed class TableFinder(ReadContext context)
 {
     private const double Near = 3;
     private const int MostRules = 6_000, MostCells = 40_000, MostLanes = 200;
+
+    private List<Tag?> _marks = []; // what the tags say of each mark of the page
 
     /// <summary>The tables that lines show. Their words are taken out of <paramref name="words"/>.</summary>
     public List<PlacedTable> Ruled(PageDrawing page, Frame frame, List<LayoutWord> words)
@@ -27,25 +32,172 @@ internal sealed class TableFinder(ReadContext context)
         }
         var bands = new List<Rule>();
         var sides = new List<Rule>();
+        var painted = new List<Bounds>();
         foreach (var fill in page.Fills)
         {
             var f = frame.In(fill.Bounds);
-            if (fill.Colour is < 0 or >= 0xFCFCFC || f.Width < 10 || f.Height < 6 || f.Width * f.Height > 0.5 * page.Width * page.Height) continue;
-            if (f.Width > 40 && f.Height < 80) bands.AddRange(new Rule(f.Left, f.Top, f.Right, f.Top), new Rule(f.Left, f.Bottom, f.Right, f.Bottom));
+            if (fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
+        }
+        foreach (var (f, isRow) in Rows(painted))
+        {
+            if (isRow || f.Width > 40 && f.Height < 80) bands.AddRange(new Rule(f.Left, f.Top, f.Right, f.Top), new Rule(f.Left, f.Bottom, f.Right, f.Bottom));
             sides.AddRange(new Rule(f.Left, f.Top, f.Left, f.Bottom), new Rule(f.Right, f.Top, f.Right, f.Bottom));
         }
-        if (across.Count + down.Count <= MostRules) Lattice(across, down, words, tables, 0.2);
-        if (across.Count + bands.Count is > 1 and < MostRules) Open([.. across, .. bands], words, tables);
+        if (across.Count + down.Count <= MostRules)
+        {
+            var seams = Seams(across, down, words);
+            if (seams.Count == 0 || across.Count + down.Count + seams.Count > MostRules || !Lattice(across, [.. down, .. seams], words, tables, 0.2)) Lattice(across, down, words, tables, 0.2);
+        }
+        if (across.Count + bands.Count is > 1 and < MostRules) Open([.. across, .. bands], down, words, tables);
         // Cells that are only painted. The bars of a chart are painted too, but hold little.
         if (tables.Count == 0 && bands.Count is > 3 and < 2_000) Lattice([.. across, .. bands], [.. down, .. sides], words, tables, 0.6);
         return tables;
     }
 
+    // ---- tags ----
+
+    /// <summary>
+    /// The tables that the program which made the file describes. It knows them better than anybody who looks at the page, unless its words lie elsewhere than its rows and columns say:
+    /// then the tags are wrong, and the page is looked at. Their words are taken out of <paramref name="words"/>.
+    /// </summary>
+    public List<PlacedTable> Tagged(PageDrawing page, Frame frame, List<Tag?> tags, List<LayoutWord> words)
+    {
+        var tables = new List<PlacedTable>();
+        _marks = tags;
+        var parts = new Dictionary<TagTable, Dictionary<TagCell, List<LayoutWord>>>(ReferenceEqualityComparer.Instance);
+        foreach (var word in words)
+        {
+            if (word.Mark < 0 || tags[word.Mark]?.Cell is not { } cell) continue;
+            if (!parts.TryGetValue(cell.Table, out var cells)) parts[cell.Table] = cells = new(ReferenceEqualityComparer.Instance);
+            if (!cells.TryGetValue(cell, out var list)) cells[cell] = list = [];
+            list.Add(word);
+        }
+        context.Work(words.Count);
+        foreach (var (source, cells) in parts.OrderBy(p => p.Value.Values.Min(w => w[0].Top)))
+            if (Tagged(source, cells, words, frame.Turn == 0 ? page.Height : 0) is { } table)
+            {
+                tables.Add(table);
+                Remove(words, cells.Values.SelectMany(w => w));
+            }
+        return tables;
+    }
+
+    private PlacedTable? Tagged(TagTable source, Dictionary<TagCell, List<LayoutWord>> filled, List<LayoutWord> words, double height)
+    {
+        int first = filled.Keys.Min(c => c.Row), last = filled.Keys.Max(c => c.Row), columns = filled.Keys.Max(c => c.Column + c.ColumnSpan);
+        if (filled.Count < 3 || last == first && first == 0 || columns < 2 || (long)(last - first + 1) * columns > MostCells) return null;
+        var places = filled.ToDictionary(f => f.Key, f => f.Value.Select(w => w.Bounds).Aggregate((a, b) => a.Union(b)), (IEqualityComparer<TagCell>)ReferenceEqualityComparer.Instance);
+        // Rows have to stand under each other and columns side by side.
+        var rows = new Bounds?[last - first + 1];
+        var wrong = 0;
+        foreach (var row in places.GroupBy(p => p.Key.Row).OrderBy(g => g.Key))
+        {
+            var inRow = row.OrderBy(p => p.Key.Column).ToList();
+            for (var i = 1; i < inRow.Count; i++) if (inRow[i].Value.Left < inRow[i - 1].Value.Right - 2 || inRow[i].Value.Top > inRow[i - 1].Value.Bottom + 400) wrong++;
+            foreach (var (cell, box) in inRow) if (cell.RowSpan == 1) rows[cell.Row - first] = rows[cell.Row - first] is { } other ? other.Union(box) : box;
+        }
+        // Some programs put whole pages into a table, together with the line at the top that has the number of the page in it.
+        if (rows[0] is { } top && top.Bottom < 0.1 * height && rows.Skip(1).FirstOrDefault(r => r is not null) is { } second && second.Top - top.Bottom > 1.5 * top.Height
+            && filled.Any(f => f.Key.Row == first && f.Value.Count <= 3 && Structure.IsPageNumber(string.Join(' ', f.Value.Select(w => w.Text))))) return null;
+        Bounds? before = null;
+        foreach (var row in rows)
+        {
+            if (row is not { } now) continue;
+            if (before is { } above && (now.Top < above.Top + 1 || now.Top < above.Bottom - 0.6 * Math.Min(now.Height, above.Height))) wrong++;
+            before = now;
+        }
+        var bounds = places.Values.Aggregate((a, b) => a.Union(b));
+        var strangers = words.Count(w => w.Angle == 0 && (w.Mark < 0 || !IsHere(w)) && w.Middle > bounds.Left && w.Middle < bounds.Right && (w.Top + w.Bottom) / 2 > bounds.Top && (w.Top + w.Bottom) / 2 < bounds.Bottom);
+        context.Work(words.Count + filled.Count * 2);
+        if (wrong * 100 > filled.Count || strangers * 10 > filled.Values.Sum(w => w.Count)) return null;
+        // Programs that guess the tags make a row of each line. Then no cell has two lines, but many rows are nearly empty.
+        if (rows.Length >= 6 && filled.GroupBy(f => f.Key.Row).Count(g => g.Count() * 2 <= columns) * 4 > rows.Length && !filled.Values.Any(w => w.Max(v => v.Base) - w.Min(v => v.Base) > 0.8 * w[0].Size)) return null;
+        // Where columns and rows lie, for the cells with nothing in them.
+        var across = new Bounds?[columns];
+        foreach (var (cell, box) in places) if (cell.ColumnSpan == 1) across[cell.Column] = across[cell.Column] is { } other ? other.Union(box) : box;
+        var output = new List<GridCell>();
+        for (var row = first; row <= last; row++) foreach (var cell in source.Row(row))
+        {
+            context.Work();
+            if (cell.Column >= columns) continue;
+            int from = row - first, down = Math.Min(cell.Row + cell.RowSpan - 1, last) - first - from + 1, width = Math.Min(cell.ColumnSpan, columns - cell.Column);
+            var box = places.TryGetValue(cell, out var place) ? place : bounds;
+            for (var i = 0; i < width; i++) if (across[cell.Column + i] is { } column) box = i == 0 && !filled.ContainsKey(cell) ? box with { Left = column.Left, Right = column.Right } : box with { Left = Math.Min(box.Left, column.Left), Right = Math.Max(box.Right, column.Right) };
+            if (!filled.ContainsKey(cell) && rows[from] is { } level) box = box with { Top = level.Top, Bottom = level.Bottom };
+            output.Add(new(from, cell.Column, down, width, filled.GetValueOrDefault(cell) ?? [], box));
+        }
+        var headers = 0;
+        if (first == 0) while (headers < rows.Length && AreHeaders(source.Row(headers))) headers++;
+        return Finished(output, rows.Length, columns, bounds, first == 0 && headers < rows.Length ? headers : -1) is { } table ? table with { Source = (source, first, last) } : null;
+
+        static bool AreHeaders(ReadOnlySpan<TagCell> row)
+        {
+            foreach (var cell in row) if (!cell.IsHeader) return false;
+            return !row.IsEmpty;
+        }
+
+        bool IsHere(LayoutWord word) => _marks[word.Mark]?.Cell?.Table == source;
+    }
+
     // ---- lines on all sides ----
 
-    private void Lattice(List<Rule> across, List<Rule> down, List<LayoutWord> words, List<PlacedTable> tables, double filled)
+    /// <summary>For each painted box, whether it is one of three or more of the same height that touch each other: the cells of a row.</summary>
+    private IEnumerable<(Bounds Box, bool IsRow)> Rows(List<Bounds> painted)
     {
-        if (across.Count < 2 || down.Count < 1) return;
+        painted = [.. painted.OrderBy(p => Math.Round(p.Top)).ThenBy(p => Math.Round(p.Bottom)).ThenBy(p => p.Left)];
+        context.Work(painted.Count);
+        for (int from = 0, to; from < painted.Count; from = to)
+        {
+            for (to = from + 1; to < painted.Count && Math.Abs(painted[to].Top - painted[from].Top) < 1.5 && Math.Abs(painted[to].Bottom - painted[from].Bottom) < 1.5 && Math.Abs(painted[to].Left - painted[to - 1].Right) < 3; to++) { }
+            for (var i = from; i < to; i++) yield return (painted[i], to - from >= 3);
+        }
+    }
+
+    /// <summary>
+    /// Many programs draw the lines between rows in pieces, one for each cell. Where the pieces of two lines meet at the same place, a column ends there, though no line shows it.
+    /// </summary>
+    private List<Rule> Seams(List<Rule> across, List<Rule> down, List<LayoutWord> words)
+    {
+        var output = new List<Rule>();
+        var levels = new List<(Rule Whole, List<double> Seams)>();
+        foreach (var r in across.OrderBy(r => Math.Round(r.Y0)).ThenBy(r => r.X0))
+        {
+            if (levels.Count > 0 && levels[^1] is var (whole, seams) && Math.Abs(whole.Y0 - r.Y0) < 1.5 && Math.Abs(r.X0 - whole.X1) < 1)
+            {
+                seams.Add(r.X0);
+                levels[^1] = (whole with { X1 = Math.Max(whole.X1, r.X1) }, seams);
+            }
+            else levels.Add((r, []));
+        }
+        levels.RemoveAll(l => l.Seams.Count == 0);
+        for (var i = 1; i < levels.Count; i++)
+        {
+            var (above, below) = (levels[i - 1], levels[i]);
+            context.Work(4 + above.Seams.Count + below.Seams.Count);
+            if (Math.Abs(above.Whole.X0 - below.Whole.X0) > 5 || Math.Abs(above.Whole.X1 - below.Whole.X1) > 5) continue;
+            var shared = below.Seams.FindAll(x => above.Seams.BinarySearch(x, Nearly.Same) >= 0);
+            if (shared.Count == 0) continue;
+            var between = Between(words, above.Whole, below.Whole);
+            // Not over the white between two tables of the same width.
+            if (between.Count == 0 || IsProse(between, above.Whole.X1 - above.Whole.X0) || !HasSides(down, above.Whole, below.Whole) && down.Count > 0 && HasSides(down, below.Whole, below.Whole with { Y0 = below.Whole.Y0 + 4 })) continue;
+            context.Work((long)between.Count * shared.Count);
+            foreach (var x in shared) if (!between.Exists(w => w.Left < x - 2 && w.Right > x + 2)) output.Add(new(x, above.Whole.Y0, x, below.Whole.Y0));
+        }
+        return output;
+    }
+
+    private sealed class Nearly : IComparer<double>
+    {
+        public static readonly Nearly Same = new();
+
+        public int Compare(double a, double b) => Math.Abs(a - b) < 1.5 ? 0 : a.CompareTo(b);
+    }
+
+    /// <summary>Whether it found any.</summary>
+    private bool Lattice(List<Rule> across, List<Rule> down, List<LayoutWord> words, List<PlacedTable> tables, double filled)
+    {
+        var before = tables.Count;
+        if (across.Count < 2 || down.Count < 1) return false;
         across = Joined(across, true);
         down = Joined(down, false);
         context.Work((long)across.Count * down.Count / 4 + 1);
@@ -75,6 +227,7 @@ internal sealed class TableFinder(ReadContext context)
             if (ys.Count < 2 || xs.Count < 3 || (long)ys.Count * xs.Count > MostCells) continue;
             if (Cells(level, upright, xs, ys, words, filled) is { } table) tables.Add(table);
         }
+        return tables.Count > before;
     }
 
     private PlacedTable? Cells(List<Rule> level, List<Rule> upright, List<double> xs, List<double> ys, List<LayoutWord> words, double filled)
@@ -213,7 +366,7 @@ internal sealed class TableFinder(ReadContext context)
         output.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Column.CompareTo(b.Column));
         for (var i = 1; i < output.Count; i++) if (output[i].Row == output[i - 1].Row && output[i].Column == output[i - 1].Column) output.RemoveAt(i--);
         if (headers == 0) headers = output.Where(c => c.Row == 0).ToList() is var first && first.Exists(c => c.Text.Length > 0) && first.TrueForAll(c => !IsNumber(c.Text)) ? 1 : 0;
-        return new(bounds, rows, columns, output, headers, [.. cells.SelectMany(c => c.Words)]);
+        return new(bounds, rows, columns, output, Math.Max(0, headers), [.. cells.SelectMany(c => c.Words)]);
 
         // Turns "is something in it" into "how many before it have something".
         static void Number(int[] used)
@@ -269,15 +422,16 @@ internal sealed class TableFinder(ReadContext context)
         return output;
     }
 
-    private static void Remove(List<LayoutWord> words, IEnumerable<LayoutWord> used)
+    private void Remove(List<LayoutWord> words, IEnumerable<LayoutWord> used)
     {
+        context.Work(words.Count / 4 + 1);
         var set = new HashSet<LayoutWord>(used, ReferenceEqualityComparer.Instance);
         words.RemoveAll(set.Contains);
     }
 
     // ---- lines only between rows ----
 
-    private void Open(List<Rule> across, List<LayoutWord> words, List<PlacedTable> tables)
+    private void Open(List<Rule> across, List<Rule> down, List<LayoutWord> words, List<PlacedTable> tables)
     {
         // Lines at one height with small gaps between them belong together: one under each heading of a column.
         var rules = new List<Rule>();
@@ -290,12 +444,19 @@ internal sealed class TableFinder(ReadContext context)
         {
             if (used[i]) continue;
             var chain = new List<int> { i };
+            var letters = 0.0; // the largest so far
+            bool? isFramed = null;
             for (var j = i + 1; j < rules.Count; j++)
             {
                 context.Work();
                 if (used[j] || Math.Abs(rules[j].X0 - rules[i].X0) > 5 || Math.Abs(rules[j].X1 - rules[i].X1) > 5) continue;
                 var between = Between(words, rules[chain[^1]], rules[j]);
                 if (IsProse(between, rules[i].X1 - rules[i].X0) || Sticks(words, between, rules[chain[^1]], rules[j])) break;
+                // Two tables of the same width with a headline between them. Or with something between them that the lines at their sides leave out.
+                if (letters > 0 && between.Exists(w => w.Size > 1.3 * letters)) break;
+                var hasSides = HasSides(down, rules[chain[^1]], rules[j]);
+                if (between.Count > 0 && isFramed is { } before && before != hasSides) break;
+                if (between.Count > 0) (letters, isFramed) = (Math.Max(letters, between.Max(w => w.Size)), hasSides);
                 chain.Add(j);
             }
             if (chain.Count < 2) continue;
@@ -372,6 +533,15 @@ internal sealed class TableFinder(ReadContext context)
             context.Work(between.Count / 8);
             if (between.Exists(b => Math.Abs(b.Base - w.Base) < 0.2 * w.Size && b.Left - w.Right < 0.5 * w.Size && w.Left - b.Right < 0.5 * w.Size)) return true;
         }
+        return false;
+    }
+
+    /// <summary>Whether a line down closes the space between two rules at one of its ends.</summary>
+    private bool HasSides(List<Rule> down, Rule top, Rule bottom)
+    {
+        context.Work(1 + down.Count / 8);
+        var middle = (top.Y0 + bottom.Y0) / 2;
+        foreach (var v in down) if (v.Y0 <= middle && v.Y1 >= middle && (Math.Abs(v.X0 - top.X0) < 5 || Math.Abs(v.X0 - top.X1) < 5)) return true;
         return false;
     }
 
