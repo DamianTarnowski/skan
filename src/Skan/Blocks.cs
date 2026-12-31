@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Skan;
 
 /// <summary>A rectangle on a page as people see it (after rotation), in points (1/72 inch) from its upper left corner.</summary>
@@ -11,6 +13,9 @@ public readonly record struct Bounds(double Left, double Top, double Right, doub
 
     /// <summary>The smallest rectangle that holds both.</summary>
     public Bounds Union(Bounds other) => new(Math.Min(Left, other.Left), Math.Min(Top, other.Top), Math.Max(Right, other.Right), Math.Max(Bottom, other.Bottom));
+
+    /// <summary>Left, top, right and bottom as they stand in JSON, such as "[72, 90.5, 180.2, 104]".</summary>
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"[{Math.Round(Left, 3)}, {Math.Round(Top, 3)}, {Math.Round(Right, 3)}, {Math.Round(Bottom, 3)}]");
 }
 
 /// <summary>What part of the document a block belongs to.</summary>

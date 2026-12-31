@@ -1,3 +1,4 @@
+using System.Globalization;
 namespace Skan.Tests;
 
 public class OutputTests
@@ -20,6 +21,19 @@ public class OutputTests
         Assert.Equal("art. 479³⁰ᵃ and the 1st\n", document.ToText());
         Assert.Equal("art. 479<sup>30a</sup> and the 1<sup>st</sup>\n", document.ToMarkdown());
         Assert.Equal(QuoteMatchKind.Exact, document.Locate("art. 479³⁰ᵃ and")[0].Kind);
+    }
+
+    [Fact]
+    public void A_place_is_written_the_same_in_every_country()
+    {
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("pl-PL");
+            Assert.Equal("[72, 90.5, 180.2, 104.123]", new Bounds(72, 90.5, 180.20000000000002, 104.1234).ToString());
+            Assert.Equal("PageArea { Page = 3, Bounds = [1, 2, 3, 4] }", new PageArea(3, new(1, 2, 3, 4)).ToString());
+        }
+        finally { CultureInfo.CurrentCulture = before; }
     }
 
     [Fact]
