@@ -4,7 +4,7 @@ namespace Skan.Web;
 
 internal enum HtmlAttribute : byte
 {
-    Other, Align, Alt, AriaLevel, Background, Bgcolor, Charset, Class, Color, Colspan, Content, Height, Hidden, Href, HttpEquiv, Id, Lang, Name, Open, Property, Rel, Role, Rowspan, Size, Src, Srcdoc, Start, Style, Text,
+    Other, Align, Alt, AriaLevel, Background, Bgcolor, Charset, Class, Color, Colspan, Content, Height, Hidden, Href, HttpEquiv, Id, Lang, Media, Name, Open, Property, Rel, Role, Rowspan, Size, Src, Srcdoc, Start, Style, Text,
     Type, Value, Width, EpubType, XlinkHref,
 }
 
@@ -34,6 +34,9 @@ internal sealed class HtmlTokens(string html, ReadContext context, bool xml = fa
     /// <summary>Whether the tag ends with a slash, which means something only inside a drawing or in XML.</summary>
     public bool SelfClosing { get; private set; }
 
+    /// <summary>Whether the text stands in a section of characters, where an ampersand is only an ampersand.</summary>
+    public bool IsVerbatim { get; private set; }
+
     /// <summary>Whether the page breaks off inside a tag.</summary>
     public bool BrokenOff { get; private set; }
 
@@ -57,6 +60,7 @@ internal sealed class HtmlTokens(string html, ReadContext context, bool xml = fa
         while (_at < html.Length)
         {
             context.Work();
+            IsVerbatim = false;
             var rest = html.AsSpan(_at);
             if (rest[0] != '<' || rest.Length == 1)
             {
@@ -84,6 +88,7 @@ internal sealed class HtmlTokens(string html, ReadContext context, bool xml = fa
                 _at += 9;
                 _ = Text((end < 0 ? rest.Length : end) - 9);
                 if (end >= 0) _at += 3;
+                IsVerbatim = true;
                 return HtmlToken.Text;
             }
             else if (next is '!' or '?') Skip(2, ">", 1);
@@ -221,7 +226,7 @@ internal sealed class HtmlTokens(string html, ReadContext context, bool xml = fa
         return small[..name.ToLowerInvariant(small)] switch
         {
             "id" => HtmlAttribute.Id, "alt" => HtmlAttribute.Alt, "src" => HtmlAttribute.Src, "rel" => HtmlAttribute.Rel, "href" => HtmlAttribute.Href, "lang" => HtmlAttribute.Lang, "name" => HtmlAttribute.Name,
-            "open" => HtmlAttribute.Open, "role" => HtmlAttribute.Role, "size" => HtmlAttribute.Size, "text" => HtmlAttribute.Text, "type" => HtmlAttribute.Type, "align" => HtmlAttribute.Align,
+            "open" => HtmlAttribute.Open, "role" => HtmlAttribute.Role, "size" => HtmlAttribute.Size, "text" => HtmlAttribute.Text, "type" => HtmlAttribute.Type, "align" => HtmlAttribute.Align, "media" => HtmlAttribute.Media,
             "class" => HtmlAttribute.Class, "color" => HtmlAttribute.Color, "start" => HtmlAttribute.Start, "style" => HtmlAttribute.Style, "value" => HtmlAttribute.Value, "width" => HtmlAttribute.Width,
             "height" => HtmlAttribute.Height, "hidden" => HtmlAttribute.Hidden, "srcdoc" => HtmlAttribute.Srcdoc, "bgcolor" => HtmlAttribute.Bgcolor, "charset" => HtmlAttribute.Charset,
             "colspan" => HtmlAttribute.Colspan, "content" => HtmlAttribute.Content, "rowspan" => HtmlAttribute.Rowspan, "property" => HtmlAttribute.Property, "aria-level" => HtmlAttribute.AriaLevel,

@@ -190,7 +190,7 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
         var target = depth > 0 ? _tables[^1].Cell : to;
         // Every paragraph of a list is counted, also when the file wrote its number itself: the next one may come without.
         string? mark = null;
-        var item = paragraph.List > 0 && head.Numbering.Next(ListNumbers.Plain(paragraph.List), paragraph.Level, out mark);
+        var item = paragraph.List > 0 && head.Numbering.Next(ListNumbers.Plain(paragraph.List), paragraph.Level, out mark, text.Length > 0);
         if (_marked && !(item && mark is null)) (item, mark) = (true, _mark); // a bullet may be a letter, such as an "o"
         if (text.Length > 0)
         {

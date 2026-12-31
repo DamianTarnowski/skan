@@ -82,7 +82,7 @@ internal sealed partial class HtmlPage
         {
             switch (tokens.Next())
             {
-                case HtmlToken.Text: Text(tokens.Span); break;
+                case HtmlToken.Text: Text(tokens.Span, tokens.IsVerbatim); break;
                 case HtmlToken.Open: Start(tokens); break;
                 case HtmlToken.Close: End(tokens); break;
                 default:
@@ -107,11 +107,10 @@ internal sealed partial class HtmlPage
         {
             if (token == HtmlToken.Text) continue;
             if (tokens.Tag == HtmlTag.Noscript) scriptless = token == HtmlToken.Open;
-            if (token != HtmlToken.Open || Book is not null && tokens.SelfClosing) continue;
+            if (token != HtmlToken.Open || Book is not null && tokens.SelfClosing) continue; // an element that ends itself holds nothing, least of all the styles after it
             if (tokens.Tag == HtmlTag.Style)
             {
-                var tag = tokens.Written;
-                var elsewhere = tag.Contains("media", StringComparison.OrdinalIgnoreCase) && !tag.Contains("screen", StringComparison.OrdinalIgnoreCase) && !tag.Contains("all", StringComparison.OrdinalIgnoreCase);
+                var elsewhere = IsElsewhere(tokens);
                 var css = tokens.RawText();
                 if (!elsewhere && !(scriptless && !_mail)) _sheet.Read(css, _context);
             }
@@ -119,9 +118,13 @@ internal sealed partial class HtmlPage
         }
     }
 
-    private void Text(ReadOnlySpan<char> text)
+    /// <summary>Whether styles are said to be for paper, small screens and the like only.</summary>
+    private static bool IsElsewhere(HtmlTokens token) =>
+        token.Raw(HtmlAttribute.Media) is { IsEmpty: false } media && !media.Contains("screen", StringComparison.OrdinalIgnoreCase) && !media.Contains("all", StringComparison.OrdinalIgnoreCase);
+
+    private void Text(ReadOnlySpan<char> text, bool isVerbatim)
     {
-        if (text.Contains('&'))
+        if (!isVerbatim && text.Contains('&'))
         {
             if (_decoded.Length < text.Length) _decoded = new char[Math.Max(text.Length, _decoded.Length * 2)];
             text = _decoded.AsSpan(0, HtmlEntities.Decode(text, _decoded));
