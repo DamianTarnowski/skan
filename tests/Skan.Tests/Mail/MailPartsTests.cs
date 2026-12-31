@@ -117,12 +117,79 @@ public class MailPartsTests
     [InlineData("The change:\n3c3\n< old\n---\n> new\nDone", "Re: patch")]
     // A sign that a mailbox put in front of a word.
     [InlineData("I see.\n>From here it goes on.\nBye", "Re: x")]
+    // Words in bold or behind two hyphens, and no line that parts two mails.
+    [InlineData("**Original message had the wrong total**\nThe right amount is 500 EUR.", "Correction")]
+    [InlineData("-- Forwarded mail from vendors must be approved.\nPlease start on Monday.", "Re: x")]
+    // An hour, or the number of a version, and no day.
+    [InlineData("At 14:00 today, the customer wrote:\nThe payment failed twice.\n\nCan you look at it?", "Re: ticket")]
+    [InlineData("On v1.20 (build 45), Jan wrote:\nIt is broken.\n\nPlease wait.", "Re: release")]
+    // More of what diff writes, and more than one number behind the sign.
+    [InlineData("The change:\n3c3,5\n< old\n---\n> new\n> newer\n> newest\nDone", "Re: patch")]
+    [InlineData("The discounts:\n>100 units: 5%\n>500 units: 10%\n>900 units: 12%\nBye", "Re: prices")]
     // A line of hyphens over a long text is no signature.
     [InlineData("One\n--\nThis is a long line that somebody wrote below a line, so that the two parts of the mail stand apart, and it says that the meeting is moved to Friday at nine, because the room is taken on Thursday by the people of the third floor, who asked for it in March, and nobody told us so until this morning, when the doors were found closed and the lights were out in the whole building and there was no one who could have opened them for us before noon, which is why everybody went home again and nothing was decided about the new contract, the parking places, the kitchen, the bicycles in the yard or the plants on the stairs; so please come on Friday, bring the papers with you, tell your neighbours about it, and answer this mail when you cannot be there, so that we know how many chairs we have to carry up from the cellar and how much coffee has to be made.", "Re: x")]
     public void What_is_not_sure_stays_the_text_of_the_sender(string text, string subject)
     {
         Assert.All(Plain(text, subject).Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
         Assert.All(Page(text.Replace("<", "&lt;").Replace("\n", "<br>"), subject).Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+    }
+
+    [Theory]
+    [InlineData("A: Yes, on Friday.\nWe have 500 units.\nBob")]
+    [InlineData("Priority: high\nBob")]
+    [InlineData("Re: your note\nI agree.")]
+    [InlineData("From: Warsaw")]
+    [InlineData("Do: confirm")]
+    public void An_answer_that_begins_like_the_names_above_an_older_mail_is_new(string answer)
+    {
+        const string head = "From: Jan Nowak <jan@example.com>\nSent: Tuesday, 29 December 2026\nTo: Bob\nSubject: x", old = "When?";
+        var expected = $"new: {answer.Replace('\n', '/')} | quoted: {head.Replace('\n', '/')}/{old}";
+        Assert.Equal(expected, Parts(Plain($"{answer}\n\n{head}\n\n{old}")));
+        Assert.Equal(expected, Parts(Plain($"{answer}\n{head}\n\n{old}")));
+        Assert.Equal(expected, Parts(Page($"<p>{answer.Replace("\n", "<br>")}</p><p>{head.Replace("<", "&lt;").Replace("\n", "<br>")}</p><p>{old}</p>")));
+    }
+
+    [Theory]
+    [InlineData("Send time: Tuesday, 29 December 2026")]
+    [InlineData("Went out on: Tuesday\nDate: 29 December 2026")]
+    public void Names_and_dates_in_paragraphs_of_their_own_belong_together(string sent)
+    {
+        var lines = $"From: Jan Nowak\n{sent}\nTo: Bob\nSubject: x\nWhen?".Split('\n');
+        Assert.Equal($"new: Yes. | quoted: {string.Join('/', lines)}", Parts(Page($"<div>Yes.</div>{string.Concat(lines.Select(l => $"<div>{l}</div>"))}")));
+    }
+
+    [Fact]
+    public void A_name_is_known_without_its_accents() =>
+        Assert.Equal("new: Yes. | signature: --/André Łuczak/a.l@example.com", Parts(Read("From: Andre Luczak <a.l@example.com>\nSubject: x\nContent-Type: text/plain; charset=utf-8\n\nYes.\n--\nAndré Łuczak\na.l@example.com")));
+
+    [Fact]
+    public void An_answer_between_the_line_above_and_the_box_is_new()
+    {
+        const string wrote = "On Tue, 29 Dec 2026 at 10:00, Jan &lt;jan@example.com&gt; wrote:", seen = "On Tue, 29 Dec 2026 at 10:00, Jan <jan@example.com> wrote:";
+        foreach (var box in new[] { "<blockquote>", "<blockquote type=cite>" })
+            Assert.Equal($"quoted: {seen} | new: My answers are below. | quoted: When? | new: On Friday.", Parts(Page($"<p>{wrote}</p><p>My answers are below.</p>{box}<p>When?</p></blockquote><p>On Friday.</p>")));
+        // A box of the sender's own, after one that a mail program marked, and in a mail that answers nothing.
+        Assert.Equal($"quoted: {seen}/Which? | new: This one:/We pay on Friday.", Parts(Page($"<p>{wrote}</p><blockquote type=cite><p>Which?</p></blockquote><p>This one:</p><blockquote><p>We pay on Friday.</p></blockquote>")));
+        Assert.Equal("quoted: Jan wrote:/We pay on Friday. | new: The rule now:/Nobody pays.", Parts(Page("<p>Jan wrote:</p><blockquote><p>We pay on Friday.</p></blockquote><p>The rule now:</p><blockquote><p>Nobody pays.</p></blockquote>", "Payments")));
+    }
+
+    [Fact]
+    public void A_forwarded_mail_that_begins_with_a_quotation_goes_on_after_it()
+    {
+        const string head = "---------- Forwarded message ---------\nFrom: Jan <jan@example.com>\nDate: Tue, 29 Dec 2026\nSubject: x\nTo: Bob <bob@example.com>";
+        Assert.Equal($"new: See below. | forwarded: {head.Replace('\n', '/')}/> Less?/Yes, less.", Parts(Plain($"See below.\n\n{head}\n\n> Less?\nYes, less.", "Fwd: x")));
+        Assert.Equal($"new: See below. | forwarded: {head.Replace('\n', '/')}/Less?/Yes, less.", Parts(Page($"<p>See below.</p><p>{head.Replace("<", "&lt;").Replace("\n", "<br>")}</p><blockquote><p>Less?</p></blockquote><p>Yes, less.</p>", "Fwd: x")));
+    }
+
+    [Fact]
+    public void A_table_or_a_sentence_under_the_name_is_no_signature()
+    {
+        var rows = string.Concat(Enumerable.Range(1, 60).Select(i => $"<tr><td>Item number {i}</td><td>{i * 100} EUR and nothing more</td></tr>"));
+        Assert.All(Read($"From: Anna Nowak <a.n@example.com>\nSubject: x\nContent-Type: text/html\n\n<p>The budget:</p><p>--</p><p>Anna Nowak</p><table>{rows}</table>").Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+        Assert.All(Page($"<p>The budget:</p><div class=\"gmail_signature\"><table>{rows}</table></div>").Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+        Assert.Equal("new: Yes. | signature: Anna Nowak\tExample Ltd", Parts(Page("<p>Yes.</p><div class=\"gmail_signature\"><table><tr><td>Anna Nowak</td><td>Example Ltd</td></tr></table></div>")));
+        foreach (var line in new[] { "The due date is Friday", "The finance report is late", "Finance needs 500 EUR", "Anna's Q4 budget" })
+            Assert.All(Read($"From: The Finance Team Anna <finance@example.com>\nSubject: x\n\nPlease pay.\n--\n{line}\nAmount: 500 EUR").Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
     }
 
     [Theory]

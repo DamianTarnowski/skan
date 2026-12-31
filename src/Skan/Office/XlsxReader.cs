@@ -50,8 +50,9 @@ internal sealed class XlsxReader
                     for (var inner = xml.Enter(); xml.Next(inner);)
                         if (xml.Name == "sheet")
                         {
-                            _context.Held(200);
-                            sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
+                            var sheet = new SheetName((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id"));
+                            _context.Held(200 + 2L * (sheet.Name.Length + (sheet.Relation?.Length ?? 0)));
+                            sheets.Add(sheet);
                         }
         }
         _context.Pages(sheets.Count);
@@ -122,11 +123,15 @@ internal sealed class XlsxReader
 
         string Seen(Words words)
         {
-            if (words.Parts is null || _context.KeepHidden || !words.Parts.Exists(p => p.Look.Size is <= 2)) return words.Text;
+            if (words.Parts is null || !words.Parts.Exists(p => p.Look.Size is <= 2)) return words.Text;
             var text = new StringBuilder();
             foreach (var part in words.Parts)
-                if (part.Look.Size is <= 2) _context.Hide(words.Text.Substring(part.Start, part.Length).Trim(), HiddenReason.TooSmall, number);
-                else text.Append(words.Text, part.Start, part.Length);
+            {
+                // Without the white space two words would become one.
+                var isTiny = part.Look.Size is <= 2 && !words.Text.AsSpan(part.Start, part.Length).IsWhiteSpace();
+                if (isTiny) _context.Hide(words.Text.Substring(part.Start, part.Length).Trim(), HiddenReason.TooSmall, number);
+                if (!isTiny || _context.KeepHidden) text.Append(words.Text, part.Start, part.Length);
+            }
             return text.ToString().Trim();
         }
 
@@ -347,11 +352,11 @@ internal sealed class XlsxReader
                 switch (xml.Name)
                 {
                     case "f": cell.Formula = Formula(xml, row, column); break;
-                    case "is": (text, cell.Spans, cell.Parts) = book.Rich(xml, true); cell.IsCounted = true; break;
+                    case "is": (text, cell.Spans, cell.Parts) = book.Rich(xml, true); (value, cell.IsCounted) = (null, true); break;
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
-                        cell.IsCounted = false; // whatever stood before it
+                        (text, value, cell.Spans, cell.Parts, cell.IsCounted) = (null, null, [], null, false); // whatever stood before it
                         switch (type)
                         {
                             case "s":

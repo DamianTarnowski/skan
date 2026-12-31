@@ -240,13 +240,24 @@ internal sealed class NumberFormat
     }
 
     /// <summary>A text in this format, which may put something around it.</summary>
-    public string Text(string text)
+    /// <param name="text">The text.</param>
+    /// <param name="places">Takes where the text begins in the result, each time it stands there.</param>
+    public string Text(string text, List<int>? places = null)
     {
         var section = ForText;
         if (section is null || section.Tokens is [{ Kind: Kind.Text }]) return text;
         _out.Clear();
-        foreach (var token in section.Tokens) if (token.Kind == Kind.Text) _out.Append(text); else if (token.Kind != Kind.General) _out.Append(token.Text);
-        return _out.ToString().Trim();
+        foreach (var token in section.Tokens)
+            if (token.Kind == Kind.Text)
+            {
+                places?.Add(_out.Length);
+                _out.Append(text);
+            }
+            else if (token.Kind != Kind.General) _out.Append(token.Text);
+        var all = _out.ToString();
+        var cut = all.Length - all.AsSpan().TrimStart().Length;
+        for (var i = 0; i < places?.Count; i++) places[i] -= cut;
+        return all.Trim();
     }
 
     /// <summary>A number as the sheet shows it. Empty when the format shows nothing.</summary>
@@ -291,7 +302,7 @@ internal sealed class NumberFormat
 
     private void Number(Section section, double value)
     {
-        for (var i = 0; i < section.Percents; i++) value *= 100;
+        if (section.Percents > 0) value *= Math.Pow(100, section.Percents); // in one step, as it was compared with the largest number
         for (var i = 0; i < section.Thousands; i++) value /= 1000;
         if (section.IsFraction) { Fraction(section, value); return; }
         var exponent = 0;
@@ -472,10 +483,11 @@ internal sealed class NumberFormat
         var isDate = text.Length >= 7 && text[4] == '-' && !text.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9');
         if (!isDate && !(text.Length >= 5 && text[2] == ':') || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.NoCurrentDateDefault, out var date)) return null;
         var days = (date - new DateTime(1899, 12, 30)).TotalDays;
-        // Other programs count from this day, and write a time without a day as one of it.
-        isTime = date.Year == 1 || days is > 0 and < 1;
+        // Other programs count from this day, and write a time without a day as one of it, or of the next, which is the day 0 of Excel.
+        var hasTime = text.Length > 10;
+        isTime = !isDate || hasTime && days is >= 0 and < 1;
         if (isTime) return date.TimeOfDay.TotalDays;
         if (since1904) return days < DaysTo1904 ? null : days - DaysTo1904;
-        return days <= 0 ? null : days is >= 1 and < 61 ? days - 1 : days;
+        return days < (hasTime ? 1 : 2) ? null : days < 61 ? days - 1 : days;
     }
 }

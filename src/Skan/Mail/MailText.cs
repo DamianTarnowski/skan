@@ -20,7 +20,7 @@ internal static class MailText
         var signatures = new HashSet<int>();
         var paragraph = new StringBuilder();
         var rest = text.AsSpan();
-        int depth = 0;
+        int depth = 0, numbers = 0;
         bool joined = false, own = false, wasQuoted = false, said = false;
         ReadOnlySpan<char> before = default, pending = default;
         while (!rest.IsEmpty || !pending.IsEmpty)
@@ -32,8 +32,9 @@ internal static class MailText
             // Mailboxes put the sign in front of "From" at the start of a line.
             if (quoted == 1 && from == 1 && !wasQuoted && line.StartsWith(">From ") && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
             if (quoted == 1 && !wasQuoted && MailWords.EndsAddress(before[^Math.Min(before.Length, MailWords.LongestLine)..], line)) (quoted, from) = (0, 0);
-            // ">100 pieces": a number behind the sign, in one line that nothing says is quoted.
-            if (quoted == 1 && from == 1 && !wasQuoted && !said && line.Length > 1 && char.IsAsciiDigit(line[1]) && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
+            // ">100 pieces": numbers behind the sign, in lines that nothing says are quoted.
+            if (quoted == 1 && numbers == 0 && !wasQuoted && !said) numbers = Numbers(line, rest, context);
+            if (numbers > 0) (numbers, quoted, from) = (numbers - 1, 0, 0);
             before = line;
             wasQuoted = quoted > 0;
             var body = line[from..];
@@ -104,6 +105,19 @@ internal static class MailText
     {
         var line = rest[..Math.Min(rest.Length, 400)];
         return line.IndexOfAny('\r', '\n') is >= 0 and var end ? line[..end].TrimEnd() : line.TrimEnd();
+    }
+
+    /// <summary>How many lines from this one on have a number right behind the sign; 0 when one among them has something else there.</summary>
+    private static int Numbers(ReadOnlySpan<char> line, ReadOnlySpan<char> rest, ReadContext context)
+    {
+        for (var count = 0; ; line = Line(ref rest))
+        {
+            context.Work();
+            if (!line.StartsWith('>')) return count;
+            if (line is not ['>', >= '0' and <= '9', ..]) return 0;
+            count++;
+            if (rest.IsEmpty) return count;
+        }
     }
 
     /// <summary>How many times the line was quoted, and where its text begins.</summary>

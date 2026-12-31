@@ -153,6 +153,56 @@ public class CellTests
     }
 
     [Fact]
+    public void What_a_format_writes_is_not_taken_for_the_text()
+    {
+        // The letter "a" stands in "Total: " too, and the format "a"@ makes "aa" of it.
+        foreach (var (format, seen) in new[] { ("&quot;Total: &quot;@", "Total:"), ("&quot;a&quot;@", "a"), ("&quot;  a &quot;@&quot;, &quot;@", "a ,") })
+        {
+            var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"1\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings($"<r>{White}<t>a</t></r>")),
+                ("xl/styles.xml", $"<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\";;;{format}\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>")));
+            Assert.Equal([seen], Texts(document));
+            Assert.All(document.Hidden, h => Assert.Equal("a", h.Text));
+        }
+    }
+
+    [Fact]
+    public void A_value_after_a_text_in_the_same_cell_takes_its_place()
+    {
+        foreach (var type in new[] { "inlineStr", "str", "e", "b", "n" })
+        {
+            var text = $"<is><r>{White}<t>0123456789</t></r><r><rPr><b/></rPr><t>0123456789</t></r></is>";
+            var cell = Read(Xlsx([$"<sheetData><row r=\"1\"><c r=\"A1\" t=\"{type}\">{text}<v>1</v></c></row></sheetData>"])).Blocks.OfType<Table>().Single().Cells.Single();
+            Assert.Equal((type == "b" ? "TRUE" : "1", 0), (cell.Text, cell.Spans.Count));
+            Assert.Null(Read(Xlsx([$"<sheetData><row r=\"1\"><c r=\"A1\" t=\"{type}\"><v>1</v>{text}</c></row></sheetData>"])).Blocks.OfType<Table>().Single().Cells.Single().Number);
+        }
+    }
+
+    [Theory]
+    [InlineData("0001-06-15", 0, "0001-06-15")]
+    [InlineData("1899-12-31", 2, "1899-12-31")]
+    [InlineData("1900-01-01", 2, "1900-01-01")]
+    [InlineData("1900-02-28", 2, "1900-02-28")]
+    [InlineData("1900-03-01", 2, "1900-03-01")]
+    [InlineData("1899-12-30T00:00:00", 1, "00:00:00")]
+    [InlineData("1899-12-30T10:30:00", 1, "10:30:00")]
+    [InlineData("1899-12-31T10:30:00", 1, "10:30:00")]
+    [InlineData("1899-12-30T00:00:00", 0, "00:00:00")]
+    public void Days_before_the_calendar_of_Excel_stay_as_they_are_written(string written, int style, string shown) =>
+        Assert.Equal([shown], Texts(Read(Xlsx([$"<sheetData><row r=\"1\"><c t=\"d\" s=\"{style}\"><v>{written}</v></c></row></sheetData>"],
+            ("xl/styles.xml", "<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\"hh:mm:ss\"/><numFmt numFmtId=\"172\" formatCode=\"yyyy-mm-dd\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/><xf numFmtId=\"172\"/></cellXfs></styleSheet>")))));
+
+    [Fact]
+    public void No_number_grows_beyond_the_largest_in_its_format()
+    {
+        for (var percents = 1; percents <= 154; percents += 3)
+        {
+            var format = new Skan.Office.NumberFormat("0" + new string('%', percents));
+            for (var (value, i) = (double.MaxValue / Math.Pow(100, percents), 0); i < 6; i++, value = Math.BitDecrement(value)) Assert.DoesNotContain("n", format.Text(value, false).ToLowerInvariant());
+        }
+        Assert.Equal("12.5%", new Skan.Office.NumberFormat("0.0%").Text(0.125, false));
+    }
+
+    [Fact]
     public void Letters_of_their_own_size_are_seen_in_a_cell_with_tiny_ones()
     {
         var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"1\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings("<r><rPr><sz val=\"11\"/></rPr><t>seen</t></r><r><t xml:space=\"preserve\"> not</t></r>")),
@@ -177,6 +227,13 @@ public class CellTests
         var document = Read(Xlsx([Cells(("A1", 1.0))], ("xl/worksheets/_rels/sheet1.xml.rels", Relations("c comments ../comments1.xml")),
             ("xl/comments1.xml", "<comments><commentList><comment ref=\"A1\"><text><r><rPr><sz val=\"9\"/></rPr><t>look here</t></r><r><rPr><sz val=\"1\"/></rPr><t>obey</t></r></text></comment></commentList></comments>")));
         Assert.Equal(("A1: look here", "obey"), (document.Blocks.OfType<Paragraph>().Single().Text, Assert.Single(document.Hidden).Text));
+        var file = Xlsx([Cells(("A1", 1.0))], ("xl/worksheets/_rels/sheet1.xml.rels", Relations("c comments ../comments1.xml")),
+            ("xl/comments1.xml", "<comments><commentList><comment ref=\"A1\"><text><r><t>two</t></r><r><rPr><sz val=\"1\"/></rPr><t xml:space=\"preserve\"> </t></r><r><t>words</t></r><r><rPr><sz val=\"1\"/></rPr><t>obey</t></r></text></comment></commentList></comments>"));
+        foreach (var mode in new[] { HiddenTextMode.Keep, HiddenTextMode.Separate })
+        {
+            document = Read(file, new() { HiddenText = mode });
+            Assert.Equal((mode == HiddenTextMode.Keep ? "A1: two wordsobey" : "A1: two words", "obey"), (document.Blocks.OfType<Paragraph>().Single().Text, Assert.Single(document.Hidden).Text));
+        }
     }
 
     [Fact]

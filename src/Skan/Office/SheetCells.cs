@@ -91,8 +91,15 @@ internal sealed class SheetCells(ReadContext context, int number)
     {
         context.Work(CellWork + style.Format.Length / 2);
         var (text, spans, parts, value, formula) = (cell.Text, cell.Spans, cell.Parts, cell.Number, cell.Formula);
-        if (!cell.IsShown && value is null && text is not null && style.Format.Repeats is > 1 and var times) context.Characters((int)Math.Min((times - 1L) * text.Length, int.MaxValue));
-        var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!);
+        var counted = cell.IsCounted ? text?.Length ?? 0 : 0;
+        if (!cell.IsShown && value is null && text is not null && style.Format.Repeats is > 1 and var times)
+        {
+            var more = (int)Math.Min((times - 1L) * text.Length, int.MaxValue); // before it is made
+            context.Characters(more);
+            counted += more;
+        }
+        var places = parts is not null && value is null ? new List<int>() : null;
+        var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!, places);
         if (string.IsNullOrEmpty(shown))
         {
             // A format may show nothing, as ;;; does. A zero left out this way is a habit of accountants and not worth a word.
@@ -116,31 +123,38 @@ internal sealed class SheetCells(ReadContext context, int number)
                 context.Warn(WarningKind.LeftOut, "Some formulas have no result in the file, because the program that wrote it did not calculate; the formula stands in its place.", number);
             }
         }
-        if (!cell.IsCounted) context.Characters(shown!.Length);
-        if (!ReferenceEquals(shown, text)) (spans, parts) = ([], parts is null || value is not null ? null : Around(parts, text!, shown!, context));
-        // Only letters too small to read in the cell make it matter that a part has larger ones.
+        context.Characters(Math.Max(0, shown!.Length - counted));
+        if (!ReferenceEquals(shown, text)) (spans, parts) = ([], parts is null || places is null ? null : Around(parts, places, text!.Length, shown, context));
+        // Only letters too small to read in the cell make it matter that a part has larger ones. Many cells may have the same text, with as many parts.
+        if (parts is not null) context.Work(parts.Count / 4);
         if (parts is not null && style.Look.Size is not <= 2 && !parts.Exists(p => p.Look.Colour is not null || p.Look.Size is <= 2)) parts = null;
-        if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
+        if (style.Look.Strike == true && shown.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
         if (_cells.Count > 0 && Key(_cells[_cells.Count - 1]) >= Key(row, column)) _sorted = false;
         if (parts is not null) _parts[(row, column)] = (parts, style); else if (_parts.Count > 0) _parts.Remove((row, column));
         var unseen = style.Look.Unseen(0xFFFFFF);
         _anyUnseen |= unseen is not null;
-        _cells.Add(new(row, column, shown!, spans, value, formula, unseen));
+        _cells.Add(new(row, column, shown, spans, value, formula, unseen));
     }
 
     /// <summary>The parts of a text where a format has put it, with what the format writes around it.</summary>
-    private static List<TextPart> Around(List<TextPart> parts, string text, string shown, ReadContext context)
+    private static List<TextPart> Around(List<TextPart> parts, List<int> places, int length, string shown, ReadContext context)
     {
         // A format may put the text in a thousand places, each with all the parts.
-        var most = (long)shown.AsSpan().Count(text) * (parts.Count + 1) + 1;
+        var most = (long)places.Count * (parts.Count + 1) + 1;
         context.Held(most * TextPart.Size);
         var all = new List<TextPart>((int)Math.Min(most, Array.MaxLength));
         var end = 0;
-        for (int at; text.Length > 0 && (at = shown.IndexOf(text, end, StringComparison.Ordinal)) >= 0; end = at + text.Length)
+        foreach (var at in places)
         {
             context.Work(1 + parts.Count);
             if (at > end) all.Add(new(end, at - end, default));
-            foreach (var part in parts) all.Add(part with { Start = part.Start + at });
+            foreach (var part in parts)
+            {
+                // The spaces at both ends of what the format makes are gone.
+                int from = Math.Clamp(part.Start + at, 0, shown.Length), to = Math.Clamp(part.Start + part.Length + at, from, shown.Length);
+                if (to > from) all.Add(part with { Start = from, Length = to - from });
+            }
+            end = Math.Clamp(at + length, end, shown.Length);
         }
         if (end < shown.Length) all.Add(new(end, shown.Length - end, default));
         return all;

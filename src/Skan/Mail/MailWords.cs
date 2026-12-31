@@ -22,7 +22,7 @@ internal static class MailWords
 
     private static readonly FrozenDictionary<string, MailLabel> Labels = Table(
         (MailLabel.From, "From|Von|Od|De|Da|Van|Från|Fra|Lähettäjä|Kimden|Gönderen|От|От кого|Від|Feladó|Odesílatel|Odosielateľ|Από|发件人|發件人|寄件者|差出人|보낸 사람|보낸사람|Expéditeur|Remitente|Mittente"),
-        (MailLabel.Date, "Sent|Date|Gesendet|Gesendet am|Datum|Wysłano|Wysłane|Data|Data wysłania|Envoyé|Envoyé le|Date d'envoi|Enviado|Enviado el|Enviada em|Enviado em|Fecha|Inviato|Data invio|Verzonden|Skickat|Sendt|Dato|Lähetetty|Päivämäärä|Gönderildi|Gönderme Tarihi|Tarih|Отправлено|Дата|Відправлено|Elküldve|Dátum|Odesláno|Odoslané|Trimis|Ημερομηνία|发送时间|發送時間|寄件日期|日期|时间|送信日時|日時|日付|보낸 날짜|날짜|Sent at|Date Sent"),
+        (MailLabel.Date, "Sent|Send time|Sent time|Date|Gesendet|Gesendet am|Datum|Wysłano|Wysłane|Data|Data wysłania|Envoyé|Envoyé le|Date d'envoi|Enviado|Enviado el|Enviada em|Enviado em|Fecha|Inviato|Data invio|Verzonden|Skickat|Sendt|Dato|Lähetetty|Päivämäärä|Gönderildi|Gönderme Tarihi|Tarih|Отправлено|Дата|Відправлено|Elküldve|Dátum|Odesláno|Odoslané|Trimis|Ημερομηνία|发送时间|發送時間|寄件日期|日期|时间|送信日時|日時|日付|보낸 날짜|날짜|Sent at|Date Sent"),
         (MailLabel.To, "To|An|Do|À|A|Para|Aan|Till|Til|Vastaanottaja|Kime|Alıcı|Кому|Címzett|Komu|Pro|Către|Προς|收件人|收件者|宛先|받는 사람|받는사람|Destinataire|Destinatario|Adresat"),
         (MailLabel.Subject, "Subject|Betreff|Temat|Objet|Sujet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Aihe|Konu|Тема|Předmět|Predmet|Tárgy|Assunto|Subiect|Θέμα|主题|主題|主旨|件名|제목|Re"),
         (MailLabel.Other, "Reply-To|Antwort an|Répondre à|Odpowiedz do|Responder a|Cc|Bcc|DW|UDW|Kopia|Kopie|Copie|Copia|CC|Копия|Másolat|抄送|副本|참조|Attachments|Anlagen|Załączniki|Pièces jointes|Importance|Priority|Priorität|Wichtigkeit|Ważność|Reply To|Organization|Newsgroups|Message-ID|List-Id|Resent-From|Resent-To|Resent-Date|Posted At|Posted To|Conversation|Categories"));
@@ -104,17 +104,24 @@ internal static class MailWords
         return label;
     }
 
+    /// <summary>Whether a line begins as those with names and dates do, with a word or two and a colon, whatever they say.</summary>
+    public static bool HasLabel(ReadOnlySpan<char> line) => line[..Math.Min(line.Length, LongestLabel)].IndexOfAny(':', '：') is > 0 and var colon && line[..colon].Count(' ') < 3;
+
     /// <summary>Whether a line such as "-----Original Message-----" parts an older mail from what stands above it, and whether that mail is only handed on.</summary>
     public static bool IsSeparator(ReadOnlySpan<char> line, out bool forwarded)
     {
         forwarded = false;
         if (line.Length is < 6 or > LongestSeparator) return false;
         foreach (var known in Begins) if (line.Equals(known, StringComparison.OrdinalIgnoreCase)) return forwarded = true;
-        if (Marks(line) < 2) return false;
+        var before = Marks(line);
+        if (before < 2) return false;
         var words = line.Trim("-_=*<> \u00A0");
-        foreach (var known in Forwarded) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return forwarded = true;
-        if (Marks(line[(line.Length - line.TrimStart("-_=*<> \u00A0").Length + words.Length)..]) < 2) return false;
-        foreach (var known in Original) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return true;
+        var after = Marks(line[(line.Length - line.TrimStart("-_=*<> \u00A0").Length + words.Length)..]);
+        // More words, such as "by Anna Nowak on 29.12.2026", stand only in long lines: people put two hyphens or stars around their own words. The end may be in the next line.
+        var isLong = before >= 4 && line[0] != '*';
+        foreach (var known in Forwarded) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase) && (isLong || after >= 2 && words.Length == known.Length)) return forwarded = true;
+        if (after < 2) return false;
+        foreach (var known in Original) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase) && (isLong || words.Length == known.Length)) return true;
         return false;
     }
 
@@ -170,7 +177,8 @@ internal static class MailWords
         var few = Count(words) <= 5;
         if (!last && !(opens && digits > 0) && !(digits > 0 && Count(words[..verb]) <= 5)) return false;
         if (last && !(opens && digits > 0) && !few && !address && !(digits >= 6 && time)) return false;
-        sure = (opens || framed) && digits >= 4 && (time || address);
+        // "At 14:00 today, the customer wrote:" is told by people. Programs name the day, or the address.
+        sure = (opens || framed) && (HasDate(words) ? digits >= 4 && (time || address) : time && (address || digits >= 8));
         return true;
     }
 
@@ -231,24 +239,50 @@ internal static class MailWords
         return false;
     }
 
-    /// <summary>Whether a line has a word of the name of the sender in it.</summary>
-    public static bool Names(string? sender, ReadOnlySpan<char> line)
+    /// <summary>Whether a line is the name of the sender, alone or before a comma or the like: "Anna Nowak, Example Ltd". One word more may be a title or a second name.</summary>
+    public static bool IsName(string? sender, ReadOnlySpan<char> line)
     {
         var name = sender.AsSpan()[..Math.Min(sender?.Length ?? 0, 120)];
         if (name.IndexOf('@') is >= 0 and var at) name = name[..at];
-        for (var i = 0; i < name.Length;)
+        if (line.IndexOf('@') is > 0 and var own && !line.Contains(' ')) line = line[..own]; // the address alone
+        if (line.IndexOfAny(",|(/") is > 0 and var comma) line = line[..comma];
+        foreach (var dash in (ReadOnlySpan<string>)[" - ", " – ", " — "]) if (line.IndexOf(dash) is > 0 and var cut) line = line[..cut];
+        int known = 0, others = 0;
+        var isLong = false;
+        for (var i = 0; i < line.Length;)
         {
             var end = i;
-            while (end < name.Length && char.IsLetter(name[end])) end++;
-            if (end - i >= 3)
-                for (var from = 0; line[from..].IndexOf(name[i..end], StringComparison.OrdinalIgnoreCase) is >= 0 and var found; from += end - i)
-                {
-                    from += found;
-                    if ((from == 0 || !char.IsLetter(line[from - 1])) && (from + end - i == line.Length || !char.IsLetter(line[from + end - i]))) return true;
-                }
+            while (end < line.Length && char.IsLetterOrDigit(line[end])) end++;
+            if (end > i)
+            {
+                if (HasWord(name, line[i..end])) (known, isLong) = (known + 1, isLong || end - i >= 3); else others++;
+            }
             i = end + 1;
         }
+        return isLong && (others == 0 || others == 1 && known > 1);
+    }
+
+    private static bool HasWord(ReadOnlySpan<char> text, ReadOnlySpan<char> word)
+    {
+        for (var from = 0; from < text.Length;)
+        {
+            var end = from;
+            while (end < text.Length && char.IsLetterOrDigit(text[end])) end++;
+            if (IsSame(text[from..end], word)) return true;
+            from = end + 1;
+        }
         return false;
+
+        // Many write their name without its accents in the settings of the mail program: "Andre" and "André".
+        static bool IsSame(ReadOnlySpan<char> one, ReadOnlySpan<char> other)
+        {
+            if (one.Length != other.Length) return false;
+            var same = 0;
+            for (var i = 0; i < one.Length; i++)
+                if (one[i] == other[i] || char.ToLowerInvariant(one[i]) == char.ToLowerInvariant(other[i])) same++;
+                else if (one[i] is not (>= '\u00C0' and < '\u0250') && other[i] is not (>= '\u00C0' and < '\u0250')) return false;
+            return same == one.Length || same > one.Length / 2;
+        }
     }
 
     /// <summary>"Sent from my iPhone" and the like, and nothing besides: every word is one that programs write, and one of them names a device or a program.</summary>

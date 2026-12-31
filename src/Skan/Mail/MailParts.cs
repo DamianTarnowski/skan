@@ -21,8 +21,8 @@ internal sealed class MailParts
     /// <summary>A line of the text, or a whole block that is not made of lines. Empty lines are not kept.</summary>
     private readonly record struct Line(int Block, int From, int To, bool Quoted, MailLabel Label);
 
-    /// <summary>What was found to begin at a line: where the older mail itself begins, whether it is handed on, whether that is so sure that it needs no marks, and whether it is a line such as "Anna wrote:".</summary>
-    private readonly record struct Lead(int Next, bool Forwarded, bool Sure, bool Said = false);
+    /// <summary>What was found to begin at a line: where the older mail itself begins, whether it is handed on, whether that is so sure that it needs no marks, whether it is a line such as "Anna wrote:", and whether it ends with a block of names and dates.</summary>
+    private readonly record struct Lead(int Next, bool Forwarded, bool Sure, bool Said = false, bool Names = false);
 
     private readonly List<Block> _blocks;
     private readonly ReadContext _context;
@@ -34,6 +34,7 @@ internal sealed class MailParts
     private readonly int[] _firstLines, _characters;
     private readonly int[]? _quoted, _forwarded, _setIn, _around, _head, _signed;
     private bool _answers, _said, _trustsSetIn;
+    private (int End, bool IsOther) _run; // the lines with ">" that were looked at last
 
     /// <summary>Gives the blocks of a text of a mail their roles, and cuts those that hold both old and new text.</summary>
     /// <param name="blocks">The blocks.</param>
@@ -71,7 +72,16 @@ internal sealed class MailParts
         _firstLines[^1] = _lines.Count;
         _roles = new BlockRole[_lines.Count];
         _characters = new int[_lines.Count + 1];
-        for (var i = 0; i < _lines.Count; i++) _characters[i + 1] = _characters[i] + _lines[i].To - _lines[i].From;
+        for (var i = 0; i < _lines.Count; i++) _characters[i + 1] = _characters[i] + (_lines[i].To > 0 ? _lines[i].To - _lines[i].From : Size(_blocks[_lines[i].Block]));
+    }
+
+    private int Size(Block block)
+    {
+        if (block is not Table table) return (block as TextBlock)?.Text.Length ?? 0;
+        _context.Work(1 + table.Cells.Count);
+        var size = 0L;
+        foreach (var cell in table.Cells) size += 1 + cell.Text.Length;
+        return (int)Math.Min(size, 1_000_000);
     }
 
     private void Split(int index)
@@ -110,7 +120,7 @@ internal sealed class MailParts
         {
             _context.Work();
             var (end, forwarded) = Older(i);
-            if (end <= i) { i++; continue; }
+            if (end <= i) { i = _lines[i].Quoted && IsOther(i) ? Run(i) : i + 1; continue; }
             Sign(own, i);
             // Who hands a mail on wants it to be read, whatever its program put around it.
             _roles.AsSpan(i, end - i).Fill(forwarded || _forwards ? BlockRole.Forwarded : BlockRole.Quoted);
@@ -135,12 +145,17 @@ internal sealed class MailParts
         if (Leads(line) is not { } lead) return (_answers || _said) && IsRun(line) ? (Run(line), false) : default;
         if (lead.Next < _lines.Count)
         {
-            var end = Marked(lead.Next);
-            if (end > 0) _trustsSetIn = true;
-            if (end == 0 && _lines[lead.Next].Quoted) end = Run(lead.Next);
+            var box = Marked(lead.Next);
+            var end = box > 0 ? box : _lines[lead.Next].Quoted ? Run(lead.Next) : 0;
+            // When the names of a forwarded mail stand above the mark, the mark is not around that mail: it begins with a quotation of its own, and goes on after it.
+            if (lead.Names && (lead.Forwarded || _forwards) && (box == 0 || Marked(lead.Next - 1) != box)) end = 0;
             if (end > 0)
             {
-                _said = true;
+                // "Jan wrote:" over words that are set in, in a mail that answers nothing, says nothing about the other boxes in it.
+                var setIn = box > 0 && End(_quoted, lead.Next) == 0 && End(_forwarded, lead.Next) == 0;
+                var sure = lead.Sure || IsPart;
+                _trustsSetIn |= setIn && sure;
+                _said |= sure || !setIn;
                 return (end, lead.Forwarded);
             }
         }
@@ -148,8 +163,9 @@ internal sealed class MailParts
         _said = true;
         // Nothing says where it ends, so it goes on to the end of what it lies in.
         var last = _lines.Count;
-        if (End(_setIn, line) is > 0 and var box) last = box;
-        else if (End(_around, line) is > 0 and var around) last = around;
+        var around = Marked(line);
+        if (End(_setIn, line) is > 0 and var set) last = set;
+        else if (End(_around, line) is > 0 and var whole) last = whole;
         // "Anna wrote: […]", and only then lines with marks: what stands without them is an answer.
         // Another line of this kind on the way says that an older mail without marks quotes one with them; what comes after those is not sure to be old.
         if (lead.Said)
@@ -161,7 +177,11 @@ internal sealed class MailParts
                     again = true;
                     if (next.Next < last && (Marked(next.Next) is > 0 and var ends || _lines[next.Next].Quoted && (ends = Run(next.Next)) > 0)) return (Math.Min(ends, last), false);
                 }
-                else if (!again && (_lines[i].Quoted || End(_quoted, i) > 0)) return (lead.Next, false);
+                else if (!again && (_lines[i].Quoted || Marked(i) is > 0 and var other && other != around))
+                {
+                    _trustsSetIn = true;
+                    return (lead.Next, false);
+                }
             }
         return (last, lead.Forwarded);
     }
@@ -174,9 +194,9 @@ internal sealed class MailParts
         if (_trustsSetIn && End(_setIn, line) > 0) return true;
         if (!_lines[line].Quoted) return false;
         if (_blocks[_lines[line].Block] is Code && !_said) return false; // what a program printed
-        if (_plain) return !IsDifference(line);
-        // On a page nobody has to write the sign, so one line alone may be an arrow, or say that there are more than a hundred.
-        return line + 1 < _lines.Count && _lines[line + 1].Quoted || _said && Text(line).StartsWith("> ");
+        if (IsOther(line)) return false;
+        // On a page nobody has to write the sign, so one line alone may be an arrow.
+        return _plain || line + 1 < _lines.Count && _lines[line + 1].Quoted || _said && Text(line).StartsWith("> ");
     }
 
     private int Run(int line)
@@ -186,12 +206,22 @@ internal sealed class MailParts
         return line;
     }
 
+    /// <summary>Whether the lines with ">" from here on are no quotation: what the program diff writes, or numbers with "more than" before them. They are told once, from the first.</summary>
+    private bool IsOther(int line)
+    {
+        if (line < _run.End) return _run.IsOther;
+        _run = (Run(line), IsDifference(line) || !_said);
+        if (!_run.IsOther || IsDifference(line)) return _run.IsOther;
+        for (var i = line; i < _run.End && _run.IsOther; i++) _run.IsOther = Text(i) is ['>', >= '0' and <= '9', ..];
+        return _run.IsOther;
+    }
+
     // The program diff writes "3c3", "< old", "---", "> new".
     private bool IsDifference(int line)
     {
         if (line == 0) return false;
         var before = Text(line - 1);
-        return before is "---" || before.StartsWith("< ") || before.Length is > 2 and < 20 && char.IsAsciiDigit(before[0]) && !before.ContainsAnyExcept("0123456789,acd") && before.ContainsAny("acd");
+        return before is "---" && line > 1 && Text(line - 2).StartsWith("< ") || before.Length is > 2 and < 20 && char.IsAsciiDigit(before[0]) && !before.ContainsAnyExcept("0123456789,acd") && before.ContainsAny("acd");
     }
 
     /// <summary>What programs write in front of an older mail, if this line begins it.</summary>
@@ -202,11 +232,11 @@ internal sealed class MailParts
         if (text.IsEmpty || _lines[line].Quoted) return null;
         if (text.Length <= MailWords.LongestLine)
         {
-            if (MailWords.IsSeparator(text, out var forwarded)) return new(Head(line + 1) is > 0 and var after ? after : line + 1, forwarded, true);
-            if (MailWords.IsRule(text) && Head(line + 1) is > 0 and var under) return new(under, false, IsPart);
+            if (MailWords.IsSeparator(text, out var forwarded)) return Head(line + 1) is > 0 and var after ? new(after, forwarded, true, Names: true) : new(line + 1, forwarded, true);
+            if (MailWords.IsRule(text) && Head(line + 1) is > 0 and var under) return new(under, false, IsPart, Names: true);
             if (Attribution(line) is { } said) return said;
         }
-        return Head(line) is > 0 and var names ? new(names, false, IsPart) : null;
+        return Head(line) is > 0 and var names ? new(names, false, IsPart, Names: true) : null;
     }
 
     // A form on a web site sends "From: … To: … Subject: …" too, and people tell what another wrote and when. Without a mark this is an older mail only when the mail answers or hands on one.
@@ -239,16 +269,28 @@ internal sealed class MailParts
     /// <summary>The line after a block of names and dates that begins here, such as "From: … Sent: … To: … Subject: …"; 0 when there is none.</summary>
     private int Head(int line)
     {
-        if (line >= _lines.Count || _lines[line].Label == MailLabel.None) return 0;
-        if (line > 0 && _lines[line - 1].Label != MailLabel.None) return 0; // looked at from its first line
+        // People begin lines like this too: "A: yes", "Re: your note", "Priority: high". So a block that does not begin with who wrote it has to say it soon, and only once.
+        if (line >= _lines.Count || _lines[line].Label is MailLabel.None or MailLabel.Other) return 0;
+        var isFrom = _lines[line].Label == MailLabel.From;
+        if (!isFrom && line > 0 && _lines[line - 1].Label != MailLabel.None) return 0; // looked at from its first line
         int seen = 0, last = line;
         var address = false;
         for (var i = line; i < _lines.Count && i < line + LongestHead && i - last < 4; i++)
         {
             _context.Work();
             var label = _lines[i].Label;
-            if (label == MailLabel.None) continue; // a long list of names goes on in the next line
-            if (label != MailLabel.Other && (seen & 1 << (int)label) != 0) break;
+            if (label == MailLabel.None)
+            {
+                // A long list of names goes on in the next line. In another paragraph stands only something that is called by a word that is not known here.
+                if ((seen & 1 << (int)MailLabel.From) == 0 || _lines[i].Block != _lines[last].Block && !MailWords.HasLabel(Text(i))) break;
+                continue;
+            }
+            if (label == MailLabel.From && _lines[i].Block != _lines[line].Block) break;
+            if (label != MailLabel.Other && (seen & 1 << (int)label) != 0)
+            {
+                if (!isFrom) return 0;
+                break;
+            }
             MailWords.Label(Text(i), out var value);
             address |= label is MailLabel.From or MailLabel.To && value.Contains('@');
             seen |= 1 << (int)label;
@@ -291,7 +333,7 @@ internal sealed class MailParts
     {
         if (from == 0 || !Fits(from, to, 15, 1_200) || to < stretch && !Fits(to, stretch, 10, 2_000)) return false;
         if (Text(from) is "--" or "—" && ++from == to) return false;
-        var first = Text(from);
+        var first = _blocks[_lines[from].Block] is Heading heading ? heading.Text : Text(from);
         return first.IsEmpty || IsTitle(first);
     }
 
@@ -302,7 +344,7 @@ internal sealed class MailParts
     {
         var text = Text(line);
         // Without the space behind it, which only programs write, it may be a line that somebody drew, unless the sender's name follows.
-        if (text is "--" or "—") return Exact(line) ? Fits(line, to, 60, 6_000) : line + 1 < to && Fits(line, to, 12, 800) && IsTitle(Text(line + 1)) && MailWords.Names(_sender, Text(line + 1));
+        if (text is "--" or "—") return Exact(line) ? Fits(line, to, 60, 6_000) : line + 1 < to && Fits(line, to, 12, 800) && IsTitle(Text(line + 1)) && MailWords.IsName(_sender, Text(line + 1));
         if (!MailWords.IsDevice(text) || !Fits(line, to, 3, 200)) return false;
         for (var i = line + 1; i < to; i++) if (!MailWords.IsDevice(Text(i)) && !MailWords.IsAddress(Text(i))) return false;
         return true;

@@ -90,6 +90,20 @@ public class HostileOfficeTests(ITestOutputHelper log)
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 900_000_000);
     }
 
+    [Fact]
+    public void One_text_of_many_parts_in_many_cells_and_a_long_format_around_a_letter_are_counted()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // The parts are spaces that are cut off, so the text itself is one letter.
+        var parts = Many(50_000, "<r><rPr><sz val=\"11\"/></rPr><t xml:space=\"preserve\"> </t></r>") + "<r><rPr><sz val=\"11\"/></rPr><t>x</t></r>";
+        var many = Read(Xlsx([$"<sheetData>{Many(1_000, "<row>" + Many(400, "<c t=\"s\"><v>0</v></c>") + "</row>")}</sheetData>"], ("xl/sharedStrings.xml", Strings(parts))));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(many).Reason);
+        var around = Read(Xlsx([$"<sheetData>{Many(1_000, "<row>" + Many(400, "<c t=\"inlineStr\" s=\"1\"><is><t>a</t></is></c>") + "</row>")}</sheetData>"],
+            ("xl/styles.xml", $"<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\";;;&quot;{new string('X', 1_000)}&quot;@\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>")));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(around).Reason);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 20);
+    }
+
     /// <summary>Each of these is a megabyte or less, and used to take gigabytes in the reader of XML or in the lists made of it.</summary>
     [Theory]
     [InlineData("attributes")]
