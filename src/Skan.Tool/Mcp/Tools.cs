@@ -108,6 +108,33 @@ internal sealed class Tools(Folders folders)
                 new("last_page", "integer", "Last page to look at.", Least: 1),
                 Inside, Password,
             ]),
+        new("find_values", "Check numbers and dates",
+            "Checks whether amounts, percentages and dates really stand in a document, and where: the page, the words around each, and in a table the names of its row and column. "
+            + "Use it before you state numbers from a document, with all of them in one call. A number is found however it is printed: 1234.5 also in \"1 234,50 zł\" or \"$1,234.50\", and a date also with the name of its month.",
+            [
+                Path,
+                new("values", "array", $"What to look for, at most {Checks.MostValues}: numbers with a point and nothing between the digits, such as 1234.56 or -5, and dates such as 2026-12-31.", Required: true, Most: Checks.MostValues),
+                Inside, Password,
+            ]),
+        new("read_tables", "Read tables as records",
+            "Lists the tables of a document, or returns the rows of one of them as records in which every value has the name of its column. Safer than counting columns in the text when you need values out of a large table.",
+            [
+                Path,
+                new("table", "integer", "Number of the table whose rows to return. Leave out to list the tables.", Least: 1),
+                new("first_row", "integer", "With table: the record to start with, when they did not all fit.", Least: 1),
+                new("first_page", "integer", "When listing: first page or sheet to look at.", Least: 1),
+                new("last_page", "integer", "When listing: last page or sheet to look at.", Least: 1),
+                new("table_from", "integer", "When listing: number of the table to start with, when they did not all fit.", Least: 1),
+                Inside, Password,
+            ]),
+        new("list_changes", "List tracked changes and comments",
+            "Lists what was inserted, deleted or moved in a Word, OpenDocument or RTF document while changes were tracked, and the comments in it and in sheets and slides: who, when, what, and the words around it. "
+            + "read_document returns the text as if all changes were accepted, so look here when it matters what somebody proposes to change.",
+            [
+                Path,
+                new("first", "integer", "Number of the change and of the comment to start with, when they did not all fit.", Least: 1),
+                Inside, Password,
+            ]),
     ];
 
     public static FrozenSet<string> Names { get; } = All.Select(t => t.Name).ToFrozenSet(StringComparer.Ordinal);
@@ -131,6 +158,16 @@ internal sealed class Tools(Folders folders)
                 to.WriteStartObject(parameter.Name);
                 to.WriteString("type", parameter.Type);
                 to.WriteString("description", parameter.Description);
+                if (parameter.Type == "array")
+                {
+                    to.WriteStartObject("items");
+                    to.WriteString("type", "string");
+                    to.WriteEndObject();
+                    to.WriteNumber("minItems", 1);
+                    if (parameter.Most is { } count) to.WriteNumber("maxItems", count);
+                    to.WriteEndObject();
+                    continue;
+                }
                 if (parameter.Least is { } least) to.WriteNumber("minimum", least);
                 if (parameter.Most is { } most) to.WriteNumber("maximum", most);
                 to.WriteEndObject();
@@ -166,6 +203,9 @@ internal sealed class Tools(Folders folders)
             "read_document" => ReadDocument(document, values),
             "find_quote" => FindQuote(document, values),
             "list_attachments" => ListAttachments(document),
+            "find_values" => ToolResult.Of(to => Checks.Values(to, document, values.Texts("values"))),
+            "read_tables" => ReadTables(document, values),
+            "list_changes" => ToolResult.Of(to => Checks.Changes(to, document, values.Number("first") ?? 1)),
             _ => Info(document),
         };
     }
@@ -245,6 +285,7 @@ internal sealed class Tools(Folders folders)
         if (hidden > 0) yield return $"Left out: {hidden} {(hidden == 1 ? "piece" : "pieces")} of text that people looking at the document would not see. This is sometimes an attempt to steer a language model. document_info shows them.";
         foreach (var warning in document.Warnings.Where(w => w.Kind is not (WarningKind.NeedsOcr or WarningKind.HiddenText) && (w.Page is not { } p || p >= first && p <= last)).Take(5))
             yield return $"Warning: {(warning.Page is { } page ? $"page {page}: " : "")}{warning.Message}";
+        if (document.Changes.Count > 0) yield return $"It holds {document.Changes.Count} tracked {(document.Changes.Count == 1 ? "change" : "changes")} that nobody has accepted yet. The text is as if all were accepted; list_changes shows them.";
         if (document.Attachments.Count > 0) yield return $"It has {document.Attachments.Count} {(document.Attachments.Count == 1 ? "attachment" : "attachments")}; see list_attachments.";
     }
 
@@ -288,6 +329,14 @@ internal sealed class Tools(Folders folders)
             if (matches.Count > MostMatches) to.WriteString("more", $"Only the first {MostMatches} are listed. A longer quotation is found in fewer places.");
             to.WriteEndObject();
         });
+    }
+
+    private static ToolResult ReadTables(Document document, Values values)
+    {
+        if (values.Number("table") is not { } number) return ToolResult.Of(to => Checks.Tables(to, document, values.Number("first_page") ?? 1, values.Number("last_page") ?? int.MaxValue, values.Number("table_from") ?? 1));
+        var count = document.Blocks.OfType<Table>().Count();
+        return number > count ? ToolResult.Problem(count == 0 ? "No table was found in this document." : $"There is no table {number}: the document has {count}.")
+            : ToolResult.Of(to => Checks.Rows(to, document, number, values.Number("first_row") ?? 1, DefaultCharacters));
     }
 
     private static ToolResult ListAttachments(Document document) => ToolResult.Of(to =>
@@ -337,6 +386,9 @@ internal sealed class Tools(Folders folders)
             to.WriteEndObject();
         }
         to.WriteNumber("attachments", document.Attachments.Count);
+        to.WriteNumber("tables", document.Blocks.OfType<Table>().Count());
+        if (document.Changes.Count > 0) to.WriteNumber("trackedChanges", document.Changes.Count);
+        if (document.Comments.Count > 0) to.WriteNumber("comments", document.Comments.Count);
         var named = document.Pages.Where(p => !string.IsNullOrWhiteSpace(p.Name)).Take(MostListed + 1).ToArray();
         if (named.Length > 0 && document.Format != DocumentFormat.Pdf)
         {
@@ -385,6 +437,7 @@ internal sealed class Tools(Folders folders)
 
         public string? Text(string name) => _values.GetValueOrDefault(name) as string;
         public int? Number(string name) => _values.GetValueOrDefault(name) as int?;
+        public string[] Texts(string name) => _values.GetValueOrDefault(name) as string[] ?? [];
         public bool Flag(string name) => _values.GetValueOrDefault(name) is true;
 
         /// <summary>What is wrong with them; null when nothing is.</summary>
@@ -399,12 +452,20 @@ internal sealed class Tools(Folders folders)
                 {
                     case "string" when McpServer.Text(given.Value) is { } text: values._values[parameter.Name] = text; break;
                     case "boolean" when given.Value.ValueKind is JsonValueKind.True or JsonValueKind.False: values._values[parameter.Name] = given.Value.GetBoolean(); break;
+                    // Many models write a number as a number, and one value without the list.
+                    case "array" when given.Value.ValueKind is JsonValueKind.Array or JsonValueKind.Number or JsonValueKind.String:
+                        var items = given.Value.ValueKind == JsonValueKind.Array ? given.Value.EnumerateArray().Take(parameter.Most!.Value + 1).ToArray() : [given.Value];
+                        if (items.Length == 0 || items.Length > parameter.Most) return $"{parameter.Name} must hold between 1 and {parameter.Most} items.";
+                        var texts = items.Select(i => i.ValueKind == JsonValueKind.Number ? i.GetRawText() : McpServer.Text(i)).OfType<string>().ToArray();
+                        if (texts.Length < items.Length) return $"{parameter.Name} must be a list of strings.";
+                        values._values[parameter.Name] = texts;
+                        break;
                     // 3.0 is an integer in JSON Schema.
                     case "integer" when given.Value.ValueKind == JsonValueKind.Number && given.Value.TryGetDouble(out var number) && number == Math.Floor(number) && Math.Abs(number) <= int.MaxValue:
                         if (number < parameter.Least || number > parameter.Most) return $"{parameter.Name} must be {(parameter.Most is null ? $"at least {parameter.Least}" : $"between {parameter.Least} and {parameter.Most}")}.";
                         values._values[parameter.Name] = (int)number;
                         break;
-                    default: return $"{parameter.Name} must be {(parameter.Type == "integer" ? "an integer" : $"a {parameter.Type}")}.";
+                    default: return $"{parameter.Name} must be {(parameter.Type switch { "integer" => "an integer", "array" => "a list of strings", var type => $"a {type}" })}.";
                 }
             }
             foreach (var parameter in parameters) if (parameter.Required && !values._values.ContainsKey(parameter.Name)) return $"{parameter.Name} is missing.";
