@@ -126,6 +126,8 @@ internal sealed class JsonOut
         }
         if (block.Role != BlockRole.Body) _to.WriteString("role", JsonShape.NameOf(JsonShape.Roles, block.Role));
         Place(block.Page, block.Bounds);
+        if (block.IsRecognized) _to.WriteBoolean("recognized", true);
+        if (block.Confidence is { } sure && double.IsFinite(sure)) _to.WriteNumber("confidence", sure);
         if (block is TextBlock { Spans: var spans, Parts: var parts })
         {
             Write(spans);
@@ -175,6 +177,18 @@ internal sealed class JsonOut
         if (page.Width != 0 && double.IsFinite(page.Width)) _to.WriteNumber("width", Rounded(page.Width));
         if (page.Height != 0 && double.IsFinite(page.Height)) _to.WriteNumber("height", Rounded(page.Height));
         if (page.Content != PageContent.Text) _to.WriteString("content", JsonShape.NameOf(JsonShape.Contents, page.Content));
+        if (page.IsRecognized) _to.WriteBoolean("recognized", true);
+        if (page.ScannedParts.Count > 0)
+        {
+            _to.WriteStartArray("scannedParts");
+            foreach (var part in page.ScannedParts)
+            {
+                _to.WriteStartArray();
+                Four(part);
+                _to.WriteEndArray();
+            }
+            _to.WriteEndArray();
+        }
         if (page.Words.Count == 0 || !_options.Words) return;
         // A page has hundreds of words, so each is a short array and not an object.
         _to.WriteStartArray("words");
@@ -183,6 +197,7 @@ internal sealed class JsonOut
             _to.WriteStartArray();
             _to.WriteStringValue(word.Text);
             Four(word.Bounds);
+            if (word.Confidence is { } sure) _to.WriteNumberValue(sure);
             _to.WriteEndArray();
         }
         _to.WriteEndArray();

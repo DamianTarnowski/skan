@@ -45,6 +45,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         public IReadOnlyList<TextPart> Parts { get; init; } = []; // when it was joined over columns or pages
     }
 
+    /// <summary>Whether the words were recognised on pictures. Then pages between those that are here may be missing, and the blocks say where they come from.</summary>
+    public bool IsRecognized { get; init; }
+
     private double _body = 10;
     private bool _bodyIsBold;
     private HashSet<string>? _words;
@@ -66,6 +69,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 {
                     var frame = region.Frame ?? page.Frame;
                     var placed = table.ToTable(page.Number) with { Bounds = frame.Out(table.Bounds), Cells = Turned(table.Cells, frame) };
+                    if (IsRecognized) placed = placed with { IsRecognized = true, Confidence = Sure(table.Words) };
                     if (table.Source is { } source) _sources[placed] = source;
                     order.Add(placed);
                 }
@@ -79,6 +83,14 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         Join(order);
         Parts(order);
         return Finished(order);
+    }
+
+    /// <summary>The mean over the letters of the words that have a number.</summary>
+    private static double? Sure(IEnumerable<LayoutWord> words)
+    {
+        var (sum, letters) = (0.0, 0L);
+        foreach (var word in words) if (word.Confidence is { } sure) (sum, letters) = (sum + sure * word.Text.Length, letters + word.Text.Length);
+        return letters == 0 ? null : Math.Round(sum / letters, 4);
     }
 
     private static List<TableCell> Turned(List<TableCell> cells, Frame frame) => frame.Turn == 0 ? cells : cells.ConvertAll(c => c with { Bounds = c.Bounds is { } b ? frame.Out(b) : null });
@@ -526,7 +538,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                     if (!JoinTable(output, table)) output.Add(new LongTable(table, _sources.TryGetValue(table, out var source) ? source : null));
                     continue;
                 case Draft { Role: BlockRole.Body } draft: // a footer or a picture may stand between the two halves
-                    if (open.Count > 0 && open[^1].EndsColumn && open[0].Level == 0 && draft.Level == 0 && draft.Mark == 0 && GoesOn(open[^1], draft, open.Count > 1))
+                    if (open.Count > 0 && open[^1].EndsColumn && open[0].Level == 0 && draft.Level == 0 && draft.Mark == 0 && !(IsRecognized && draft.Page > open[^1].Page + 1) && GoesOn(open[^1], draft, open.Count > 1))
                     {
                         open.Add(draft);
                         continue;
@@ -605,6 +617,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         private int? _lastPage = first.LastPage;
         private (TagTable Table, int First, int Last)? _source = source;
         private List<TableCell>? _cells; // of the first part, once one of them has to change
+        private double? _sure = first.Confidence;
+        private int _filled = first.Cells.Count;
 
         /// <summary>Takes a table that goes on at the top of the next page, which is one with this one, and says whether it does.</summary>
         public bool Add(Table table, (TagTable Table, int First, int Last)? source)
@@ -625,6 +639,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (skip > 0 && table.Cells.Any(c => c.Row < skip && c.Row + c.RowSpan > skip)) skip = 0;
             foreach (var cell in table.Cells) if (cell.Row >= skip) _more.Add(cell with { Row = cell.Row + _rows - skip, Page = table.Page });
             (_rows, _lastPage) = (_rows + table.RowCount - skip, table.Page);
+            if (_sure is { } sure && table.Confidence is { } own) _sure = Math.Round((sure * _filled + own * table.Cells.Count) / Math.Max(1, _filled + table.Cells.Count), 4);
+            _sure ??= table.Confidence;
+            _filled += table.Cells.Count;
             return true;
         }
 
@@ -644,7 +661,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             return cell.Text.Length == 0;
         }
 
-        public Table Done() => _more.Count == 0 && _rows == first.RowCount ? first : first with { RowCount = _rows, LastPage = _lastPage, Cells = [.. _cells ?? first.Cells, .. _more] };
+        public Table Done() => _more.Count == 0 && _rows == first.RowCount ? first : first with { RowCount = _rows, LastPage = _lastPage, Confidence = _sure, Cells = [.. _cells ?? first.Cells, .. _more] };
     }
 
     private bool JoinTable(List<object> output, Table table)
@@ -706,6 +723,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 made = new Paragraph(draft.Text) { Spans = draft.Spans, Parts = draft.Parts };
             }
             if (made is not ListItem && draft.Role == BlockRole.Body) lists.Interrupt(draft.Level > 0);
+            if (IsRecognized) made = made with { IsRecognized = true, Confidence = Sure(draft.Lines.SelectMany(l => l.Words)) };
             output.Add(made with { Page = draft.Page, Role = draft.Role, Bounds = draft.Parts.Count > 0 ? draft.Parts[0].Area.Bounds : draft.Frame.Out(draft.Bounds) });
         }
         return output;

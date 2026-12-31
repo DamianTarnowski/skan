@@ -58,6 +58,15 @@ public abstract record Block
 
     /// <summary>What it belongs to.</summary>
     public BlockRole Role { get; init; }
+
+    /// <summary>
+    /// Whether it was read from a picture of the page by another program and put in by <see cref="Document.WithRecognized"/>, and not taken from the file. Such a text may be wrong in any letter or digit,
+    /// so a program that shows it should say so and point to the original.
+    /// </summary>
+    public bool IsRecognized { get; init; }
+
+    /// <summary>How sure that program was, from 0 to 1: the mean of <see cref="Word.Confidence"/> over the letters of the block. Null when it did not say, or the block comes from the file.</summary>
+    public double? Confidence { get; init; }
 }
 
 /// <summary>A block made of text.</summary>

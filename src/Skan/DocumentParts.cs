@@ -67,8 +67,19 @@ public sealed record DocumentPage(int Number)
     /// <summary>What it is made of.</summary>
     public PageContent Content { get; init; }
 
-    /// <summary>Whether the page must be looked at, by OCR or a vision model, because its text is not in the file.</summary>
-    public bool NeedsOcr => Content is PageContent.Scan or PageContent.Unreadable;
+    /// <summary>
+    /// Whether the page must be looked at, by OCR or a vision model, because its text, or a part of it, is not in the file. <see cref="Document.WithRecognized"/> takes what was found there, and then it is false.
+    /// </summary>
+    public bool NeedsOcr => !IsRecognized && (Content is PageContent.Scan or PageContent.Unreadable || ScannedParts.Count > 0);
+
+    /// <summary>
+    /// Where pictures that look like scanned writing stand on a page that also has text, such as a scanned letter with a footer or a stamp added by a program. <see cref="Content"/> stays
+    /// <see cref="PageContent.Text"/>, and <see cref="NeedsOcr"/> is true. Empty on all other pages, also on those that are a <see cref="PageContent.Scan"/> as a whole.
+    /// </summary>
+    public IReadOnlyList<Bounds> ScannedParts { get; init; } = [];
+
+    /// <summary>Whether text that was read from the picture of the page was put in by <see cref="Document.WithRecognized"/>. Its blocks say so one by one: <see cref="Block.IsRecognized"/>.</summary>
+    public bool IsRecognized { get; init; }
 
     /// <summary>The words with their places, in reading order. Only in a PDF, and only with <see cref="ReadOptions.Words"/>.</summary>
     public IReadOnlyList<Word> Words { get; init; } = [];
@@ -77,7 +88,24 @@ public sealed record DocumentPage(int Number)
 /// <summary>A word on a page.</summary>
 /// <param name="Text">The word, with the punctuation that touches it.</param>
 /// <param name="Bounds">Where it is.</param>
-public readonly record struct Word(string Text, Bounds Bounds);
+public readonly record struct Word(string Text, Bounds Bounds)
+{
+    private readonly ushort _confidence; // in ten-thousandths and one more, so that a page of words stays small and 0 stands for none
+
+    /// <summary>
+    /// How sure the program that recognised the word on a picture is of it, from 0 to 1, kept to four places; null when it did not say, or the word comes from the file itself.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">It is not from 0 to 1. Some programs count to 100.</exception>
+    public double? Confidence
+    {
+        get => _confidence == 0 ? null : (_confidence - 1) / 10_000.0;
+        init
+        {
+            if (value is not (null or >= 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(value), "The confidence is from 0 to 1.");
+            _confidence = value is { } sure ? (ushort)(Math.Round(sure * 10_000) + 1) : (ushort)0;
+        }
+    }
+}
 
 /// <summary>Why a text cannot be seen.</summary>
 public enum HiddenReason

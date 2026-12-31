@@ -153,6 +153,8 @@ internal ref struct JsonIn
         int? level = null, rows = null, columns = null, page = null, lastPage = null, width = null, height = null;
         var headerRows = 0;
         BlockRole role = default;
+        var isRecognized = false;
+        double? confidence = null;
         Bounds? bounds = null;
         List<TextSpan> spans = [];
         List<TextPart> parts = [];
@@ -178,6 +180,8 @@ internal ref struct JsonIn
                 case "pixelHeight": height = Whole(); break;
                 case "data": data = Bytes(); break;
                 case "role": role = Name(JsonShape.Roles); break;
+                case "recognized": isRecognized = Yes(); break;
+                case "confidence": confidence = Confidence(); break;
                 case "page": page = PageNumber(); break;
                 case "bounds": bounds = Bounds(); break;
                 case "spans": spans = Spans(); break;
@@ -196,7 +200,7 @@ internal ref struct JsonIn
             _ => throw Wrong("The type of a block is not known here."),
         };
         if (block is TextBlock whole && parts.Count > 0) block = whole with { Parts = Checked(parts, whole.Text) };
-        return block with { Role = role, Page = page, Bounds = bounds };
+        return block with { Role = role, Page = page, Bounds = bounds, IsRecognized = isRecognized, Confidence = confidence };
     }
 
     private TableCell Cell()
@@ -322,6 +326,13 @@ internal ref struct JsonIn
                 case "width": page = page with { Width = Size() }; break;
                 case "height": page = page with { Height = Size() }; break;
                 case "content": page = page with { Content = Name(JsonShape.Contents) }; break;
+                case "recognized": page = page with { IsRecognized = Yes() }; break;
+                case "scannedParts":
+                    var scans = new List<Bounds>();
+                    Start(JsonTokenType.StartArray);
+                    while (Item()) scans.Add(Bounds());
+                    page = page with { ScannedParts = scans };
+                    break;
                 case "words":
                     var words = new List<Word>();
                     Start(JsonTokenType.StartArray);
@@ -330,7 +341,13 @@ internal ref struct JsonIn
                         Start(JsonTokenType.StartArray);
                         Next();
                         var text = Text();
-                        words.Add(new(text, Four()));
+                        var place = Sides();
+                        if (!Item()) words.Add(new(text, place));
+                        else
+                        {
+                            words.Add(new(text, place) { Confidence = Confidence() });
+                            if (Item()) throw Unexpected();
+                        }
                     }
                     page = page with { Words = words };
                     break;
@@ -351,7 +368,7 @@ internal ref struct JsonIn
                 case "contentType": attachment = attachment with { ContentType = Text() }; break;
                 case "description": attachment = attachment with { Description = Text() }; break;
                 case "relationship": attachment = attachment with { Relationship = Text() }; break;
-                case "inline": attachment = attachment with { IsInline = _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected()) }; break;
+                case "inline": attachment = attachment with { IsInline = Yes() }; break;
                 case "data": attachment = attachment with { Data = Bytes() }; break;
                 case "document":
                     if (inside >= JsonShape.MostInside) throw Wrong("Mails lie too deep in one another.");
@@ -394,7 +411,7 @@ internal ref struct JsonIn
                 case "text": text = Text(); break;
                 case "author": comment = comment with { Author = Text() }; break;
                 case "date": comment = comment with { Date = Date() }; break;
-                case "resolved": comment = comment with { IsResolved = _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected()) }; break;
+                case "resolved": comment = comment with { IsResolved = Yes() }; break;
                 case "replyTo": comment = comment with { ReplyTo = Whole() }; break;
                 case "page": comment = comment with { Page = PageNumber() }; break;
                 case "address": comment = comment with { Address = Text() }; break;
@@ -542,6 +559,10 @@ internal ref struct JsonIn
 
     private readonly double Real() => _from.TokenType == JsonTokenType.Number && _from.TryGetDouble(out var value) && double.IsFinite(value) ? value : throw Wrong("A number was expected.");
 
+    private readonly double Confidence() => Real() is var sure and >= 0 and <= 1 ? sure : throw Wrong("A confidence is from 0 to 1.");
+
+    private readonly bool Yes() => _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected());
+
     private readonly double Size() => Real() is var size and >= 0 ? size : throw Wrong("A size is negative.");
 
     private readonly DateTimeOffset Date() => _from.TokenType == JsonTokenType.String && _from.TryGetDateTimeOffset(out var value) ? value : throw Wrong("A date was expected, such as 2026-01-31T12:00:00+01:00.");
@@ -557,11 +578,17 @@ internal ref struct JsonIn
     /// <summary>Four numbers and the end of the array.</summary>
     private Bounds Four()
     {
+        var sides = Sides();
+        if (Item()) throw Unexpected();
+        return sides;
+    }
+
+    private Bounds Sides()
+    {
         Next(); var left = Real();
         Next(); var top = Real();
         Next(); var right = Real();
         Next(); var bottom = Real();
-        if (Item()) throw Unexpected();
         return new(left, top, right, bottom);
     }
 

@@ -600,7 +600,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         }
         return new(index, draft.Text)
         {
-            Role = role, Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
+            Role = role, IsRecognized = pieces.Exists(p => document.Blocks[p.Block].IsRecognized), Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
         };
     }
 

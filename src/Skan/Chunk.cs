@@ -16,6 +16,9 @@ public sealed record Chunk(int Index, string Text)
     /// </summary>
     public BlockRole Role { get; init; }
 
+    /// <summary>Whether any of its new text was recognised on a picture and not taken from the file: <see cref="Block.IsRecognized"/>.</summary>
+    public bool IsRecognized { get; init; }
+
     /// <summary>How many tokens <see cref="Text"/> has, by <see cref="ChunkOptions.CountTokens"/>.</summary>
     public int Tokens { get; init; }
 
