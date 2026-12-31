@@ -303,7 +303,7 @@ internal sealed class DocReader
             while (_tables.Count < depth) _tables.Add(new());
             var target = depth > 0 ? _tables[^1].Cell : to;
             string? mark = null;
-            var item = _setting.List is > 0 and < 0x7FF and var list && !_setting.RowEnd && _file.Numbering.Next(ListNumbers.Plain(list), _setting.Level ?? 0, out mark);
+            var item = _setting.List is > 0 and < 0x7FF and var list && !_setting.RowEnd && _file.Numbering.Next(ListNumbers.Plain(list), _setting.Level ?? 0, out mark, text.Length > 0);
             if (text.Length > 0)
             {
                 _context.Work(8);
