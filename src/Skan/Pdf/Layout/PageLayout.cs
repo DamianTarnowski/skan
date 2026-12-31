@@ -101,7 +101,8 @@ internal sealed class PageLayout(ReadContext context)
         for (var i = 1; i < lines.Count; i++)
         {
             if (Math.Abs(lines[i].Base - lines[i - 1].Base) >= 0.35 * _body) continue;
-            var joined = new LayoutLine { IsSpread = true };
+            var gap = Math.Max(lines[i].Left - lines[i - 1].Right, lines[i - 1].Left - lines[i].Right);
+            var joined = new LayoutLine { IsSpread = lines[i].IsSpread || lines[i - 1].IsSpread || gap > 2.5 * _body }; // nearer than that are the number of a note and its text
             foreach (var word in lines[i - 1].Words.Concat(lines[i].Words).OrderBy(w => w.Left)) joined.Add(word);
             lines[i - 1] = joined.Finish();
             lines.RemoveAt(i--);

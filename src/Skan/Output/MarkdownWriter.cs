@@ -86,79 +86,96 @@ internal static class MarkdownWriter
 
     private static void Pipes(StringBuilder to, Table table, MarkdownOptions options)
     {
-        var columns = Math.Max(1, table.ColumnCount);
         if (table.Name is { Length: > 0 } name)
         {
             to.Append("**");
             Inline.Markdown(to, name.ReplaceLineEndings(" "), [], false);
             to.Append("**\n\n");
         }
-        var cell = 0;
-        var last = table.Cells.Count == 0 ? 0 : table.Cells[^1].Row;
-        for (var row = 0; row <= last; row++)
+        var shape = new TableShape(table);
+        if (shape.IsScattered)
         {
-            // Rows with nothing in them, of which a sheet may have a million, are left out; the first one must be there, because Markdown takes it for the header.
-            if (row > 0 && (cell >= table.Cells.Count || table.Cells[cell].Row > row))
-            {
-                if (cell >= table.Cells.Count) break;
-                row = table.Cells[cell].Row;
-            }
-            if (row > 0) to.Append('\n');
-            cell = Row(to, table, cell, row, options);
-            if (row > 0) continue;
+            Scattered(to, table, options);
+            return;
+        }
+        for (var cell = 0; cell < table.Cells.Count;)
+        {
+            var isFirst = cell == 0;
+            if (!isFirst) to.Append('\n');
+            cell = Row(to, table, shape, cell, options);
+            if (!isFirst) continue;
             to.Append("\n|");
-            for (var column = 0; column < columns; column++) to.Append("---|");
+            for (var column = 0; column < shape.Columns; column++) to.Append("---|");
         }
     }
 
-    /// <summary>One row, whose first cell is at <paramref name="cell"/>. Gives the index of the first cell after it.</summary>
-    public static int Row(StringBuilder to, Table table, int cell, int row, MarkdownOptions options)
+    /// <summary>The row whose first cell is at <paramref name="cell"/>. Gives the index of the first cell after it.</summary>
+    public static int Row(StringBuilder to, Table table, TableShape shape, int cell, MarkdownOptions options)
     {
         to.Append('|');
-        for (var column = 0; column < Math.Max(1, table.ColumnCount); column++)
+        var row = table.Cells[cell].Row;
+        for (var column = 0; column < shape.Columns; column++)
         {
             to.Append(' ');
-            if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && c.Column == column)
+            if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && shape.Column(c.Column) == column)
             {
                 Inline.Markdown(to, c.Text.Trim(), c.Text.Length == c.Text.Trim().Length ? c.Spans : [], options.Styles, cell: true);
                 cell++;
             }
             to.Append(" |");
         }
-        while (cell < table.Cells.Count && table.Cells[cell].Row <= row) cell++; // a cell outside the table, which no reader makes
+        while (cell < table.Cells.Count && table.Cells[cell].Row == row) cell++; // two cells in one place, which no reader makes
         return cell;
+    }
+
+    /// <summary>A cell on each line, with its address, when there is hardly anything in a table but room.</summary>
+    private static void Scattered(StringBuilder to, Table table, MarkdownOptions options)
+    {
+        var isFirst = true;
+        foreach (var cell in table.Cells)
+        {
+            if (cell.Text.Length == 0) continue;
+            to.Append(isFirst ? "- " : "\n- ").Append(cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}")).Append(": ");
+            Inline.Markdown(to, cell.Text.ReplaceLineEndings(" "), cell.Spans, options.Styles);
+            isFirst = false;
+        }
     }
 
     public static void Html(StringBuilder to, Table table, bool styles = true)
     {
         to.Append("<table>");
         if (table.Name is { Length: > 0 } name) to.Append("<caption>").Append(WebUtility.HtmlEncode(name)).Append("</caption>");
-        int row = -1, column = 0;
-        // HTML says no columns, so an empty place before a cell has to be written, or the cell would stand under another heading. Until which row each column is taken by a cell above:
-        var taken = new int[Math.Max(1, table.ColumnCount)];
-        var steps = 50_000_000L; // for a table where every cell claims to be the whole sheet
+        var shape = new TableShape(table);
+        // For each column, the row from which on no merged cell from above stands in it.
+        var free = new int[shape.Columns];
+        var row = -1;
+        var column = 0;
         foreach (var cell in table.Cells)
         {
-            if (cell.Row != row)
+            if (shape.Row(cell.Row) != row)
             {
-                if (row >= 0) to.Append("</tr>");
-                to.Append("\n<tr>");
-                (row, column) = (cell.Row, 0);
+                to.Append(row >= 0 ? "</tr>\n<tr>" : "\n<tr>");
+                (row, column) = (shape.Row(cell.Row), 0);
             }
-            for (; column < cell.Column && column < taken.Length; column++) if (taken[column] <= row) to.Append("<td></td>");
-            column = Math.Max(column, (int)Math.Min((long)cell.Column + Math.Max(1, cell.ColumnSpan), taken.Length));
-            if (cell.RowSpan > 1 && cell.Column >= 0 && (steps -= column - cell.Column) > 0)
-                for (var c = cell.Column; c < column; c++) taken[c] = (int)Math.Min((long)row + cell.RowSpan, int.MaxValue);
             var tag = cell.Row < table.HeaderRows ? "th" : "td";
+            // Cells that are not in the list have to be there, or those after them would move to the left. Where there is hardly anything but room, the address says it.
+            var at = shape.Column(cell.Column);
+            if (!shape.IsScattered) for (; column < at; column++) if (free[column] <= row) to.Append('<').Append(tag).Append("></").Append(tag).Append('>');
+            int down = shape.Row(End(cell.Row, cell.RowSpan)) - row, across = shape.Column(End(cell.Column, cell.ColumnSpan)) - at;
             to.Append('<').Append(tag);
-            if (cell.RowSpan > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{cell.RowSpan}\"");
-            if (cell.ColumnSpan > 1) to.Append(CultureInfo.InvariantCulture, $" colspan=\"{cell.ColumnSpan}\"");
+            if (shape.IsScattered) to.Append(" title=\"").Append(cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}")).Append('"');
+            if (down > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{down}\"");
+            if (across > 1) to.Append(CultureInfo.InvariantCulture, $" colspan=\"{across}\"");
             to.Append('>');
             Inline.Html(to, cell.Text, cell.Spans, styles);
             to.Append("</").Append(tag).Append('>');
+            if (!shape.IsScattered) for (var i = at; i < at + across; i++) free[i] = row + down;
+            column = Math.Max(column, at + across);
         }
         if (row >= 0) to.Append("</tr>");
         to.Append("\n</table>");
+
+        static int End(int from, int span) => (int)Math.Min(int.MaxValue, (long)from + Math.Max(1, span));
     }
 
     public static string Plain(IEnumerable<Block> blocks, bool pageHeadersAndFooters)

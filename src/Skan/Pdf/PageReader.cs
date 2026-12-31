@@ -30,6 +30,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
 
     private readonly Dictionary<Dict, PdfFont> _fonts = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<PdfStream, Func<int, string?>?> _programs = new(ReferenceEqualityComparer.Instance);
+    private readonly List<ContentLexer> _lexers = []; // one for each depth of forms
     private readonly Dictionary<PdfStream, ArraySegment<byte>> _formContents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<PdfStream> _open = new(ReferenceEqualityComparer.Instance);
     private readonly List<(double X, double Y, bool IsMove, bool IsCurve)> _path = [];
@@ -132,7 +133,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         if (IsHiddenLayer(form.Dict["OC"])) _hiddenDepth++;
         else if (!_open.Add(form)) return; // it draws itself
         _forms++;
-        context.Work(64); // two forms that each draw the next one twice make millions out of a few lines
+        context.Work(200); // two forms that each draw the next one twice make millions out of a few lines
         var (state, tm, line, floor) = (_s, _tm, _line, _savedCount);
         _s.Ctm = MatrixOf(form.Dict["Matrix"]) * _s.Ctm;
         if (!_formContents.TryGetValue(form, out var content))
@@ -152,7 +153,9 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
 
     private void Run(ArraySegment<byte> content, Dict resources)
     {
-        var lexer = new ContentLexer(content, context);
+        while (_lexers.Count <= _forms) _lexers.Add(new(context));
+        var lexer = _lexers[_forms];
+        lexer.Start(content);
         int saved = _savedCount, marks = _marks.Count;
         (double X, double Y) begin = default;
         double N(int fromEnd) => lexer.Number(fromEnd);

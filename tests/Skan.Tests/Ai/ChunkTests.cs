@@ -282,6 +282,7 @@ public partial class ChunkTests
             ("accents", [new Paragraph("a" + new string('\u0301', 1_000_000))]),
             ("wide", [new Table(2, 16_384, [.. Enumerable.Range(0, 32_768).Select(i => new TableCell(i / 16_384, i % 16_384, "x"))]) { HeaderRows = 1 }]),
             ("sparse", [new Table(2_000, 16_384, [.. Enumerable.Range(0, 4_000).Select(i => new TableCell(i / 2, i % 2 * 16_383, "x"))])]),
+            ("merged", [new Table(100_000, 2, [.. Enumerable.Range(0, 100_000).Select(i => new TableCell(i, 0, "x") { ColumnSpan = 2, RowSpan = i % 3 + 1 })])]),
             ("long name", [new Table(10_000, 1, [.. Enumerable.Range(0, 10_000).Select(i => new TableCell(i, 0, "x"))]) { Name = new string('n', 1_000_000) }]),
             ("long heading", [new Heading(new string('n', 1_000_000), 1), .. Enumerable.Range(0, 10_000).Select(i => new Paragraph("x"))]),
             ("header only", [new Table(50_000, 1, [.. Enumerable.Range(0, 50_000).Select(i => new TableCell(i, 0, "x"))]) { HeaderRows = 50_000 }]),

@@ -247,6 +247,13 @@ internal sealed class Growing(int expected, ReadContext context)
         return _bytes.AsSpan(Length);
     }
 
+    /// <summary>Room for so many bytes, which may hold anything.</summary>
+    public Span<byte> Free(int count)
+    {
+        Reserve(count);
+        return _bytes.AsSpan(Length, count);
+    }
+
     public void Advance(int count)
     {
         context.Unpacked(count);

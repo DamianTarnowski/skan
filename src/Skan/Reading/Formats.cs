@@ -1,15 +1,19 @@
 using System.Text;
+using Skan.Office;
 
 namespace Skan.Reading;
 
 /// <summary>Recognises what a file is, first by its contents, then, among kinds of plain text, by its name.</summary>
 internal static class Formats
 {
+    /// <summary>The sentence for an Office file that only a password opens.</summary>
+    public const string Encrypted = "The Office file is encrypted with a password; save it without one.";
+
     /// <summary>The format, or for a known relative that is not read a sentence that says what to do.</summary>
     public static (DocumentFormat? Format, string? Unsupported) Detect(ReadOnlyMemory<byte> data, string? fileName)
     {
         var d = data.Span;
-        if (d.StartsWith("PK"u8)) return Zip(d);
+        if (d.StartsWith("PK"u8)) return Zip(data);
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(d);
         if (d[..Math.Min(d.Length, 1024)].IndexOf("%PDF-"u8) >= 0) return (DocumentFormat.Pdf, null);
         if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
@@ -26,17 +30,41 @@ internal static class Formats
         return (DocumentFormat.Text, null);
     }
 
-    private static (DocumentFormat?, string?) Zip(ReadOnlySpan<byte> d)
+    private static (DocumentFormat?, string?) Zip(ReadOnlyMemory<byte> data)
     {
-        // The names of the parts are written in the central directory at the end; looking for them as bytes is enough to tell the formats apart.
-        var tail = d[Math.Max(0, d.Length - (1 << 20))..];
-        if (d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100) return (DocumentFormat.Odt, null);
-        if (d.IndexOf("mimetypeapplication/vnd.oasis.opendocument."u8) is >= 0 and < 100) return (null, "Of the OpenDocument files only text (.odt) is read; save it as .xlsx or .pptx.");
-        if (tail.IndexOf("word/"u8) >= 0) return (DocumentFormat.Docx, null);
-        if (tail.IndexOf("xl/workbook.bin"u8) >= 0) return (null, "The binary .xlsb is not read; save it as .xlsx.");
-        if (tail.IndexOf("xl/"u8) >= 0) return (DocumentFormat.Xlsx, null);
-        if (tail.IndexOf("ppt/"u8) >= 0) return (DocumentFormat.Pptx, null);
+        // The names of the parts tell the formats apart. Their contents would mislead: a presentation may carry whole workbooks.
+        HashSet<string> names;
+        try
+        {
+            var package = Package.Open(data, new(new(), new(), default));
+            if (package.Has("mimetype") && package.Bytes("mimetype") is { } kind)
+            {
+                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.text"u8)) return (DocumentFormat.Odt, null);
+                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only text (.odt) is read; save it as .xlsx or .pptx.");
+                if (kind.AsSpan().StartsWith("application/epub"u8)) return (null, "EPUB is not read.");
+            }
+            names = [.. package.Paths.Select(p => p.ToLowerInvariant())];
+        }
+        catch (ReadStopped)
+        {
+            // A damaged list of parts: what the bytes look like decides who gets to say what is wrong with the file.
+            return Damaged(data.Span);
+        }
+        if (names.Contains("word/document.xml")) return (DocumentFormat.Docx, null);
+        if (names.Contains("ppt/presentation.xml")) return (DocumentFormat.Pptx, null);
+        if (names.Contains("xl/workbook.xml")) return (DocumentFormat.Xlsx, null);
+        if (names.Contains("xl/workbook.bin")) return (null, "The binary .xlsb is not read; save it as .xlsx.");
+        // A main part may have any name, but its folder is the same in every file seen so far.
+        foreach (var (folder, format) in (ReadOnlySpan<(string, DocumentFormat)>)[("word/", DocumentFormat.Docx), ("ppt/", DocumentFormat.Pptx), ("xl/", DocumentFormat.Xlsx)])
+            if (names.Any(n => n.StartsWith(folder, StringComparison.Ordinal))) return (format, null);
         return (null, null);
+
+        static (DocumentFormat?, string?) Damaged(ReadOnlySpan<byte> d) =>
+            d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100 ? (DocumentFormat.Odt, null)
+            : d.IndexOf("word/"u8) >= 0 ? (DocumentFormat.Docx, null)
+            : d.IndexOf("ppt/"u8) >= 0 ? (DocumentFormat.Pptx, null)
+            : d.IndexOf("xl/"u8) >= 0 ? (DocumentFormat.Xlsx, null)
+            : (null, null);
     }
 
     private static (DocumentFormat?, string?) Compound(ReadOnlySpan<byte> d)
@@ -44,7 +72,7 @@ internal static class Formats
         static byte[] Wide(string name) => Encoding.Unicode.GetBytes(name);
         if (d.IndexOf(Wide("__properties_version1.0")) >= 0) return (DocumentFormat.Msg, null);
         if (d.IndexOf(Wide("WordDocument")) >= 0) return (DocumentFormat.Doc, null);
-        if (d.IndexOf(Wide("EncryptedPackage")) >= 0) return (null, "The Office file is encrypted with a password; save it without one.");
+        if (d.IndexOf(Wide("EncryptedPackage")) >= 0) return (null, Encrypted);
         if (d.IndexOf(Wide("Workbook")) >= 0 || d.IndexOf(Wide("Book")) >= 0) return (null, "The old .xls is not read; save it as .xlsx.");
         if (d.IndexOf(Wide("PowerPoint Document")) >= 0) return (null, "The old .ppt is not read; save it as .pptx.");
         return (null, null);

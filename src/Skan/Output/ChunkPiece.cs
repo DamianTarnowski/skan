@@ -47,12 +47,16 @@ internal sealed record ChunkPiece(int Block, int From, int To)
 internal sealed class TablePlan(Table table, int headerCells, int headerRows, int columns)
 {
     private readonly int _cells = headerCells;
+    private bool? _isMerged; // asked for once, because a plan is also made for each few rows that are counted
 
     public Table Table => table;
     public int Columns => columns;
 
+    /// <summary>Which rows and columns are written.</summary>
+    public TableShape Shape => field ??= new(table);
+
     /// <summary>Whether it has cells that take more than one place.</summary>
-    public bool IsMerged { get; } = table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1);
+    public bool IsMerged => (_isMerged ??= table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1)).Value;
 
     /// <summary>Whether the header, with the name of the table, is short enough to be repeated in each chunk.</summary>
     public bool Repeats { get; set; } = true;

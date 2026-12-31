@@ -62,6 +62,34 @@ public class OutputTests
         Assert.StartsWith("| Art. 109² &lt;b> |  |", table.ToMarkdown());
     }
 
+    [Fact]
+    public void Cells_that_are_not_there_leave_room_in_html()
+    {
+        // As a sheet gives it: nothing at B1 and B2, and A2 goes down over the row under it.
+        var table = new Table(4, 4, [new(0, 0, "a"), new(0, 2, "c"), new(1, 0, "tall") { RowSpan = 2 }, new(1, 1, "x"), new(1, 2, "y"), new(2, 2, "z"), new(3, 1, "wide") { ColumnSpan = 2 }]);
+        Assert.Equal("""
+            <table>
+            <tr><td>a</td><td></td><td>c</td></tr>
+            <tr><td rowspan="2">tall</td><td>x</td><td>y</td></tr>
+            <tr><td></td><td>z</td></tr>
+            <tr><td></td><td colspan="2">wide</td></tr>
+            </table>
+            """.ReplaceLineEndings("\n"), table.ToHtml());
+    }
+
+    [Fact]
+    public void Cells_far_apart_do_not_become_gigabytes_of_nothing()
+    {
+        // The corners of the largest sheet, a cell that covers all of it, and cells along a line across it.
+        var corners = new Table(1_048_576, 16_384, [new(0, 0, "first") { RowSpan = 1_048_576, ColumnSpan = 16_384 }, new(0, 16_383, "right"), new(1_048_575, 16_383, "last")]);
+        Assert.Equal("| first | right |\n|---|---|\n|  | last |", corners.ToMarkdown());
+        Assert.InRange(corners.ToHtml().Length, 50, 200);
+        var across = new Table(16_384, 16_384, [.. Enumerable.Range(0, 16_384).Select(i => new TableCell(i, i, $"{i}"))]);
+        Assert.StartsWith("- 1, 1: 0\n- 2, 2: 1\n", across.ToMarkdown());
+        Assert.All((string[])[across.ToMarkdown(), across.ToHtml(), across.ToCsv()], text => Assert.InRange(text.Length, 16_384, 1_000_000));
+        Assert.InRange(new Table(1_000_000, 16_384, [.. Enumerable.Range(0, 1_000_000).Select(i => new TableCell(i, 16_383, "x"))]).ToCsv().Length, 1_000_000, 4_000_000);
+    }
+
     [Theory]
     [InlineData("https://example.com/", "[x](https://example.com/)")]
     [InlineData("#part-2", "[x](#part-2)")]

@@ -134,7 +134,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var header = 0;
         while (header < cells.Count && cells[header].Row < rows) header++;
         var plan = new TablePlan(table, header, rows, cells.Max(c => c.Column) + 1);
-        var wide = plan.Columns > _limit; // the marks between the columns alone would not fit
+        var wide = plan.Shape.Columns > _limit; // the marks between the columns alone would not fit
         plan.HeaderTokens = wide ? int.MaxValue : Count(Written(new(index, header, header) { Table = plan }));
         if (plan.HeaderTokens > _limit / 2)
         {
@@ -152,7 +152,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             while (at < cells.Count)
             {
                 var end = at;
-                var row = plan.Columns * 2;
+                var row = plan.Shape.Columns * 2;
                 for (; end < cells.Count && cells[end].Row == cells[at].Row; end++) row += cells[end].Text.Length;
                 if (at > start && length + row > step) break;
                 (length, at) = (length + row, end);
@@ -193,7 +193,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var characters = 0L;
         for (var i = piece.From; i < piece.To; i++) characters += cells[i].Text.Length + 2;
         if (piece.Characters is { } part) characters = part.To - part.From;
-        var tokens = characters > LongestCounted || cells[piece.To - 1].Column - cells[piece.From].Column > _limit ? int.MaxValue : Count(Written(piece));
+        var tokens = characters > LongestCounted || piece.Table.Shape.Column(cells[piece.To - 1].Column) - piece.Table.Shape.Column(cells[piece.From].Column) > _limit ? int.MaxValue : Count(Written(piece));
         if (tokens <= _limit) { to.Add(piece with { Tokens = tokens }); return; }
         if (count > 1)
         {
@@ -217,9 +217,9 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     private string RowsWritten(ChunkPiece piece)
     {
         var table = piece.Table!.Table;
-        if (options.Markdown.Tables == TableStyle.Html || options.Markdown.Tables == TableStyle.HtmlWhenMerged && piece.Table.IsMerged) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false } });
+        if (piece.Table.Shape.IsScattered || options.Markdown.Tables == TableStyle.Html || options.Markdown.Tables == TableStyle.HtmlWhenMerged && piece.Table.IsMerged) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false } });
         var to = new StringBuilder();
-        for (var at = piece.From; at < piece.To; to.Append('\n')) at = MarkdownWriter.Row(to, table, at, table.Cells[at].Row, options.Markdown);
+        for (var at = piece.From; at < piece.To; to.Append('\n')) at = MarkdownWriter.Row(to, table, piece.Table.Shape, at, options.Markdown);
         return to.ToString();
     }
 
