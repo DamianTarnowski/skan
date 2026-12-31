@@ -51,6 +51,15 @@ public class SignedFileTests
     public void What_is_inside_has_a_name(string? outer, string inner) => Assert.Equal(inner, Strict.Read(Cms(Contract, true, [Person()]), new() { FileName = outer }).Attachments[0].Name);
 
     [Fact]
+    public void A_file_written_piece_by_piece_is_put_together()
+    {
+        // As openssl does with -stream: nothing says how long it is, and the content comes in pieces, here one in another.
+        byte[] identifier = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07];
+        byte[] data = [0x30, 0x80, .. identifier, 2, 0xA0, 0x80, 0x30, 0x80, 2, 1, 1, 0x31, 0, 0x30, 0x80, .. identifier, 1, 0xA0, 0x80, 0x24, 0x80, 4, 3, .. "Umo"u8, 0x24, 0x80, 4, 1, .. "w"u8, 0, 0, 4, 0, 4, 1, .. "a"u8, 0, 0, 0, 0, 0, 0, 0x31, 0, 0, 0, 0, 0, 0, 0];
+        Assert.Equal("Umowa", Encoding.UTF8.GetString(Open(data, "a.txt.p7m").Attachments[0].Data.Span));
+    }
+
+    [Fact]
     public void The_signer_is_found_among_all_the_certificates()
     {
         using var office = Authority();
