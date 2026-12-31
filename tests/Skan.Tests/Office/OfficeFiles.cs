@@ -70,13 +70,21 @@ internal static class OfficeFiles
 
     public static string A(string text, string properties = "", string run = "") => $"<a:p>{properties}<a:r><a:rPr>{run}</a:rPr><a:t>{text}</a:t></a:r></a:p>";
 
-    public static byte[] Odt(string body, string styles = "", params (string Name, string Text)[] more)
+    public static byte[] Odt(string body, string styles = "", params (string Name, string Text)[] more) => Open("text", body, styles, more);
+
+    /// <summary>A spreadsheet of OpenDocument with one table, given by its rows and columns.</summary>
+    public static byte[] Ods(string rows, string styles = "", params (string Name, string Text)[] more) => Open("spreadsheet", $"<table:table table:name=\"Data\">{rows}</table:table>", styles, more);
+
+    /// <summary>A document of OpenDocument: a text, a spreadsheet or a presentation.</summary>
+    public static byte[] Open(string kind, string body, string styles = "", params (string Name, string Text)[] more)
     {
         const string names = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" "
             + "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" "
+            + "xmlns:presentation=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\" xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" "
             + "xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"";
-        return Zip([("mimetype", "application/vnd.oasis.opendocument.text"),
-            ("content.xml", $"{Head}<office:document-content {names}><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"), .. more]);
+        return Zip([("mimetype", "application/vnd.oasis.opendocument." + kind),
+            ("content.xml", $"{Head}<office:document-content {names}><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:{kind}>{body}</office:{kind}></office:body></office:document-content>"),
+            .. more.Select(m => (m.Name, m.Text.Replace("NAMES", names)))]);
     }
 
     public static Document Read(byte[] file, ReadOptions? options = null)

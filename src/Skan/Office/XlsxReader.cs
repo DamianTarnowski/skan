@@ -8,11 +8,6 @@ namespace Skan.Office;
 /// <summary>Reads Excel workbooks (ECMA-376, SpreadsheetML): a sheet is a page, and its cells come as tables with the texts, numbers and formulas behind them.</summary>
 internal sealed class XlsxReader
 {
-    private const int LastColumn = 16_384, LastRow = 1_048_576, MostMerged = 100_000;
-
-    /// <summary>What a cell costs of the work a document may take: many times what its XML does, because it stays in memory.</summary>
-    private const int CellWork = 40;
-
     private readonly Package _package;
     private readonly ReadContext _context;
     private readonly Embedded _embedded;
@@ -178,45 +173,12 @@ internal sealed class XlsxReader
         return signs.ToString();
     }
 
-    /// <summary>The letters of a column, counted from 1.</summary>
-    public static string Letters(int column)
-    {
-        Span<char> letters = stackalloc char[8];
-        var at = letters.Length;
-        for (; column > 0 && at > 0; column = (column - 1) / 26) letters[--at] = (char)('A' + (column - 1) % 26);
-        return letters[at..].ToString();
-    }
-
-    /// <summary>Row and column of an address such as B7, counted from 1; 0 where it says none.</summary>
-    private static (int Row, int Column) Address(ReadOnlySpan<char> text)
-    {
-        int row = 0, column = 0, i = 0;
-        for (; i < text.Length && (char.IsAsciiLetter(text[i]) || text[i] == '$') && column <= LastColumn; i++) if (text[i] != '$') column = column * 26 + (text[i] | 32) - 'a' + 1;
-        for (; i < text.Length && (char.IsAsciiDigit(text[i]) || text[i] == '$') && row <= LastRow; i++) if (text[i] != '$') row = row * 10 + text[i] - '0';
-        return (row <= LastRow ? row : 0, column <= LastColumn ? column : 0);
-    }
-
-    private static SheetTables.Area? Area(string? text)
-    {
-        if (text is null) return null;
-        var colon = text.IndexOf(':');
-        var (top, left) = Address(colon < 0 ? text : text.AsSpan(0, colon));
-        var (bottom, right) = colon < 0 ? (top, left) : Address(text.AsSpan(colon + 1));
-        return top > 0 && left > 0 && bottom >= top && right >= left ? new(top, left, bottom, right) : null;
-    }
-
     /// <summary>One sheet of cells while it is being read.</summary>
     private sealed class Grid(XlsxReader book, SheetName sheet, int number, Dictionary<string, Relation> relations)
     {
         private readonly ReadContext _context = book._context;
-        private readonly List<SheetTables.Cell> _cells = [];
-        private readonly List<SheetTables.Area> _merged = [];
-        private readonly List<(SheetTables.Area Area, string Link)> _links = [];
+        private readonly SheetCells _cells = new(book._context, number);
         private readonly Dictionary<string, (string Formula, int Row, int Column)> _shared = [];
-        private readonly bool[] _hiddenColumns = new bool[LastColumn + 2];
-        private readonly StringBuilder _unseen = new();
-        private bool _sorted = true, _paintedByRules;
-        private int _frozen;
 
         public List<Block> Read(string path)
         {
@@ -230,35 +192,29 @@ internal sealed class XlsxReader
                         case "sheetViews":
                             for (var views = xml.Enter(); xml.Next(views);)
                                 for (var view = xml.Enter(); xml.Next(view);)
-                                    if (xml.Name == "pane" && xml["state"] is "frozen" or "frozenSplit") _frozen = xml.Int("ySplit") ?? 0;
+                                    if (xml.Name == "pane" && xml["state"] is "frozen" or "frozenSplit") _cells.Frozen = xml.Int("ySplit") ?? 0;
                             break;
                         case "cols": Columns(xml); break;
                         case "sheetData": Rows(xml); break;
                         case "mergeCells":
-                            for (var inner = xml.Enter(); xml.Next(inner);)
-                                if (Area(xml["ref"]) is { } area && (area.Bottom > area.Top || area.Right > area.Left))
-                                {
-                                    if (_merged.Count >= MostMerged) throw new ReadStopped(ReadRejection.TooLarge, $"A sheet has more than {MostMerged} merged cells.");
-                                    _merged.Add(area);
-                                }
+                            for (var inner = xml.Enter(); xml.Next(inner);) if (SheetCells.Area(xml["ref"]) is { } area) _cells.Merge(area);
                             break;
-                        case "conditionalFormatting" or "tableParts": _paintedByRules = true; break;
+                        case "conditionalFormatting" or "tableParts": _cells.PaintedByRules = true; break;
                         case "hyperlinks":
                             for (var inner = xml.Enter(); xml.Next(inner);)
-                                if (Area(xml["ref"]) is { } area && xml.Prefixed("id") is { } id && relations.TryGetValue(id, out var target) && target.External && Links.Safe(target.Target) is { } link) _links.Add((area, link));
+                                if (SheetCells.Area(xml["ref"]) is { } area && xml.Prefixed("id") is { } id && relations.TryGetValue(id, out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
                             break;
                         case "headerFooter":
                             for (var inner = xml.Enter(); xml.Next(inner);)
-                                if (xml.Name is "oddHeader" or "oddFooter" && xml.Value() is { } code && Printed(code) is { Length: > 0 } text)
+                                if (xml.Name is "oddHeader" or "oddFooter" && xml.Value() is { } code && SheetCells.Printed(code) is { Length: > 0 } text)
                                     around.Add(new Paragraph(text) { Page = number, Role = xml.Name == "oddHeader" ? BlockRole.PageHeader : BlockRole.PageFooter });
                             break;
                     }
             }
-            Judge();
             var blocks = new List<Block>();
             blocks.AddRange(around.Where(b => b.Role == BlockRole.PageHeader));
-            var headers = relations.Values.Where(r => r is { Type: "table", External: false }).Select(r => ListHeader(r.Target)).OfType<SheetTables.Area>().ToList();
-            blocks.AddRange(SheetTables.Make(_cells, _merged, headers, _frozen, sheet.Name, number, _context));
+            foreach (var relation in relations.Values) if (relation is { Type: "table", External: false } && ListHeader(relation.Target) is { } header) _cells.Header(header);
+            blocks.AddRange(_cells.Tables(sheet.Name));
             blocks.AddRange(around.Where(b => b.Role == BlockRole.PageFooter));
             return blocks;
         }
@@ -267,19 +223,14 @@ internal sealed class XlsxReader
         private SheetTables.Area? ListHeader(string path)
         {
             using var xml = book._package.Xml(path);
-            if (xml is null || !xml.Root() || Area(xml["ref"]) is not { } area || (xml.Int("headerRowCount") ?? 1) is not (> 0 and var rows)) return null;
+            if (xml is null || !xml.Root() || SheetCells.Area(xml["ref"]) is not { } area || (xml.Int("headerRowCount") ?? 1) is not (> 0 and var rows)) return null;
             return area with { Bottom = Math.Min(area.Bottom, area.Top + rows - 1) };
         }
 
         private void Columns(XmlPart xml)
         {
             for (var at = xml.Enter(); xml.Next(at);)
-            {
-                if (!xml.Is("hidden") && xml["width"] is not "0") continue;
-                int from = Math.Max(1, xml.Int("min") ?? 0), to = Math.Min(LastColumn, xml.Int("max") ?? 0);
-                for (var column = from; column <= to; column++) _hiddenColumns[column] = true;
-                _context.Work(Math.Max(0, to - from) / 64 + 1);
-            }
+                if (xml.Is("hidden") || xml["width"] is "0") _cells.HideColumns(xml.Int("min") ?? 0, xml.Int("max") ?? 0);
         }
 
         private void Rows(XmlPart xml)
@@ -289,36 +240,34 @@ internal sealed class XlsxReader
             {
                 if (xml.Name != "row") continue;
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
-                row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= LastRow ? said : row + 1;
-                if (row > LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
-                var unseen = hidden is "1" or "true" || height is "0";
+                row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= SheetCells.LastRow ? said : row + 1;
+                if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
+                if (hidden is "1" or "true" || height is "0") _cells.HideRow(row);
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
                 {
                     if (xml.Name != "c") continue;
                     var (reference, style, type) = xml.Three("r", "s", "t");
-                    var (ownRow, ownColumn) = reference is null ? default : Address(reference);
+                    var (ownRow, ownColumn) = reference is null ? default : SheetCells.Place(reference);
                     column = ownColumn > 0 ? ownColumn : column + 1;
-                    if (column > LastColumn) continue;
+                    if (column > SheetCells.LastColumn) continue;
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
-                    Cell(xml, ownRow > 0 ? ownRow : row, column, reference, style, type, unseen);
+                    Cell(xml, ownRow > 0 ? ownRow : row, column, reference, style, type);
                 }
             }
         }
 
-        private void Cell(XmlPart xml, int row, int column, string? address, string? styleIndex, string? type, bool hiddenRow)
+        private void Cell(XmlPart xml, int row, int column, string? address, string? styleIndex, string? type)
         {
-            _context.Work(CellWork);
             var style = book._styles[int.TryParse(styleIndex, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index : 0];
-            string? text = null, formula = null;
+            var cell = new CellValue { Address = address, IsShown = type is "b" or "e", IsEmptyText = type is "str" };
+            string? text = null;
             double? value = null;
-            var counted = false;
-            IReadOnlyList<TextSpan> spans = [];
             for (var at = xml.Enter(); xml.Next(at);)
                 switch (xml.Name)
                 {
-                    case "f": formula = Formula(xml, row, column); break;
-                    case "is": (text, spans) = Rich(xml, true); counted = true; break;
+                    case "f": cell.Formula = Formula(xml, row, column); break;
+                    case "is": (text, cell.Spans) = Rich(xml, true); cell.IsCounted = true; break;
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
@@ -326,7 +275,7 @@ internal sealed class XlsxReader
                         {
                             case "s":
                                 var strings = book.Strings();
-                                if (int.TryParse(written, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var shared) && shared >= 0 && shared < strings.Count) (text, spans) = strings[shared];
+                                if (int.TryParse(written, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var shared) && shared >= 0 && shared < strings.Count) (text, cell.Spans) = strings[shared];
                                 else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                                 break;
                             case "str" or "inlineStr" or "e":
@@ -342,27 +291,10 @@ internal sealed class XlsxReader
                         }
                         break;
                 }
-            var shown = value is { } v ? style.Format.Text(v, book._since1904) : text is null || style.Format.IsPlain ? text : type is "b" or "e" ? text : style.Format.Text(text);
             if (value is not null && type == "d" && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
-                shown = moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            if (string.IsNullOrEmpty(shown))
-            {
-                // A format may show nothing, as ;;; does. A zero left out this way is a habit of accountants and not worth a word.
-                if (value is not (null or 0) || !string.IsNullOrWhiteSpace(text)) _context.Hide(value is { } unseenValue ? NumberFormat.General(unseenValue) : text!, HiddenReason.Invisible, number);
-                if (value is not null || text is { Length: > 0 }) { if (!_context.KeepHidden) return; shown = value is { } kept ? NumberFormat.General(kept) : text; }
-                else if (formula is null || type is "str") return;
-                else
-                {
-                    shown = formula;
-                    _context.Warn(WarningKind.LeftOut, "Some formulas have no result in the file, because the program that wrote it did not calculate; the formula stands in its place.", number);
-                }
-            }
-            if (!counted) _context.Characters(shown!.Length);
-            if (!ReferenceEquals(shown, text)) spans = [];
-            if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
-            if (_cells.Count > 0 && _cells[^1] is var last && (last.Row > row || last.Row == row && last.Column >= column)) _sorted = false;
-            var unseen = hiddenRow || _hiddenColumns[column] ? HiddenReason.Marked : style.Look.Unseen(0xFFFFFF);
-            _cells.Add(new(row, column, shown!, spans, value, formula, address ?? Letters(column) + row.ToString(CultureInfo.InvariantCulture), unseen));
+                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
+            (cell.Text, cell.Number) = (text, value);
+            _cells.Add(row, column, cell, style, book._since1904);
         }
 
         private string? Formula(XmlPart xml, int row, int column)
@@ -384,103 +316,6 @@ internal sealed class XlsxReader
                 formula = XlsxFormula.Move(first.Formula, row - first.Row, column - first.Column);
             }
             return formula;
-        }
-
-        /// <summary>Puts the cells in order and takes out those people would not see.</summary>
-        private void Judge()
-        {
-            if (!_sorted)
-            {
-                // A cell written twice counts as it was written last.
-                var order = _cells.Index().OrderBy(c => c.Item.Row).ThenBy(c => c.Item.Column).ThenBy(c => c.Index).Select(c => c.Item).ToList();
-                _cells.Clear();
-                foreach (var cell in order)
-                    if (_cells.Count > 0 && _cells[^1].Row == cell.Row && _cells[^1].Column == cell.Column) _cells[^1] = cell; else _cells.Add(cell);
-            }
-            foreach (var (area, link) in _links) // most lead from one cell
-                for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
-                {
-                    _context.Work();
-                    if (_cells[i] is var cell && cell.Column >= area.Left && cell.Column <= area.Right) _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
-                }
-            var covered = Covered();
-            if (covered is null && !_cells.Exists(c => c.Unseen is not null)) return;
-            HiddenReason? reason = null;
-            int row = 0, kept = 0;
-            for (var i = 0; i < _cells.Count; i++)
-            {
-                var cell = _cells[i];
-                var why = covered is not null && covered[i] ? HiddenReason.Marked : cell.Unseen;
-                if (why == HiddenReason.SameColour && _paintedByRules) why = null; // a rule may give the cell another colour
-                if (why is not null)
-                {
-                    if (_unseen.Length > 0 && (why != reason || cell.Row > row + 1)) Flush();
-                    if (_unseen.Length > 0) _unseen.Append(cell.Row == row ? '\t' : '\n');
-                    _unseen.Append(cell.Text);
-                    (reason, row) = (why, cell.Row);
-                    if (!_context.KeepHidden) continue;
-                }
-                _cells[kept++] = cell;
-            }
-            _cells.RemoveRange(kept, _cells.Count - kept);
-            Flush();
-
-            void Flush()
-            {
-                if (_unseen.Length > 0) _context.Hide(_unseen.ToString(), reason!.Value, number);
-                _unseen.Clear();
-            }
-        }
-
-        private int First(int row, int column)
-        {
-            int low = 0, high = _cells.Count;
-            while (low < high)
-            {
-                var middle = (low + high) / 2;
-                if (_cells[middle].Row < row || _cells[middle].Row == row && _cells[middle].Column < column) low = middle + 1; else high = middle;
-            }
-            return low;
-        }
-
-        /// <summary>Which cells lie under a merged one; null when none does.</summary>
-        private bool[]? Covered()
-        {
-            bool[]? covered = null;
-            foreach (var area in _merged)
-                for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
-                {
-                    _context.Work();
-                    var cell = _cells[i];
-                    if (cell.Column > area.Right || cell.Column < area.Left)
-                    {
-                        // On to the next place the area reaches.
-                        i = First(cell.Column > area.Right ? cell.Row + 1 : cell.Row, area.Left) - 1;
-                        continue;
-                    }
-                    if (cell.Row != area.Top || cell.Column != area.Left) (covered ??= new bool[_cells.Count])[i] = true;
-                }
-            return covered;
-        }
-
-        /// <summary>The words of a header or a footer, without the codes for its three parts, letters, pages and dates.</summary>
-        private static string Printed(string code)
-        {
-            var text = new StringBuilder();
-            for (var i = 0; i < code.Length; i++)
-            {
-                if (code[i] != '&' || i + 1 >= code.Length) { text.Append(code[i]); continue; }
-                switch (code[++i])
-                {
-                    case '&': text.Append('&'); break;
-                    case 'L' or 'C' or 'R': if (text.Length > 0) text.Append('\t'); break;
-                    case '"': i = code.IndexOf('"', i + 1) is >= 0 and var end ? end : code.Length; break;
-                    case 'K': i += 6; break;
-                    case >= '0' and <= '9': while (i + 1 < code.Length && char.IsAsciiDigit(code[i + 1])) i++; break;
-                }
-            }
-            var words = text.ToString().Trim();
-            return words.Any(char.IsLetterOrDigit) ? words : "";
         }
     }
 }

@@ -24,7 +24,7 @@ internal static class XlsxFormula
                 if (!fixedColumn) column += columns;
                 if (!fixedRow) row += rows;
                 if (column < 1 || row < 1) to.Append("#REF!");
-                else to.Append(fixedColumn ? "$" : "").Append(XlsxReader.Letters(column)).Append(fixedRow ? "$" : "").Append(row);
+                else to.Append(fixedColumn ? "$" : "").Append(SheetCells.Letters(column)).Append(fixedRow ? "$" : "").Append(row);
                 i += length;
             }
             else if (IsWord(c)) while (i < formula.Length && IsWord(formula[i])) to.Append(formula[i++]);
