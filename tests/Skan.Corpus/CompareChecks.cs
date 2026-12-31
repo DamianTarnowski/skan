@@ -146,6 +146,24 @@ internal static class CompareChecks
         foreach (var (what, s) in sums) Console.WriteLine($"  {what,-12} planted {s.Planted,5}, found {s.Found,5}, missed {s.Missed,4}, exactly {s.Exact,5}, flagged {s.Flagged,5}");
     }
 
+    /// <summary>Writes pairs of versions with known changes, for a question to a language model: both as Markdown, the comparison, and what was changed where.</summary>
+    public static void Texts(string[] files, string output, string part, int every)
+    {
+        foreach (var file in files.Where(f => IsOf(part, f)))
+        {
+            if (Read(file) is not { Blocks.Count: > 10 } document) continue;
+            var name = Path.Combine(output, Path.GetFileNameWithoutExtension(file));
+            var (changed, planted) = Change(document, new Random(7), every);
+            File.WriteAllText(name + ".older.md", document.ToMarkdown(), new UTF8Encoding(false));
+            File.WriteAllText(name + ".newer.md", changed.ToMarkdown(), new UTF8Encoding(false));
+            File.WriteAllText(name + ".compared.md", DocumentComparison.Compare(document, changed).ToMarkdown(new() { MaxCharacters = 20_000 }), new UTF8Encoding(false));
+            File.WriteAllLines(name + ".planted.tsv", planted.Select(p => string.Join('\t', p.What, All(p.Before), All(p.After), Text(document, p.Block), Text(changed, p.New))), new UTF8Encoding(false));
+        }
+
+        static string All(string text) => text.ReplaceLineEndings(" ").Replace('\t', ' ');
+        static string Text(Document from, int block) => block >= from.Blocks.Count ? "" : All(from.Blocks[block] switch { TextBlock t => t.Text, Table t => string.Join(' ', t.Cells.Select(c => c.Text)), _ => "" });
+    }
+
     private static string Flat(string text) => (text.Length > 160 ? text[..160] + "…" : text).ReplaceLineEndings("⏎").Replace('\t', '|');
 
     private static string Bare(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c)));

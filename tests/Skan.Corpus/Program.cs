@@ -37,10 +37,10 @@ if (mode == "ai")
     AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
     return;
 }
-if (mode is "compare" or "same" or "two")
+if (mode is "compare" or "same" or "two" or "versions")
 {
     var part = Value("--part", "work");
-    if (mode == "compare") CompareChecks.Plant(files, output, part, args.Contains("--cross"), int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
+    if (mode == "versions") CompareChecks.Texts(files, output, part, int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "compare") CompareChecks.Plant(files, output, part, args.Contains("--cross"), int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
     return;
 }
 if (mode == "pages")
