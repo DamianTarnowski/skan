@@ -57,4 +57,7 @@ public sealed record DifferenceSide(string Text)
 
     /// <summary>The page it ends on.</summary>
     public int? LastPage { get; init; }
+
+    /// <summary>How the provision is cited in which it starts, such as "§ 5 ust. 2"; null when there is no text, and in a document that is not divided into provisions: <see cref="Document.Provisions"/>.</summary>
+    public string? Address { get; init; }
 }

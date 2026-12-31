@@ -13,6 +13,7 @@ namespace Skan.Tool
         public static async Task<int> RunAsync(string[] args)
         {
             if (args is ["mcp", .. var rest]) return await McpCommand.RunAsync(rest).ConfigureAwait(false);
+            if (args is ["compare", .. var two]) return await CompareCommand.RunAsync(two).ConfigureAwait(false);
             using var output = new Output();
             switch (Arguments.Parse(args))
             {

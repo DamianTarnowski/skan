@@ -67,6 +67,26 @@ if (scans.Length > 0 && PdfPages.Take(bytes, scans) is PagesResult.Done small)
 
 Words with places become headings, lists and tables, as in a PDF with text; with `Text` alone there are paragraphs. The old `.ppt` and the binary `.xlsb` are turned away with a sentence that says what to do.
 
+## For contracts, laws and invoices
+
+```csharp
+var draft = await Read("draft.docx");                                     // yours: Document.ReadFileAsync and what to do with a refusal
+var signed = await Read("signed.pdf");
+
+foreach (var d in DocumentComparison.Compare(draft, signed).Differences.Where(d => d.NumbersDiffer))
+    Console.WriteLine($"{d.After.Address}, page {d.After.Page}: {d.Before.Text} became {d.After.Text}");   // § 5 ust. 2, page 4: 10 became 14
+
+var clause = signed.Provisions().Find("§ 5 ust. 2").FirstOrDefault();     // its text, page and rectangles
+var amounts = signed.LocateNumber(1234.5m);                               // "1 234,50 zł", "$1,234.50"
+foreach (var change in draft.Changes)
+    Console.WriteLine($"{change.Date}: {change.Author} {change.Kind} \"{change.Text}\"");
+```
+
+- `DocumentComparison.Compare` tells two versions apart, also a Word file and the PDF that came back: what was added, removed, changed and moved, where on both sides, and in which of them a number or a date is another. Line ends, hyphens and quotation marks do not count. [docs/compare.md](https://github.com/DamianTarnowski/skan/blob/main/docs/compare.md)
+- `Provisions` finds the articles, sections, paragraphs and points of acts and contracts in Polish, English and German with the address each is cited by. `Find("art. 7 ust. 2 pkt 3")` looks one up, `At` tells where a quotation stands, and a chunk of a search index carries its address.
+- `Changes` and `Comments` hold what was tracked in Word, OpenDocument and RTF: who, when, what and where.
+- Any XML, such as an electronic invoice or a tax ledger, is read as lines and tables with the names of its elements, and the files written into it are attachments.
+
 ## For AI
 
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
@@ -77,7 +97,7 @@ Words with places become headings, lists and tables, as in a PDF with text; with
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
 - **Skan.Tool** is a command line tool and an MCP server: `dnx --prerelease Skan.Tool report.pdf`, or `dnx -y --prerelease Skan.Tool mcp --root folder` for an assistant.
 - **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
-- **Skan.Extensions.AI** gives a language model tools for your documents with `Microsoft.Extensions.AI`: to read, to cite with the page, to check amounts and dates before it states them, to read tables as records and to see tracked changes.
+- **Skan.Extensions.AI** gives a language model tools for your documents with `Microsoft.Extensions.AI`: to read, to cite with the page, to check amounts and dates before it states them, to read tables as records, to see tracked changes and to compare two versions.
 - [skills/skan](https://github.com/DamianTarnowski/skan/blob/main/skills/skan/SKILL.md) teaches a coding agent how to use the library.
 
 ## How good it is

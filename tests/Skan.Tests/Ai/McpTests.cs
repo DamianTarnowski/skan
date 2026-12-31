@@ -73,7 +73,7 @@ public sealed class McpTests : IDisposable
         Assert.Equal("2026-07-28", discovered.GetProperty("supportedVersions")[0].GetString());
         Assert.Equal("skan", discovered.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         var listed = (await AskAsync($$$$"""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{ {{{{Meta}}}} }}""")).GetProperty("result");
-        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
+        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "compare_documents", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
         Assert.True(listed.GetProperty("ttlMs").GetInt64() > 0);
         Assert.Equal("public", listed.GetProperty("cacheScope").GetString());
         var other = await AskAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}""");
@@ -315,6 +315,14 @@ public sealed class McpTests : IDisposable
         Assert.Equal(("Anna Nowak", "Termin zapłaty wynosi 14 dni."), (change.GetProperty("author").GetString(), change.GetProperty("where").GetString()));
         Assert.Contains("2 tracked changes that nobody has accepted", TextOf(await CallAsync("read_document", """{"path":"umowa.docx"}""")));
         Assert.Equal(2, (await DataAsync("document_info", """{"path":"umowa.docx"}""")).GetProperty("trackedChanges").GetInt32());
+
+        _folder.Add("docs/nowa.html", "<p>Termin zapłaty wynosi 21 dni.</p>"u8.ToArray());
+        var compared = TextOf(await CallAsync("compare_documents", """{"older":"umowa.docx","newer":"nowa.html"}"""));
+        Assert.Contains("wynosi <del>14</del><ins>21</ins> dni", compared);
+        Assert.Contains("The older document holds tracked changes", compared);
+        var wrong = await CallAsync("compare_documents", """{"older":"umowa.docx","newer":"no.html"}""");
+        Assert.True(wrong.GetProperty("isError").GetBoolean());
+        Assert.StartsWith("The newer document: ", TextOf(wrong));
     }
 
     private static string[] Kinds(JsonElement result) => [.. result.GetProperty("content").EnumerateArray().Select(c => c.GetProperty("type").GetString() is "image" ? c.GetProperty("mimeType").GetString()! : "text")];

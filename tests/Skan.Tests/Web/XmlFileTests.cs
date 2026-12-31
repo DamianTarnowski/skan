@@ -72,6 +72,14 @@ public class XmlFileTests
     [InlineData("<a><p>Some <b>bold</b> <i>words</i>, and more.</p></a>", "#a|Some bold words, and more.")]
     [InlineData("<a><c>See <see to='X'/> now.</c></a>", "#a|c: See (to: X) now.")]
     [InlineData("<a><c>As in <t2>x</t2><term>y</term><i>z</i><b>H</b><sub>2</sub><b>O</b></c></a>", "#a|c: As in x y zH2O")]
+    [InlineData("<a><c>Note<net>100</net><vat>23</vat></c></a>", "#a|c: Note 100 23")]
+    [InlineData("<a><c>w<b>or</b>d<br/>next</c></a>", "#a|c: word next")]
+    [InlineData("<a>Draft<s><n>Acme</n><k>1</k></s><r><n>Beta</n><k>2</k></r></a>", "#a|Draft|s/n: Acme|s/k: 1|r/n: Beta|r/k: 2")] // a stray word does not turn records into a paragraph
+    [InlineData("<a><b><p>100.00</p><p/></b><b><p>200.00</p></b></a>", "#a|#b|[0,0=p 1,0=100.00 2,0=200.00]")]
+    [InlineData("<a><b><n>x</n></b><b/><b><n>y</n></b></a>", "#a|#b|[0,0=n 1,0=x 3,0=y]")]
+    [InlineData("<a><b c='1'>10</b><b c='2'><b>20</b></b></a>", "#a|b: 10 (c: 1)|b (2): (c: 2)|b (2)/b: 20")] // no two columns of one name
+    // Nobody could tell which rate belongs to which amount.
+    [InlineData("<a><b><n>1</n><t>0</t><t r='23'>230</t></b><b><n>2</n><t r='8'>16</t><t>0</t></b></a>", "#a|#b (1)|n: 1|#t|[0,0=t 0,1=@r 1,0=0 2,0=230 2,1=23]|#b (2)|n: 2|#t|[0,0=@r 0,1=t 1,0=8 1,1=16 2,1=0]")]
     [InlineData("<a z='1'><b/><c> </c><d>&#x141;&amp;&lt;</d></a>", "#a|z: 1|b:|c:|d: Ł&<")]
     [InlineData("<x:a xmlns:x='u'><x:b><![CDATA[1 < 2]]></x:b><!-- no --><?no no?></x:a>", "#a|b: 1 < 2")]
     [InlineData("<a>only text</a>", "a: only text")]
@@ -122,6 +130,26 @@ public class XmlFileTests
     }
 
     [Fact]
+    public void A_name_belongs_to_one_file_and_only_to_one_that_can_have_it()
+    {
+        var pdf = Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('x', 300)));
+        var key = Convert.ToBase64String([.. Enumerable.Range(0, 300).Select(i => (byte)(i * 7 | 128))]);
+        var titled = Read($"<?xml version='1.0'?><a><t>Title</t><d>{pdf}</d><n>first.pdf</n><d>{pdf}</d><n>second.pdf</n></a>");
+        Assert.Equal(["first.pdf", "second.pdf"], titled.Attachments.Select(a => a.Name));
+        var signed = Read($"<?xml version='1.0'?><a><n>decision.pdf</n><SignatureValue>{key}</SignatureValue><c>{pdf}</c></a>");
+        Assert.Equal("decision.pdf", Assert.Single(signed.Attachments).Name);
+        Assert.Contains("SignatureValue: [300 bytes]", signed.ToText());
+        Assert.Contains("c: [decision.pdf]", signed.ToText());
+    }
+
+    [Fact]
+    public void A_long_text_full_of_signs_is_no_element_with_too_many_attributes()
+    {
+        var document = Strict.Read(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes($"<?xml version='1.0' encoding='utf-16'?><a><b>{new string('н', 300_000)}</b><c>{new string('=', 300_000)}</c></a>")).ToArray(), new() { FileName = "a.xml" });
+        Assert.Equal(300_000, document.Blocks.OfType<ListItem>().First().Text.Count(c => c == 'н'));
+    }
+
+    [Fact]
     public void A_signature_is_said_to_be_there_and_not_shown()
     {
         var document = Read("<?xml version='1.0'?><a><b>1</b><ds:Signature xmlns:ds='http://www.w3.org/2000/09/xmldsig#'><ds:SignedInfo><ds:X>abc</ds:X></ds:SignedInfo></ds:Signature><c>2</c></a>");
@@ -156,6 +184,10 @@ public class XmlFileTests
     [InlineData("alternating")]
     [InlineData("entities")]
     [InlineData("nested groups")]
+    [InlineData("long name of the parent")]
+    [InlineData("many attributes of the parent")]
+    [InlineData("levels")]
+    [InlineData("one long attribute")]
     public void A_file_made_to_do_harm_does_none(string kind)
     {
         static string Many(int n, Func<int, string> one) { var to = new StringBuilder(); for (var i = 0; i < n; i++) to.Append(one(i)); return to.ToString(); }
@@ -165,6 +197,10 @@ public class XmlFileTests
             "deep" => Many(100_000, _ => "<a>") + "x" + Many(100_000, _ => "</a>"),
             "records" => $"<a>{Many(100_000, i => $"<b><c>{i}</c></b>")}<b>text<c/></b></a>",
             "columns" => $"<a>{Many(3_000, i => $"<b><c{i}>1</c{i}></b>")}</a>",
+            "long name of the parent" => $"<a n=' /{new string('x', 1_000_000)}... '>{Many(30_000, _ => $"<f>{new string('Q', 64)}</f>")}</a>",
+            "many attributes of the parent" => $"<a {Many(20_000, i => $"n{i}='x' ")}>{Many(30_000, _ => $"<f>{new string('Q', 64)}</f>")}</a>",
+            "levels" => Many(2_000_000, _ => "<a>"),
+            "one long attribute" => $"<a b='{new string('x', 60_000_000)}'/>",
             "names" => $"<{new string('n', 50_000)}>{Many(100, _ => $"<{new string('m', 5_000)}><x>1</x><x>2</x></{new string('m', 5_000)}>")}</{new string('n', 50_000)}>",
             "mixed" => $"<a>w{Many(200_000, _ => "<b>x</b> ")}</a>",
             "alternating" => $"<a>{Many(80_000, _ => "<b>1</b><c><d>2</d></c>")}</a>",

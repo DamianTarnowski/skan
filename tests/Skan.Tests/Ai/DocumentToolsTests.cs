@@ -44,6 +44,13 @@ public class DocumentToolsTests
         Assert.Contains("500 zł", await Ask(tools, "read_document", ("document", "aneks.html")));
         Assert.Contains("There are: umowa.html, aneks.html", await Ask(tools, "read_document", ("document", "inna.html")));
         Assert.Equal("document is missing.", await Ask(tools, "read_document"));
+
+        Assert.Equal("compare_documents", tools[^1].Name);
+        Assert.Equal(["older", "newer"], tools[^1].JsonSchema.GetProperty("required").EnumerateArray().Select(e => e.GetString()));
+        var compared = await Ask(tools, "compare_documents", ("older", "umowa.html"), ("newer", "aneks.html"));
+        Assert.Contains("**number**", compared);
+        Assert.Contains("<ins>500</ins>", compared);
+        Assert.Contains("There are: umowa.html, aneks.html", await Ask(tools, "compare_documents", ("older", "umowa.html"), ("newer", "inna.html")));
     }
 
     private static Document With(params Block[] blocks) => new() { Format = DocumentFormat.Docx, Blocks = blocks };

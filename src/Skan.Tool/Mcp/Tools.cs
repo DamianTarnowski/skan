@@ -7,7 +7,7 @@ namespace Skan.Tool.Mcp;
 /// <summary>The tools of the server. Their descriptions are written for a model that has never heard of Skan.</summary>
 internal sealed class Tools(Folders folders)
 {
-    private const string Attachments = "list_attachments";
+    private const string Attachments = "list_attachments", Older = "older", Newer = "newer";
 
     private static readonly ToolParameter Path = new("path", "string", "Path of the file, absolute or relative to the folder of the server.", Required: true);
     private static readonly ToolParameter Inside = new("attachment", "string", "To open a file inside the document instead: its number from list_attachments, such as \"2\", or \"2/1\" for an attachment of an attachment.");
@@ -19,6 +19,16 @@ internal sealed class Tools(Folders folders)
         new(Attachments, "List attachments",
             "Lists the files inside a mail or a PDF with their numbers, names, types and sizes. Read one by passing its number as \"attachment\" to read_document.",
             [Path, Inside, Password]),
+        Answers.Comparison with
+        {
+            Parameters =
+            [
+                new(Older, "string", "Path of the older document.", Required: true), new(Newer, "string", "Path of the newer document.", Required: true), .. Answers.Comparison.Parameters,
+                new(Older + "_attachment", "string", "To take a file inside the older document instead: its number from list_attachments."),
+                new(Newer + "_attachment", "string", "The same for the newer one."),
+                new("password", "string", "Password of the encrypted files, when the user gave one."),
+            ],
+        },
         new(ScannedPages.Name, "Look at scanned pages",
             "Shows the pages of a PDF that are only pictures, so that you can read a scan yourself: read_document has no text for them. Without a page range it starts at the first such page. "
             + "One answer holds a few pages; it says which were left out and how to ask for them.",
@@ -61,6 +71,7 @@ internal sealed class Tools(Folders folders)
     public async Task<ToolResult> CallAsync(string name, JsonElement arguments, CancellationToken cancel)
     {
         if (ToolValues.Read(arguments, All.First(t => t.Name == name).Parameters, out var values) is { } wrong) return ToolResult.Problem(wrong);
+        if (name == Answers.Comparison.Name) return await CompareAsync(values, cancel).ConfigureAwait(false);
         var (document, problem) = await _library.ReadAsync(values.Text("path")!, values.Text("attachment"), values.Text("password"), cancel).ConfigureAwait(false);
         if (document is null) return ToolResult.Problem(problem!);
         cancel.ThrowIfCancellationRequested();
@@ -71,6 +82,19 @@ internal sealed class Tools(Folders folders)
             Attachments => ListAttachments(document),
             _ => _answers.Give(name, document, values),
         };
+    }
+
+    private async Task<ToolResult> CompareAsync(ToolValues values, CancellationToken cancel)
+    {
+        var both = new Document[2];
+        for (var i = 0; i < 2; i++)
+        {
+            var which = i == 0 ? Older : Newer;
+            var (document, problem) = await _library.ReadAsync(values.Text(which)!, values.Text(which + "_attachment"), values.Text("password"), cancel).ConfigureAwait(false);
+            if (document is null) return ToolResult.Problem($"The {which} document: {problem}");
+            both[i] = document;
+        }
+        return Answers.Compared(both[0], both[1], values, cancel);
     }
 
     private static ToolResult ListAttachments(Document document) => ToolResult.Of(to =>

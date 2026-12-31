@@ -20,7 +20,9 @@ internal sealed class XmlNode(string name, XmlNode? parent)
     public string Text { get; set; } = "";
 
     /// <summary>Whether words stand between its elements, as in a paragraph with a word in bold.</summary>
-    public bool IsMixed { get; private set; }
+    public bool IsMixed => _hasWords && !_hasParts;
+
+    private bool _hasWords, _hasParts;
 
     /// <summary>Whether there is a space or a line end between it and what comes next.</summary>
     public bool HasSpace { get; private set; }
@@ -35,6 +37,12 @@ internal sealed class XmlNode(string name, XmlNode? parent)
         _last = child;
     }
 
+    /// <summary>To be called when it ends. One that holds several elements and no words of its own is more than a word set in another way, and what stands around it is then no paragraph.</summary>
+    public void Close()
+    {
+        if (!_hasWords && First is not null && First != _last) Parent?._hasParts = true;
+    }
+
     /// <summary>Takes the text that was read since the last element in it began or ended.</summary>
     public void Take(StringBuilder text, bool isEnd)
     {
@@ -42,7 +50,7 @@ internal sealed class XmlNode(string name, XmlNode? parent)
         if (isEnd && _last is null) Text = text.ToString();
         else if (!Blank(text))
         {
-            IsMixed = true;
+            _hasWords = true;
             Add(new("", this) { Text = text.ToString() });
         }
         else _last?.HasSpace = true;
@@ -78,6 +86,7 @@ internal static class XmlTree
                 context.Work();
                 source.Step();
                 if (!xml.Read()) break;
+                if (xml.Depth > XmlSource.MostDepth) throw new ReadStopped(ReadRejection.TooLarge, $"Elements of the document are nested deeper than {XmlSource.MostDepth} levels.");
                 if (xml.Depth > skipped) continue;
                 var isOver = xml.Depth == skipped && xml.NodeType == XmlNodeType.EndElement;
                 skipped = int.MaxValue;
@@ -100,6 +109,7 @@ internal static class XmlTree
                         break;
                     case XmlNodeType.EndElement when open is not null:
                         open.Take(text, true);
+                        open.Close();
                         open = open.Parent;
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace when open is not null:

@@ -55,6 +55,28 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task Two_versions_are_compared()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Add("a.html", "<h1>Umowa</h1><p>§ 1. Najemca płaci czynsz w terminie 10 dni.</p><p>§ 2. Kaucja wynosi 1 200,00 zł.</p>"u8.ToArray());
+        folder.Add("b.txt", "Umowa\n\n§ 1. Najemca płaci czynsz w terminie 14 dni.\n\n§ 2. Kaucja wynosi 1200 zł.\n"u8.ToArray());
+        var changed = await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "b.txt");
+        Assert.Equal(1, changed.Code);
+        Assert.Contains("1 difference", changed.Output);
+        Assert.Contains("- [§ 1] **number** § 1. Najemca płaci czynsz w terminie <del>10</del><ins>14</ins> dni.", changed.Output);
+        Assert.Equal(0, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "a.html")).Code);
+        var json = await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "b.txt", "--json", "-o", "c.json");
+        Assert.Equal((1, ""), (json.Code, json.Output));
+        Assert.Contains("\"address\":\"§ 1\"", await File.ReadAllTextAsync(Path.Combine(folder.Path, "c.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html")).Code);
+        Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "no.txt")).Code);
+        Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "b.txt", "--max-characters", "x")).Code);
+        folder.Add("bad.docx", [1, 2, 3]);
+        Assert.Contains("The newer document", (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "bad.docx")).Error);
+        Assert.Contains("skan compare", (await ToolProcess.RunAsync(folder.Path, null, "compare", "--help")).Output);
+    }
+
+    [Fact]
     public async Task Older_mails_and_signatures_are_marked_or_left_out()
     {
         using var folder = new TemporaryFolder();

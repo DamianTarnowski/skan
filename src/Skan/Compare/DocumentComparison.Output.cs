@@ -8,7 +8,7 @@ namespace Skan;
 
 public sealed partial record DocumentComparison
 {
-    private const int JsonVersion = 1;
+    private const int JsonVersion = 1, LongestAddress = 200;
 
     /// <summary>The comparison as JSON for another program: every difference with its texts, places and pages. The shape is described in docs/compare.md.</summary>
     /// <param name="indented">Whether to write it in lines with indents, for people.</param>
@@ -45,6 +45,7 @@ public sealed partial record DocumentComparison
             {
                 to.WriteStartObject(name);
                 to.WriteString("text", side.Text);
+                if (side.Address is { } address) to.WriteString("address", address);
                 if (side.Page is { } page) to.WriteNumber("page", page);
                 if (side.LastPage is { } last && last != side.Page) to.WriteNumber("lastPage", last);
                 to.WriteStartArray("ranges");
@@ -173,6 +174,13 @@ public sealed partial record DocumentComparison
     {
         var line = new StringBuilder("- ");
         var (first, last) = (Differences[from], Differences[to - 1]);
+        if ((first.Before.Address ?? first.After.Address) is { } address)
+        {
+            line.Append('[');
+            Text(line, address, LongestAddress);
+            if (first.After.Address is { } other && other != address) { line.Append(" → "); Text(line, other, LongestAddress); }
+            line.Append("] ");
+        }
         if (Pages(first.Before, first.After) is { Length: > 0 } pages) line.Append(pages).Append(' ');
         if (Enumerable.Range(from, to - from).Any(i => Differences[i].NumbersDiffer)) line.Append("**number** ");
         if (first.Kind == DifferenceKind.Moved)

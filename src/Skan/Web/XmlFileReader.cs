@@ -11,7 +11,7 @@ namespace Skan.Web;
 /// </summary>
 internal sealed class XmlFileReader(ReadContext context)
 {
-    private const int MostColumns = 64, LongestCell = 400, MostLevels = 3, FewLines = 8;
+    private const int MostColumns = 64, LongestCell = 400, MostLevels = 3, FewLines = 8, NamesNear = 16;
 
     /// <summary>From how many letters a value may be a file in Base64, and from how many it is one for sure and not some long word or a sum of a file.</summary>
     private const int ShortestFile = 64, SurelyBinary = 200, ShortestLine = 48;
@@ -30,7 +30,7 @@ internal sealed class XmlFileReader(ReadContext context)
     {
         context.Work();
         if (node.IsLeaf) { Line(name, Shown(node), node.Attributes); return; }
-        if (node.IsMixed) { Line(name is "p" or "para" ? "" : name, Words(node), node.Attributes); return; }
+        if (node.IsMixed) { Line(name.Length == 0 || node.Name is "p" or "para" ? "" : name, Words(node), node.Attributes); return; }
         var heading = new Heading(name, Math.Min(level, 6));
         Add(heading);
         foreach (var (attribute, value) in node.Attributes) Line(attribute, value, []);
@@ -67,11 +67,13 @@ internal sealed class XmlFileReader(ReadContext context)
         for (var child = node.First; child is not null && lines <= FewLines; child = child.Next)
         {
             context.Work();
-            if (child.Next?.Name == child.Name && !(child.IsLeaf && child.Attributes.Length == 0)) return FewLines + 1; // records
+            if (child.Next is { } next && next.Name == child.Name && !(IsValue(child) && IsValue(next))) return FewLines + 1; // records
             lines += child.IsLeaf || child.IsMixed ? 1 : Lines(child, depth + 1);
         }
         return lines;
     }
+
+    private static bool IsValue(XmlNode node) => node.IsLeaf && node.Attributes.Length == 0;
 
     private void Small(XmlNode node, string path)
     {
@@ -143,10 +145,20 @@ internal sealed class XmlFileReader(ReadContext context)
         for (var child = node.First; child is not null; child = child.Next)
         {
             context.Work();
-            if (child.IsLeaf) to.Append(child.Name.Length > 0 ? Shown(child) : child.Text); else Collect(child, to);
+            // <b>H</b><sub>2</sub>O is one word, but <term>Variable</term><description>Name</description> and "Note<td>12</td>" are several.
+            if (child.Previous is { } before && !(IsLook(before) && IsLook(child)) && (before.Name.Length > 0 && child.Name.Length > 0 || AreLetters(to, child))) to.Append(' ');
+            if (child is { IsLeaf: true, Text.Length: 0, Attributes.Length: 0 }) to.Append(' '); // a line break, or something like it
+            else if (child.IsLeaf) to.Append(child.Name.Length > 0 ? Shown(child) : child.Text);
+            else Collect(child, to);
             Append(to, child.Attributes);
-            // Two elements side by side are two things, <term>Variable</term><description>Name</description>, unless their names are as short as those that only change how letters look: b, i, sub.
-            if (child.HasSpace || child.Next is { Name: { Length: > 0 } next } && child.Name.Length > 0 && Math.Max(child.Name.Length, next.Length) > 3) to.Append(' ');
+            if (child.HasSpace) to.Append(' ');
+        }
+
+        static bool IsLook(XmlNode node) => node.Name is "" or "b" or "i" or "u" or "s" or "em" or "strong" or "sub" or "sup" or "tt" or "span" or "hi" or "r" or "t";
+        static bool AreLetters(StringBuilder to, XmlNode next)
+        {
+            while (next.First is { } first) next = first;
+            return to.Length > 0 && char.IsLetterOrDigit(to[^1]) && next.Text.Length > 0 && char.IsLetterOrDigit(next.Text[0]);
         }
     }
 
@@ -159,6 +171,7 @@ internal sealed class XmlFileReader(ReadContext context)
         private readonly List<string> _names = [];
         private readonly List<int> _rows = []; // the last row in which each was seen
         private readonly List<int> _numbers = []; // the column, or -1 while nothing stood in it
+        private readonly HashSet<int> _described = []; // whose attributes have columns of their own
 
         public List<string> Headers { get; } = [];
 
@@ -171,6 +184,11 @@ internal sealed class XmlFileReader(ReadContext context)
             _numbers.Add(-1);
             return place;
         }
+
+        /// <summary>Whether a value may stand beside another in one cell: not when it has attributes, or nobody could tell which of them belongs to which.</summary>
+        public bool CanJoin(int place, bool isDescribed) => !isDescribed && !_described.Contains(place);
+
+        public void Describe(int place) => _described.Add(place);
 
         public bool IsNew(int place, int row) => _rows[place] != row && (_rows[place] = row) == row;
 
@@ -185,14 +203,17 @@ internal sealed class XmlFileReader(ReadContext context)
     /// <summary>The records as a table; null when they are too different from each other, or too rich.</summary>
     private Table? Rows(XmlNode first, int count)
     {
-        if (first.IsLeaf && first.Attributes.Length == 0) return null; // a list of values
+        if (IsValue(first) && IsValue(first.Next!)) return null; // a list of values
         var columns = new Columns();
         var cells = new List<TableCell>();
         var row = new SortedDictionary<int, string>();
         var number = 1;
+        bool? areLeaves = null;
         for (var node = first; number <= count; node = node.Next!, number++)
         {
             row.Clear();
+            if (node.IsLeaf && node.Attributes.Length == 0 && node.Text.AsSpan().IsWhiteSpace()) continue; // an empty record stays an empty row
+            if ((areLeaves ??= node.IsLeaf) != node.IsLeaf) return null;
             if (!Fill(node, -1, node.IsLeaf ? node.Name : "", 0)) return null;
             foreach (var (column, text) in row) cells.Add(new(number, column, text) { Number = Numbers.Read(text) });
         }
@@ -208,7 +229,8 @@ internal sealed class XmlFileReader(ReadContext context)
             if (node.IsMixed || depth > MostLevels || node.Name.Length == 0) return false;
             var place = columns.Place(parent, name);
             // A value that comes twice in a record can stand in one cell; what holds several values cannot.
-            if (!columns.IsNew(place, number) && !node.IsLeaf) return false;
+            if (!columns.IsNew(place, number) && !(node.IsLeaf && columns.CanJoin(place, node.Attributes.Length > 0))) return false;
+            if (node.Attributes.Length > 0) columns.Describe(place);
             var holder = depth == 0 && node.Attributes.Length > 0 ? columns.Place(-1, "") : place; // what a record says of itself needs no name in front
             foreach (var (attribute, value) in node.Attributes) if (!Put(columns.Place(holder, "@" + attribute), value)) return false;
             if (node.IsLeaf) return (node.Text.AsSpan().IsWhiteSpace() && node.Attributes.Length > 0) || Put(place, Shown(node));
@@ -221,9 +243,10 @@ internal sealed class XmlFileReader(ReadContext context)
             if (text.Length > LongestCell) return false;
             var column = columns.Number(place);
             if (column >= MostColumns) return false;
+            context.Held(40);
             var tidy = new StringBuilder();
             Append(tidy, text);
-            row[column] = row.TryGetValue(column, out var before) && before.Length > 0 ? $"{before}; {tidy}" : tidy.ToString();
+            row[column] = !row.TryGetValue(column, out var before) || before.Length == 0 ? tidy.ToString() : tidy.Length == 0 ? before : $"{before}; {tidy}";
             return row[column].Length <= LongestCell;
         }
     }
@@ -246,11 +269,12 @@ internal sealed class XmlFileReader(ReadContext context)
         var (name, isKnown) = FileName(node, data);
         if (name is null)
         {
-            if (text.Length < SurelyBinary) return text;
+            if (text.Length < SurelyBinary) return _files[node] = text;
             context.Warn(WarningKind.LeftOut, "Bytes that are written as text (Base64) and are no document were left out.");
             return _files[node] = $"[{data.Length} bytes]";
         }
-        if (!isKnown && text.Length < SurelyBinary) return text;
+        if (!isKnown && text.Length < SurelyBinary) return _files[node] = text;
+        context.Unpacked(data.Length);
         _attachments.Add(new(name, data));
         return _files[node] = $"[{name}]";
     }
@@ -267,39 +291,64 @@ internal sealed class XmlFileReader(ReadContext context)
         }
         var buffer = new byte[text.Length / 4 * 3 + 3];
         if (!Convert.TryFromBase64String(text, buffer, out var length) || length == 0) return null;
-        context.Unpacked(length);
         return buffer[..length];
     }
 
     private static readonly System.Buffers.SearchValues<char> Base64 = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \t\r\n");
 
+    private readonly HashSet<XmlNode> _named = []; // elements whose text was taken as the name of a file
+
     /// <summary>What the file is called, by a name that stands next to it, and whether its bytes say what it is.</summary>
     private (string? Name, bool IsKnown) FileName(XmlNode node, byte[] data)
     {
         var ending = Ending(data);
-        foreach (var (_, value) in node.Attributes) if (Called(value) is { } name) return (name, ending is not null);
+        if (Among(node) is { } own) return (own, ending is not null);
         // Of several files side by side each has its name in front of it, or each has it behind.
         var isBehind = node.Parent?.First?.Name == node.Name;
         if ((Beside(isBehind) ?? Beside(!isBehind)) is { } beside) return (beside, ending is not null);
-        foreach (var (_, value) in node.Parent?.Attributes ?? []) if (Called(value) is { } name) return (name, ending is not null);
+        if (node.Parent is { } parent && !_named.Contains(parent) && Among(parent) is { } outer)
+        {
+            _named.Add(parent);
+            return (outer, ending is not null);
+        }
         return (ending is null ? null : $"{node.Name}-{_attachments.Count + 1}{ending}", ending is not null);
+
+        string? Among(XmlNode one)
+        {
+            foreach (var (_, value) in one.Attributes.AsSpan(0, Math.Min(one.Attributes.Length, NamesNear))) if (Called(value) is { } name) return name;
+            return null;
+        }
 
         string? Beside(bool behind)
         {
             var next = behind ? node.Next : node.Previous;
-            for (var i = 0; i < 16 && next is not null && next.Name != node.Name; i++, next = behind ? next.Next : next.Previous)
-                if (next.IsLeaf && Called(next.Text) is { } name) return name;
+            for (var i = 0; i < NamesNear && next is not null && next.Name != node.Name; i++, next = behind ? next.Next : next.Previous)
+                if (next.IsLeaf && !_named.Contains(next) && Called(next.Text) is { } name)
+                {
+                    _named.Add(next);
+                    return name;
+                }
             return null;
+        }
+
+        // The value, when it looks like the name of a file that holds these bytes. A key or a signature that stands beside "decision.pdf" is not that PDF.
+        string? Called(string value)
+        {
+            context.Work();
+            if (value.Length is < 4 or > 1_000) return null;
+            value = value.Trim();
+            value = value[(value.AsSpan().LastIndexOfAny('/', '\\') + 1)..];
+            if (value.Length is < 4 or > 200 || value.AsSpan().ContainsAny("\r\n\t:*?\"<>|")) return null;
+            var called = Path.GetExtension(value).ToLowerInvariant();
+            return Endings.Contains(called) && (ending is not null || !Recognised.Contains(called)) ? value : null;
         }
     }
 
-    /// <summary>The value, when it looks like the name of a file.</summary>
-    private static string? Called(string value)
-    {
-        value = value.Trim();
-        value = value[(value.AsSpan().LastIndexOfAny('/', '\\') + 1)..];
-        return value.Length is > 3 and <= 200 && !value.AsSpan().ContainsAny("\r\n\t:*?\"<>|") && Endings.Contains(Path.GetExtension(value).ToLowerInvariant()) ? value : null;
-    }
+    /// <summary>Those whose files say what they are in their first bytes.</summary>
+    private static readonly HashSet<string> Recognised =
+    [
+        ".pdf", ".doc", ".docx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".ods", ".ppt", ".pptx", ".odp", ".epub", ".msg", ".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".zip", ".asice", ".asics", ".sce",
+    ];
 
     private static readonly HashSet<string> Endings =
     [

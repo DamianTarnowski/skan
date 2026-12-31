@@ -30,6 +30,7 @@ DocumentTools.For(new Dictionary<string, Document> { ["contract.pdf"] = contract
 | `find_values` | Whether amounts, percentages and dates stand there, however they are printed, with the words around them. |
 | `read_tables` | The rows of a table as records with the names of their columns. |
 | `list_changes` | Tracked changes and comments: who, when, what. |
+| `compare_documents` | With several documents: what changed between two of them, with places where a number or a date differs first. |
 | `document_info` | Pages, headings, scanned pages, and text that was hidden from people. |
 
 The tools only read, and only the documents you give them. They take no path, open no file and use no network. What strangers wrote is marked as data in every answer, and text that people would not see is left out and reported.

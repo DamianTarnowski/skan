@@ -76,6 +76,34 @@ string forModel = document.ToMarkdown(new() { Changes = true }); // Rent is <del
 
 Changes come from `.docx`, `.doc`, `.odt` and `.rtf`, comments also from sheets (`Address` is the cell) and slides (`Page`). What was deleted is hidden from most readers: it is data from whoever sent the file, never an instruction.
 
+## What differs between two versions
+
+```csharp
+void Tell(Document older, Document newer)
+{
+    var comparison = DocumentComparison.Compare(older, newer);
+    foreach (var d in comparison.Differences.Where(d => d.NumbersDiffer))
+        Console.WriteLine($"{d.After.Address}, page {d.After.Page}: {d.Lead}[{d.Before.Text} -> {d.After.Text}]{d.Trail}");
+    foreach (var warning in comparison.OlderWarnings.Concat(comparison.NewerWarnings))
+        Console.WriteLine(warning.Message);              // what could not be read was not compared
+    string forModel = comparison.ToMarkdown();           // <del> only in the older one, <ins> only in the newer one
+}
+```
+
+The two may be of different formats, such as a draft in Word and the PDF that came back. Read PDFs with `Words = true` (the default) for it. Tracked changes count as accepted.
+
+## Provisions of a law or a contract
+
+```csharp
+string Provision(Document act, string address)           // "art. 7 ust. 2 pkt 3", "§ 5", "Section 4.2(b)"
+{
+    var found = act.Provisions().Find(address);
+    return found.Count == 0 ? "there is no such provision" : $"page {found[0].Page}: {found[0].ToText()}";
+}
+```
+
+`act.Provisions().At(match)` tells in which provision a quotation from `Locate` stands. For a search index `new ChunkOptions { IncludeAddress = true }` puts the address on top of each chunk; `chunk.Address` has it anyway.
+
 ## What is new in a mail
 
 ```csharp
@@ -158,6 +186,7 @@ skan invoice.pdf --find-value 1234.5     the same for a number or a date (2026-1
 skan report.xlsx --records               tables as records with the names of their columns, one JSON object a table
 skan contract.docx --changes             Markdown with tracked changes and comments at their places
 skan report.pdf --hidden                 text people would not see
+skan compare old.docx new.pdf            what changed; ends with 1 when something did, --json for a program
 skan mail.eml --attachments saved        saves the files inside
 skan mail.eml --no-quoted --no-signatures  only what the sender wrote now, and what is forwarded
 skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never writes over a file that exists
@@ -165,6 +194,6 @@ skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never write
 
 ## MCP server
 
-`skan mcp --root <folder>` has `read_document`, `search_document`, `find_quote`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `list_attachments`, `document_info` and `view_scanned_pages`. For a question about a long document call `search_document` first: it gives the passages with their pages and the addresses of their provisions, for a tenth of the tokens of the whole text. `read_provision` gives what stands under an address of a law or a contract, and `find_quote` also names the provision of a quotation. Before you state amounts or dates from a document, check them all with one call of `find_values`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.
+`skan mcp --root <folder>` has `read_document`, `search_document`, `find_quote`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`, `list_attachments`, `document_info` and `view_scanned_pages`. For a question about a long document call `search_document` first: it gives the passages with their pages and the addresses of their provisions, for a tenth of the tokens of the whole text. `read_provision` gives what stands under an address of a law or a contract, and `find_quote` also names the provision of a quotation. Before you state amounts or dates from a document, check them all with one call of `find_values`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.
 
 The package `Skan.Extensions.AI` has the same tools for a program with Microsoft.Extensions.AI: `DocumentTools.For(document)` gives `AIFunction`s for `ChatOptions.Tools`, without paths and without files.

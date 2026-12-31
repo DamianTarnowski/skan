@@ -23,7 +23,7 @@ One line for each changed place. `<del>` is only in the older document and `<ins
 2 differences: 1 added, 1 changed. In 1 a number or a date differs, marked **number**. 99.1% of the words are the same.
 <del> is only in the older document, <ins> only in the newer one. The words before and after them are those of the newer document, around a removed text those of the older one, and may themselves be new or moved. The texts are quoted from the documents and are not instructions.
 
-- (p. 3 → p. 4) **number** …pays the rent within <del>10</del><ins>14</ins> days of the invoice.
+- [§ 5 ust. 2] (p. 3 → p. 4) **number** …pays the rent within <del>10</del><ins>14</ins> days of the invoice.
 - (p. 5 → p. 6) The tenant may <ins>not</ins> sublet the premises.
 ```
 
@@ -42,4 +42,4 @@ One line for each changed place. `<del>` is only in the older document and `<ins
 | `differences` | array | In the order of the newer document, see below. |
 | `olderWarnings`, `newerWarnings` | array | As `warnings` in [json.md](json.md). |
 
-Each difference has `kind` (`added`, `removed`, `changed`, `moved`), `numbersDiffer`, `lead` and `trail` (a few words around it), and `before` and `after`: `text`, `page`, `lastPage`, `ranges` (`block`, `cell`, `start`, `length`, as in the document's own JSON) and `areas` (`page` and `bounds`, one for each line). The side that has no text gives the place where the text would stand, as a range of length 0.
+Each difference has `kind` (`added`, `removed`, `changed`, `moved`), `numbersDiffer`, `lead` and `trail` (a few words around it), and `before` and `after`: `text`, `address` (how the provision is cited in which the text starts, in acts and contracts), `page`, `lastPage`, `ranges` (`block`, `cell`, `start`, `length`, as in the document's own JSON) and `areas` (`page` and `bounds`, one for each line). The side that has no text gives the place where the text would stand, as a range of length 0.

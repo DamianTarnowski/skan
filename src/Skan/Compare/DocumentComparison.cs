@@ -78,7 +78,7 @@ public sealed partial record DocumentComparison
             foreach (var edit in edits.Concat(moves.SelectMany(m => m.Inside))) other += Words(a, edit.A0, edit.A1) + Words(b, edit.B0, edit.B1);
             collector.Add(a, b, edits, moves);
         }
-        var differences = collector.Describe();
+        var differences = Addressed(collector.Describe(), older.Provisions(), newer.Provisions());
         return new()
         {
             Differences = differences, Omitted = collector.Omitted, OmittedInNumbers = collector.OmittedInNumbers, Kinds = collector.Kinds, IsRough = effort.IsOut, Renumbered = collector.Renumbered,
@@ -98,6 +98,14 @@ public sealed partial record DocumentComparison
                 var numbers = options.Exact ? null : new PageNumbers(document, wanted);
                 return list.Read(Once(wanted, numbers), numbers is null ? null : numbers.Without);
             }
+        }
+
+        static IReadOnlyList<Difference> Addressed(IReadOnlyList<Difference> differences, ProvisionTree before, ProvisionTree after)
+        {
+            return before.Count + after.Count == 0 ? differences : [.. differences.Select(d => d with { Before = With(d.Before, before), After = With(d.After, after) })];
+
+            static DifferenceSide With(DifferenceSide side, ProvisionTree tree) =>
+                side is { Text.Length: > 0, Ranges: [var first, ..] } && tree.Count > 0 && tree.At(first.Block, first.Start) is { } provision ? side with { Address = provision.IsQuoted ? provision.Path : provision.Address } : side;
         }
 
         static int Words(WordList list, int from, int to)
