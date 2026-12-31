@@ -58,6 +58,7 @@ internal sealed class SheetCells(ReadContext context, int number)
     private readonly HashSet<int> _hiddenRows = [];
     private readonly Dictionary<(int Row, int Column), (List<TextPart> Parts, XlsxStyles.Style Style)> _parts = [];
     private readonly StringBuilder _unseen = new();
+    private Dictionary<(int, int), object>? _exact; // apart from the cells, because hardly any has one
     private bool _sorted = true, _anyHiddenColumn, _anyUnseen;
 
     /// <summary>Whether rules of the sheet may give cells other colours than their own.</summary>
@@ -135,7 +136,8 @@ internal sealed class SheetCells(ReadContext context, int number)
         if (parts is not null) _parts[(row, column)] = (parts, style); else if (_parts.Count > 0) _parts.Remove((row, column));
         var unseen = style.Look.Unseen(0xFFFFFF);
         _anyUnseen |= unseen is not null;
-        _cells.Add(new(row, column, shown, spans, value, cell.Exact, formula, unseen));
+        _cells.Add(new(row, column, shown, spans, value, formula, unseen));
+        if (cell.Exact is not null) (_exact ??= [])[(row, column)] = cell.Exact;
     }
 
     /// <summary>The parts of a text where a format has put it, with what the format writes around it.</summary>
@@ -166,7 +168,7 @@ internal sealed class SheetCells(ReadContext context, int number)
     public IEnumerable<Table> Tables(string name)
     {
         Judge();
-        return SheetTables.Make(_cells, _merged, _headers, Frozen, name, number, context);
+        return SheetTables.Make(_cells, _merged, _headers, Frozen, _exact, name, number, context);
     }
 
     /// <summary>Puts the cells in order and takes out those people would not see.</summary>

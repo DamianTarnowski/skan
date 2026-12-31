@@ -12,7 +12,7 @@ internal static class SheetTables
 
     internal readonly record struct Area(int Top, int Left, int Bottom, int Right);
 
-    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, object? Exact, string? Formula, HiddenReason? Unseen);
+    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, string? Formula, HiddenReason? Unseen);
 
     /// <summary>Cells that follow one another.</summary>
     private readonly record struct Run(PieceList<Cell> Cells, int From, int Count)
@@ -20,13 +20,13 @@ internal static class SheetTables
         public ref Cell this[int index] => ref Cells[From + index];
     }
 
-    public static IEnumerable<Table> Make(PieceList<Cell> cells, List<Area> merged, List<Area> headers, int frozen, string name, int page, ReadContext context)
+    public static IEnumerable<Table> Make(PieceList<Cell> cells, List<Area> merged, List<Area> headers, int frozen, Dictionary<(int, int), object>? exact, string name, int page, ReadContext context)
     {
         var spans = new Dictionary<(int, int), Area>();
         foreach (var area in merged) spans.TryAdd((area.Top, area.Left), area);
         foreach (var band in Bands(new(cells, 0, cells.Count), spans, context))
             foreach (var part in Sides(band, spans, context))
-                yield return Make(part, spans, headers, frozen, name, page, context);
+                yield return Make(part, spans, headers, frozen, exact, name, page, context);
     }
 
     /// <summary>Parts cells at every gap of empty rows.</summary>
@@ -106,7 +106,7 @@ internal static class SheetTables
         return [.. sides.SelectMany(side => Bands(new(side, 0, side.Count), spans, context))];
     }
 
-    private static Table Make(Run cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page, ReadContext context)
+    private static Table Make(Run cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, Dictionary<(int, int), object>? exact, string name, int page, ReadContext context)
     {
         var rows = new List<int>();
         var known = new HashSet<int>();
@@ -125,7 +125,8 @@ internal static class SheetTables
             while (rows[row] != cell.Row) row++;
             if ((i & 0xFFF) == 0) cells.Cells.Leave(cells.From + i); // the tables are made in the order of the cells, and hold millions of them once more
             var column = columns.BinarySearch(cell.Column);
-            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Exact = cell.Exact, Formula = cell.Formula, Address = SheetCells.Address(cell.Row, cell.Column), Spans = cell.Spans, Page = null };
+            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Formula = cell.Formula, Address = SheetCells.Address(cell.Row, cell.Column), Spans = cell.Spans, Page = null };
+            if (exact is not null && exact.TryGetValue((cell.Row, cell.Column), out var whole)) one = one with { Exact = whole };
             if (spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var area)) one = one with { RowSpan = Upto(rows, area.Bottom) - row, ColumnSpan = Upto(columns, area.Right) - column };
             made.Add(one);
         }
