@@ -58,3 +58,16 @@ It does not recognise letters in pictures. A page that is only a scan says so (`
 - **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.
 - **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
 - [skills/skan](https://github.com/DamianTarnowski/skan/blob/main/skills/skan/SKILL.md) teaches a coding agent how to use the library.
+
+## How good it is
+
+We measure Skan against programs that owe us nothing, and write down the bad results as well: [docs/roadmap.md](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md).
+
+- In [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench), 200 pages of PDF, it comes out ahead of every other .NET library we tried and next to programs that look at the page with neural networks. On the half we did not tune it on, the best of those are ahead, mostly in tables.
+- 22 files made to do harm, with 1 GB of memory and 20 seconds each: all 22 end with a document or a refusal.
+
+What it does not do well yet: tables without lines whose cells hold several lines each, formulas in PDF, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
+
+## Status
+
+Preview: the API may still change before 1.0. What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/skan/blob/main/CHANGELOG.md). How to report a file that does harm is in [SECURITY.md](https://github.com/DamianTarnowski/skan/blob/main/SECURITY.md).
