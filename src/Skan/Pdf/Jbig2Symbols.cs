@@ -289,7 +289,7 @@ internal sealed partial class Jbig2Reader
                 if (more == Jbig2Number.End) break;
                 width += more;
                 together += width;
-                if (width is < 0 or > LongestSide || together > LongestSide * 64L || symbols.Count + widths.Count >= before + count) return null;
+                if (width is < 0 or > LongestSide || symbols.Count + widths.Count >= before + count) return null;
                 if (huffman && !built)
                 {
                     widths.Add((int)width);
@@ -341,7 +341,7 @@ internal sealed partial class Jbig2Reader
     /// <summary>The symbols of one height side by side in one picture (6.5.9), plain or packed as a fax.</summary>
     private bool ReadTogether(ref Jbig2Bits bits, Jbig2Table sizes, List<int> widths, long width, long height, List<Jbig2Picture> symbols)
     {
-        if (!sizes.Read(ref bits, out var size) || size < 0 || width > LongestSide || New(width, height) is not { } all) return false;
+        if (!sizes.Read(ref bits, out var size) || size < 0 || New(width, height) is not { } all) return false;
         bits.Align();
         var rest = bits.Rest;
         var packed = size > 0;

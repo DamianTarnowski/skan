@@ -38,6 +38,19 @@ internal ref struct Jbig2Arithmetic
         return state & 1;
     }
 
+    /// <summary>
+    /// Decides eight times at once when it is easy: the likelier answer is 0 and so likely that nothing has to be moved up in between.
+    /// Scans are mostly white paper, so this is what most of the time is saved with. False, with nothing done, when it is not easy.
+    /// </summary>
+    public bool EightZeros(byte state)
+    {
+        if ((state & 1) != 0) return false;
+        var eight = (ulong)(States[state] & 0xFFFF_0000) << 3;
+        if (_interval - 0x8000_0000 < eight || _interval - eight < _below) return false;
+        _interval -= (uint)eight;
+        return true;
+    }
+
     private int Exchange(ref byte state, uint entry, uint rest)
     {
         var unlikely = entry & 0xFFFF_0000;

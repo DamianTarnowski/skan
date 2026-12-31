@@ -27,8 +27,8 @@ internal static class Jbig2
 /// <summary>Reads the segments one after another and draws them on the page. A damaged segment is left out together with those that need it.</summary>
 internal sealed partial class Jbig2Reader
 {
-    /// <summary>More than any scanner gives; keeps every product of two sides and a few more far from overflowing.</summary>
-    public const int LongestSide = 1 << 20;
+    /// <summary>More than any scanner gives, and enough for a dictionary that keeps all its symbols side by side; products of two sides and a few more are far from overflowing.</summary>
+    public const int LongestSide = 1 << 24;
 
     private readonly ReadContext _context;
 
@@ -223,7 +223,7 @@ internal sealed partial class Jbig2Reader
 
     private void Draw(Jbig2Picture on, Jbig2Picture picture, long x, long y, Jbig2Operator how)
     {
-        _context.Work(1 + picture.Bytes.Length / 32);
+        _context.Work(1 + Math.Min(on.Stride, picture.Stride) * (long)Math.Min(on.Height, picture.Height) / 32);
         on.Draw(picture, x, y, how);
     }
 

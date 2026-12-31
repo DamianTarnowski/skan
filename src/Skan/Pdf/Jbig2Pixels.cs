@@ -40,6 +40,8 @@ internal static class Jbig2Pixels
         // After a step to the right each pixel is one bit higher; these are the bits that then hold a pixel of the same row, the others get a new one.
         var keep = (1 << t.Bits) - 1 & ~(1 | 1 << t.At1 | 1 << t.At2);
         ReadOnlySpan<byte> white = new byte[stride], above = white, before = white;
+        int at1 = 1 << t.At1, at2 = 1 << t.At2;
+        var plain = moved == 0 && skip is null;
         var same = 0;
         for (var y = 0; y < picture.Height; y++)
         {
@@ -51,25 +53,30 @@ internal static class Jbig2Pixels
             {
                 var near = t.At2 > 0 ? before : white;
                 var number = stride > 0 ? above[0] >> (8 - t.Ahead1) << t.At1 | near[0] >> (8 - t.Ahead2) << t.At2 : 0;
-                for (int i = 0, x = 0, bit = 0; i < stride; i++)
+                for (int i = 0, bit = 0; i < row.Length; i++)
                 {
-                    var one = above[i] << 8 | (i + 1 < stride ? above[i + 1] : 0);
-                    var two = near[i] << 8 | (i + 1 < stride ? near[i + 1] : 0);
-                    var end = Math.Min(8, width - x);
-                    var pixels = 0;
-                    for (var k = 0; k < end; k++, x++)
+                    var one = above[i] << 8 | (i + 1 < above.Length ? above[i + 1] : 0);
+                    var two = near[i] << 8 | (i + 1 < near.Length ? near[i + 1] : 0);
+                    if (plain && i * 8 + 8 <= width && (number << 1 & keep | bit | one | two) == 0 && coder.EightZeros(states[0]))
                     {
-                        number = number << 1 & keep | bit | (one >> (15 - k - t.Ahead1) & 1) << t.At1 | (two >> (15 - k - t.Ahead2) & 1) << t.At2;
-                        bit = 0;
-                        if (skip is null || skip[x, y] == 0)
+                        row[i] = 0;
+                        number = 0;
+                        continue;
+                    }
+                    var end = Math.Min(8, width - i * 8);
+                    var pixels = 0;
+                    // Now the pixel that comes in next lies 7 bits above the place it has in the number.
+                    one = one << t.At1 + t.Ahead1 >> 8;
+                    two = two << t.At2 + t.Ahead2 >> 8;
+                    for (var k = 0; k < end; k++)
+                    {
+                        number = number << 1 & keep | bit | one >> (7 - k) & at1 | two >> (7 - k) & at2;
+                        if (plain) bit = coder.Decide(ref states[number]);
+                        else if (skip is not null && skip[i * 8 + k, y] != 0) bit = 0;
+                        else
                         {
-                            var asked = number;
-                            if (moved != 0)
-                            {
-                                row[i] = (byte)(pixels << (8 - k)); // a moved pixel may lie in the byte that is being made
-                                asked = Move(picture, t, places, moved, number, x, y);
-                            }
-                            bit = coder.Decide(ref states[asked]);
+                            row[i] = (byte)(pixels << (8 - k)); // a moved pixel may lie in the byte that is being made
+                            bit = coder.Decide(ref states[Move(picture, t, places, moved, number, i * 8 + k, y)]);
                         }
                         pixels = pixels << 1 | bit;
                     }

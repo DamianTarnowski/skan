@@ -256,7 +256,7 @@ internal static class CcittFax
                 bits.Skip(code & 15);
                 run += code >> 4;
                 if (code >> 4 < 64) return run;
-                if (run > MostColumns) return Broken;
+                if (run > 1 << 24) return Broken;
             }
         }
     }
