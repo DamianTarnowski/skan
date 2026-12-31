@@ -113,7 +113,7 @@ Files from the tests of other programs (Apache POI and Tika, LibreOffice, MimeKi
 | 200 HTML | lxml | 0.985 | 1.0 |
 | 120 CSV | `csv` of Python | the same, field by field | |
 
-For RTF and EPUB the numbers are F1, because the other programs also leave out or repeat things: notes, text boxes, equations, letters of other code pages. Of the words that both judges of a file agree on, Skan has 99.84% in RTF and all but 3 of 3.4 million in EPUB.
+For RTF and EPUB the numbers are F1, because the other programs also leave out or repeat things: notes, text boxes, equations, letters of other code pages. Of the words that both judges of a file agree on, Skan has 99.84% in RTF and all but 3 of 3.4 million in EPUB. That was counted before formulas in books were written in one line (`x^2`, where Pandoc's text has the letters alone), which changed 3 of the 334.
 
 Cells of workbooks:
 
