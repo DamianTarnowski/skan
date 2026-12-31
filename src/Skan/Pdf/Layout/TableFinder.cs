@@ -344,6 +344,7 @@ internal sealed class TableFinder(ReadContext context)
         if (rows == 1 && (content.Values.Max(w => LineBuilder.Rows(w, context).Count) < 2 || _grounds.Where(g => g.Top > ys[0] + 5 && g.Bottom < ys[1] + 5 && g.Left > xs[0] - 5 && g.Right < xs[^1] + 5).Select(g => Math.Round(g.Top)).Distinct().Count() >= 2)) return null; // its rows are painted
         // The part of the grid each cell takes: from its corner as far right, then as far down, as it reaches.
         var cells = new List<GridCell>();
+        var levels = new List<(GridCell, List<LayoutWord>, List<LayoutWord>[])>();
         var taken = new bool[rows * columns];
         for (var i = 0; i < owner.Length; i++)
         {
@@ -356,8 +357,18 @@ internal sealed class TableFinder(ReadContext context)
             content.Remove(of, out var inside);
             var box = new Bounds(xs[c], ys[r], xs[c + w], ys[r + h]);
             if (w > 1 && inside is not null && Parted(inside, xs, c, w) is { } parts) for (var k = 0; k < w; k++) cells.Add(new(r, c + k, h, 1, parts[k], box with { Left = xs[c + k], Right = xs[c + k + 1] }));
+            else if (w > 1 && h == 1 && r < 4 && inside is not null && Levels(inside, xs, c, w) is var (above, under))
+            {
+                if (above.Count == 0) for (var k = 0; k < w; k++) cells.Add(new(r, c + k, h, 1, under[k], box with { Left = xs[c + k], Right = xs[c + k + 1] }));
+                else
+                {
+                    cells.Add(new(r, c, h, w, inside, box));
+                    levels.Add((cells[^1], above, under));
+                }
+            }
             else cells.Add(new(r, c, h, w, inside ?? [], box));
         }
+        cells = TwoLevels(cells, levels, xs, ref rows);
         cells = SplitRows(cells, ref rows);
         // A frame around a drawing has cells too, but hardly anything is in them.
         if (cells.Count(c => c.Words.Count > 0) is var full && (full < 3 || full < filled * cells.Count)) return null;
@@ -369,7 +380,6 @@ internal sealed class TableFinder(ReadContext context)
         return table;
     }
 
-    /// <summary>The texts of the columns in a row where the lines between the columns are missing: one row of words, a piece of it in each column.</summary>
     /// <summary>A first row that is nothing but "Table 3: ..." is no row. It stays among the words of the page.</summary>
     private static PlacedTable WithoutCaption(PlacedTable table)
     {
@@ -408,6 +418,7 @@ internal sealed class TableFinder(ReadContext context)
         return finer.Columns > table.Columns || isTall || finer.Rows >= 2 * table.Rows ? finer with { Bounds = table.Bounds } : null;
     }
 
+    /// <summary>The texts of the columns in a row where the lines between the columns are missing: one row of words, a piece of it in each column.</summary>
     private List<LayoutWord>[]? Parted(List<LayoutWord> words, List<double> xs, int first, int count)
     {
         if (words.Count < count || LineBuilder.Rows(words, context) is not [var row]) return null;
@@ -415,6 +426,51 @@ internal sealed class TableFinder(ReadContext context)
         if (pieces.Count != count) return null;
         for (var i = 0; i < count; i++) if (pieces[i].Left < xs[first + i] - 1 || pieces[i].Right > xs[first + i + 1] + 1) return null;
         return [.. pieces.Select(p => p.Words)];
+    }
+
+    /// <summary>A heading over several columns with the headings of these columns under it, and no line between: what stands over all of them, and what stands in each.</summary>
+    private (List<LayoutWord> Over, List<LayoutWord>[] Under)? Levels(List<LayoutWord> words, List<double> xs, int first, int count)
+    {
+        if (words.Count is < 2 or > 400 || count > 40 || LineBuilder.Rows(words, context) is not { Count: >= 2 and <= 8 } rows) return null;
+        var under = new List<LayoutWord>[count];
+        for (var i = 0; i < count; i++) under[i] = [];
+        double middle = (xs[first] + xs[first + count]) / 2, width = xs[first + count] - xs[first];
+        var k = rows.Count;
+        for (; k > 0; k--)
+        {
+            var pieces = Pieces(rows[k - 1], 0.6);
+            var places = pieces.ConvertAll(p => Enumerable.Range(0, count).FirstOrDefault(c => p.Left >= xs[first + c] - 1 && p.Right <= xs[first + c + 1] + 1, -1));
+            if (places.Contains(-1) || places.Distinct().Count() < places.Count) break;
+            // One text in the middle of all the columns stands over them, though it may be no wider than one.
+            if (pieces is [var only] && Array.TrueForAll(under, u => u.Count > 0) && Math.Abs((only.Left + only.Right) / 2 - middle) < 0.05 * width) break;
+            for (var i = 0; i < pieces.Count; i++) under[places[i]].InsertRange(0, pieces[i].Words);
+        }
+        return Array.TrueForAll(under, u => u.Count > 0) ? ([.. rows.Take(k).SelectMany(r => r)], under) : null;
+    }
+
+    /// <summary>Makes two rows of each of the first rows that has headings of two levels.</summary>
+    private static List<GridCell> TwoLevels(List<GridCell> cells, List<(GridCell Cell, List<LayoutWord> Over, List<LayoutWord>[] Under)> levels, List<double> xs, ref int rows)
+    {
+        foreach (var level in levels.GroupBy(l => l.Cell.Row).OrderByDescending(g => g.Key))
+        {
+            var r = level.Key;
+            var cut = level.Min(l => l.Under.Min(u => u.Min(w => w.Top)));
+            var output = new List<GridCell>();
+            foreach (var cell in cells)
+            {
+                if (cell.Row > r) output.Add(cell with { Row = cell.Row + 1 });
+                else if (cell.Row + cell.RowSpan <= r) output.Add(cell);
+                else if (level.FirstOrDefault(l => ReferenceEquals(l.Cell, cell)) is not { Cell: not null } parted) output.Add(cell with { RowSpan = cell.RowSpan + 1 });
+                else
+                {
+                    output.Add(cell with { Words = parted.Over, Bounds = cell.Bounds with { Bottom = cut } });
+                    for (var k = 0; k < parted.Under.Length; k++) output.Add(new(r + 1, cell.Column + k, 1, 1, parted.Under[k], new(xs[cell.Column + k], cut, xs[cell.Column + k + 1], cell.Bounds.Bottom)));
+                }
+            }
+            cells = output;
+            rows++;
+        }
+        return cells;
     }
 
     private sealed record GridCell(int Row, int Column, int RowSpan, int ColumnSpan, List<LayoutWord> Words, Bounds Bounds);
@@ -445,10 +501,11 @@ internal sealed class TableFinder(ReadContext context)
                     var tops = lines.Select(l => l.Min(w => w.Top)).ToList();
                     foreach (var cell in list)
                     {
+                        var number = cell.Words.Count > 0 ? of[cell.Words[0]] : -1;
                         for (var i = 0; i < lines.Count; i++)
                         {
                             double top = i == 0 ? cell.Bounds.Top : tops[i], bottom = i + 1 < lines.Count ? Math.Max(top, tops[i + 1]) : cell.Bounds.Bottom;
-                            var inside = lines[i].Where(w => cell.Words.Contains(w)).ToList();
+                            var inside = lines[i].FindAll(w => of[w] == number);
                             output.Add(cell with { Row = row.Key + added + i, Words = inside, Bounds = cell.Bounds with { Top = top, Bottom = bottom } });
                             context.Work(lines[i].Count);
                         }
