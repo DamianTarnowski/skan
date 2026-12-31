@@ -401,9 +401,10 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         }
     }
 
-    private static int Weight(Mark mark) => mark.Digits switch
+    /// <summary>How low it stands where nothing else tells. In Germany "(1)" is a paragraph and "1." lies in it.</summary>
+    private int Weight(Mark mark) => mark.Digits switch
     {
-        Digits.Number => mark.Around == Around.Bracket ? 2 : mark.Around == Around.Brackets ? 1 : 0,
+        Digits.Number => mark.Around == Around.Bracket ? 2 : mark.Around == Around.Brackets ? tongue == Tongue.German ? -1 : 1 : 0,
         Digits.Dotted => 0, Digits.Letter => 3, Digits.UpperLetter => 5, Digits.Dash => 6, _ => 4,
     };
 

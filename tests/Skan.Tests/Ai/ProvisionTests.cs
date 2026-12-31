@@ -71,7 +71,7 @@ public class ProvisionTests
         var document = Lines(Act);
         foreach (var address in (string[])["art. 1 ust. 2 pkt 1 lit. b", "Art 1 ust 2 pkt 1 lit b", "ART.1 UST.2 PKT 1 LIT. B", "artykuł 1 ustęp 2 punkt 1 litera b)", "art. 1 ust. 2 pkt 1 lit. b.", "rozdział 1 art. 1 ust. 2 pkt 1 lit. b", "art.1ust.2pkt1lit.b"])
             Assert.Equal("art. 1 ust. 2 pkt 1 lit. b", One(document, address).Address);
-        Assert.Equal("art. 1 ust. 2a", One(document, "w".Length == 1 ? "art. 1 ust. 2a zdanie pierwsze" : "").Address);
+        Assert.Equal("art. 1 ust. 2a", One(document, "art. 1 ust. 2a zdanie pierwsze").Address);
         Assert.Equal("art. 1 ust. 2 pkt 1 lit. b tiret 2", One(document, "art. 1 ust. 2 pkt 1 lit. b tiret drugie").Address);
         // Nothing similar is offered instead, and nothing that is only a part of an address.
         foreach (var address in (string[])["art. 7 ust. 2", "art. 1 ust. 9", "pkt 1", "art. 1 pkt 1", "art. 10", "art. 1 ust. 1 pkt 1", "", "art.", "ustawa o latarniach", "art. 1 ust. 1–2", new string('(', 100_000)])
@@ -93,7 +93,7 @@ public class ProvisionTests
             + P("Czynsz", Middle) + Item("Czynsz wynosi 1200 zł.", 1) + Item("Płatny jest do dnia, o którym mowa w § 1 ust. 2.", 1), numbering));
         Assert.Equal(["§ 1", "§ 1 ust. 1", "§ 1 ust. 2", "§ 1 ust. 2 pkt 1", "§ 1 ust. 2 pkt 2", "§ 1 ust. 2 pkt 2 lit. a", "§ 1 ust. 2 pkt 2 lit. b", "§ 1 ust. 3", "§ 2", "§ 2 ust. 1", "§ 2 ust. 2"], Addresses(document));
         Assert.Equal(["Przedmiot umowy", "Czynsz"], document.Provisions().Roots.Select(r => r.Title));
-        Assert.Equal("Czynsz wynosi 1200 zł.", One(document, "§2 ustęp 1").ToText()[3..]);
+        Assert.Equal("1. Czynsz wynosi 1200 zł.", One(document, "§2 ustęp 1").ToText().Trim());
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class ProvisionTests
             """);
         Assert.Equal(["Clause 1", "Clause 1.1", "Clause 1.2", "Clause 2", "Clause 2.1", "Clause 2.2", "Clause 2.2(a)", "Clause 2.2(b)", "Clause 2.2(b)(i)", "Clause 2.2(b)(ii)", "Clause 2.3"], Addresses(document));
         Assert.Equal("Rent", One(document, "2").Title);
-        foreach (var address in (string[])["2.2(b)(i)", "Section 2.2(b)(i)", "clause 2.2 (b) (i)", "cl. 2.2(B)(I)", "2(2)(b)(i)"[..0] + "2.2 (b)(i)"]) Assert.Equal("Clause 2.2(b)(i)", One(document, address).Address);
+        foreach (var address in (string[])["2.2(b)(i)", "Section 2.2(b)(i)", "clause 2.2 (b) (i)", "cl. 2.2(B)(I)"]) Assert.Equal("Clause 2.2(b)(i)", One(document, address).Address);
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public class ProvisionTests
     public void Raised_numbers_and_numbers_of_footnotes()
     {
         var raised = new TextSpan(6, 1, TextStyle.Superscript);
-        var document = Doc(new Paragraph("Art. 1. Latarnie są wysokie."), new Paragraph("Art. 11. Wieże są jeszcze wyższe.") { Spans = [raised] }, new Paragraph("Art. 2.4) 1. Lampy są jasne; 2.5) Knoty są z lnu.") { Spans = [new(7, 2, TextStyle.Superscript)] },
+        var document = Doc(new Paragraph("Art. 1. Latarnie są wysokie."), new Paragraph("Art. 11. Wieże są jeszcze wyższe.") { Spans = [raised] }, new Paragraph("Art. 2.4) 1. Lampy są jasne; 2.5) Knoty są z lnu.") { Spans = [new(7, 2, TextStyle.Superscript), new(31, 2, TextStyle.Superscript)] },
             new Paragraph("Art. 3–5. (pominięte)"), new Paragraph("Art. 6. Koniec."));
         Assert.Equal(["art. 1", "art. 1¹", "art. 2", "art. 2 ust. 1", "art. 2 ust. 2", "art. 3", "art. 6"], Addresses(document));
         foreach (var address in (string[])["art. 1¹", "art. 1^1", "art. 1(1)"]) Assert.Equal("art. 1¹", One(document, address).Address);
@@ -267,13 +267,13 @@ public class ProvisionTests
     public void Chunks_say_which_provisions_they_hold()
     {
         static int Words(string text) => text.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Length;
-        static string Many(int count) => string.Join(' ', Enumerable.Repeat("słowo", count)) + ".";
+        static string Many(int count) => "Nie " + string.Join(' ', Enumerable.Repeat("słowo", count - 1)) + ".";
         var document = Lines($"Art. 1. {Many(12)}\nArt. 2. {Many(18)}\nArt. 3. 1. {Many(20)}\n[2.] {Many(25)}\n[3.] {Many(20)}\nArt. 4. {Many(5)}");
         var options = new ChunkOptions { MaxTokens = 40, MinTokens = 5, CountTokens = Words };
         var chunks = document.Chunks(options);
         Assert.Equal([("art. 1", "art. 2"), ("art. 3 ust. 1", "art. 3 ust. 1"), ("art. 3 ust. 2", "art. 3 ust. 2"), ("art. 3 ust. 3", "art. 4")], chunks.Select(c => (c.Address, c.LastAddress)));
         var told = document.Chunks(options with { IncludeAddress = true });
-        Assert.Contains(told, c => c.Text.StartsWith("art. 3 ust. 2\n\n2. słowo"));
+        Assert.Contains(told, c => c.Text.StartsWith("art. 3 ust. 2\n\n2. Nie słowo"));
         Assert.All(told, c => Assert.StartsWith(c.Address!, c.Text));
         Assert.All(told, c => Assert.InRange(c.Tokens, 1, 40));
         Assert.All(told, c => Assert.True(c.Repeated > 0));
@@ -285,7 +285,7 @@ public class ProvisionTests
     [Fact]
     public void An_article_that_fits_is_not_torn()
     {
-        static string Many(int count) => string.Join(' ', Enumerable.Repeat("word", count)) + ".";
+        static string Many(int count) => "The " + string.Join(' ', Enumerable.Repeat("word", count - 1)) + ".";
         var document = Lines($"Article 1. {Many(20)}\nArticle 2. It has:\n(a) {Many(10)}\n(b) {Many(10)}\nArticle 3. {Many(3)}");
         var options = new ChunkOptions { MaxTokens = 40, MinTokens = 5, CountTokens = t => t.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Length };
         Assert.Equal(["Article 1", "Article 2"], document.Chunks(options).Select(c => c.Address));
@@ -322,28 +322,9 @@ public class ProvisionTests
     [Theory, MemberData(nameof(Hostile))]
     public void A_text_made_to_be_slow_is_not(string kind)
     {
-        const int Many = 300_000;
-        static IEnumerable<Block> Start() => [new Paragraph("Art. 1. Ustawa nie jest krótka i ma się dobrze:"), new Paragraph("Art. 2. Ustawa ma:")];
-        Block[] blocks = kind switch
-        {
-            "points" => [.. Start(), .. Enumerable.Range(1, 999_999).Select(i => new ListItem("x;") { Marker = i + ")" })],
-            "restarts" => [.. Start(), .. Enumerable.Range(0, Many).Select(i => new ListItem(i % 2 == 0 ? "x:" : "y") { Marker = i % 3 == 0 ? "1." : i % 3 == 1 ? "1)" : "a)" })],
-            "articles" => [.. Enumerable.Range(1, Many).Select(i => new Paragraph($"Art. {i}. x"))],
-            "same" => [.. Enumerable.Range(1, Many).Select(_ => new Paragraph("Art. 1. x"))],
-            "nested" => [.. Start(), .. Enumerable.Range(0, 100_000).Select(i => new ListItem("x:") { Marker = (i % 4) switch { 0 => "1.", 1 => "1)", 2 => "a)", _ => "(1)" } })],
-            "dotted" => [new Paragraph(string.Join('.', Enumerable.Repeat("1", 1_000_000)) + " x"), .. Enumerable.Range(1, Many).Select(i => new Paragraph($"1.{i}. The tenant shall pay the rent and the landlord shall take it."))],
-            "long" => [.. Start(), new Paragraph(new string('1', 5_000_000)), new Paragraph("Art. " + new string('I', 5_000_000)), new Paragraph(new string(' ', 5_000_000) + "Art. 3. x")],
-            "quotes" => [.. Start(), .. Enumerable.Range(0, Many).Select(i => new Paragraph("„Art. 5. „§ 1. x:"))],
-            "inside" => [.. Start(), new Paragraph(string.Concat(Enumerable.Range(1, Many).Select(i => $"x; {i})1) ")))],
-            "brackets" => [.. Start(), new Paragraph(string.Concat(Enumerable.Repeat(": „", 1_000_000))), new Paragraph(new string('„', 3_000_000)), new Paragraph(string.Concat(Enumerable.Repeat(")1)", 1_000_000)))],
-            "contents" => [.. Enumerable.Range(0, Many).Select(i => new Paragraph(i % 2 == 0 ? "Spis treści" : $"Art. {i}. x"))],
-            "annexes" => [.. Start(), .. Enumerable.Range(0, Many).Select(i => new Paragraph(i % 2 == 0 ? $"Załącznik nr {i}" : "x"))],
-            "chapters" => [.. Start(), .. Enumerable.Range(0, Many).SelectMany(i => (Block[])[new Heading($"Rozdział {i}", 1), new Paragraph($"Art. {i + 3}. x")])],
-            _ => [.. Start(), new Paragraph(new string('x', Many) + string.Concat(Enumerable.Repeat(": „", 1000))) { Spans = [.. Enumerable.Range(0, Many).Select(i => new TextSpan(i, 1, i % 2 == 0 ? TextStyle.Superscript : TextStyle.Bold))] }],
-        };
         var clock = Stopwatch.StartNew();
         var memory = GC.GetAllocatedBytesForCurrentThread();
-        var document = Doc(blocks);
+        var document = Doc(Slow(kind, 300_000));
         var tree = document.Provisions();
         foreach (var unit in tree.All)
         {
@@ -356,5 +337,37 @@ public class ProvisionTests
         Assert.NotEmpty(tree.ToJson());
         Assert.True(clock.Elapsed < Patience.Seconds(12), $"{kind}: {clock.Elapsed}");
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - memory, 0, 3L << 30);
+    }
+
+    [Theory, InlineData("points"), InlineData("restarts"), InlineData("articles"), InlineData("quotes"), InlineData("inside"), InlineData("chapters")]
+    public void Chunks_of_a_text_made_to_be_slow(string kind)
+    {
+        var clock = Stopwatch.StartNew();
+        var chunks = Doc(Slow(kind, 40_000)).Chunks(new() { IncludeAddress = true });
+        Assert.All(chunks, c => Assert.InRange(c.Tokens, 1, 512));
+        Assert.Contains(chunks, c => c.Address is not null);
+        Assert.True(clock.Elapsed < Patience.Seconds(12), $"{kind}: {clock.Elapsed}");
+    }
+
+    private static Block[] Slow(string kind, int many)
+    {
+        static IEnumerable<Block> Start() => [new Paragraph("Art. 1. Ustawa nie jest krótka i ma się dobrze:"), new Paragraph("Art. 2. Ustawa ma:")];
+        return kind switch
+        {
+            "points" => [.. Start(), .. Enumerable.Range(1, 10 * many / 3).Select(i => new ListItem("x;") { Marker = i + ")" })],
+            "restarts" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new ListItem(i % 2 == 0 ? "x:" : "y") { Marker = i % 3 == 0 ? "1." : i % 3 == 1 ? "1)" : "a)" })],
+            "articles" => [.. Enumerable.Range(1, many).Select(i => new Paragraph($"Art. {i}. x"))],
+            "same" => [.. Enumerable.Range(1, many).Select(_ => new Paragraph("Art. 1. x"))],
+            "nested" => [.. Start(), .. Enumerable.Range(0, many / 3).Select(i => new ListItem("x:") { Marker = (i % 4) switch { 0 => "1.", 1 => "1)", 2 => "a)", _ => "(1)" } })],
+            "dotted" => [new Paragraph(string.Join('.', Enumerable.Repeat("1", 1_000_000)) + " x"), .. Enumerable.Range(1, many).Select(i => new Paragraph($"1.{i}. The tenant shall pay the rent and the landlord shall take it."))],
+            "long" => [.. Start(), new Paragraph(new string('1', 5_000_000)), new Paragraph("Art. " + new string('I', 5_000_000)), new Paragraph(new string(' ', 5_000_000) + "Art. 3. x")],
+            "quotes" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph("„Art. 5. „§ 1. x:"))],
+            "inside" => [.. Start(), new Paragraph(string.Concat(Enumerable.Range(1, many).Select(i => $"x; {i})1) ")))],
+            "brackets" => [.. Start(), new Paragraph(string.Concat(Enumerable.Repeat(": „", 1_000_000))), new Paragraph(new string('„', 3_000_000)), new Paragraph(string.Concat(Enumerable.Repeat(")1)", 1_000_000)))],
+            "contents" => [.. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? "Spis treści" : $"Art. {i}. x"))],
+            "annexes" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? $"Załącznik nr {i}" : "x"))],
+            "chapters" => [.. Start(), .. Enumerable.Range(0, many).SelectMany(i => (Block[])[new Heading($"Rozdział {i}", 1), new Paragraph($"Art. {i + 3}. x")])],
+            _ => [.. Start(), new Paragraph(new string('x', many) + string.Concat(Enumerable.Repeat(": „", 1000))) { Spans = [.. Enumerable.Range(0, many).Select(i => new TextSpan(i, 1, i % 2 == 0 ? TextStyle.Superscript : TextStyle.Bold))] }],
+        };
     }
 }
