@@ -164,8 +164,8 @@ public class EmlTests
     [Fact]
     public void Spaces_at_the_end_of_a_line_stay_only_when_they_are_encoded()
     {
-        var mail = Read("Content-Type: application/x-a\nContent-Transfer-Encoding: quoted-printable\n\na=20 \nb \t\nc=09\n=0D\nd =\ne");
-        Assert.Equal("a \r\nb\r\nc\t\r\n\r\r\nd e", Encoding.ASCII.GetString(Assert.Single(mail.Attachments).Data.Span));
+        var mail = Read("Content-Type: application/x-a\nContent-Transfer-Encoding: quoted-printable\n\na=20 \nb \t\nc=09\n=0D\nd =\ne =\n\n");
+        Assert.Equal("a \r\nb\r\nc\t\r\n\r\r\nd e \r\n", Encoding.ASCII.GetString(Assert.Single(mail.Attachments).Data.Span));
         Assert.Equal("one two", Markdown("Content-Type: text/plain; format=flowed\nContent-Transfer-Encoding: quoted-printable\n\none=20\ntwo"));
     }
 
