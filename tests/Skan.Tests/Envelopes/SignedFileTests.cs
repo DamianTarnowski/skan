@@ -65,7 +65,7 @@ public class SignedFileTests
         using var office = Authority();
         var (first, second) = (Issued(office, "CN=Jan Dębowy", 1), Issued(office, "SN=Klonowa, G=Ewa", 2));
         var claims = Open(Cms(Contract, true, [first, second], others: [office])).Signatures;
-        Assert.Equal(["Jan Dębowy", "Ewa Klonowa"], claims.Select(c => c.ClaimedSigner));
+        Assert.Equal(["Ewa Klonowa", "Jan Dębowy"], claims.Select(c => c.ClaimedSigner!).Order(StringComparer.Ordinal)); // DER sorts them by their bytes
         Assert.All(claims, c => Assert.Equal("Centrum Zaufania Dąb", c.ClaimedIssuer));
     }
 
