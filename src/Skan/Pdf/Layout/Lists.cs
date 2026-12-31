@@ -38,7 +38,11 @@ internal static class Lists
         while (at < text.Length && at - from < 8 && char.IsAsciiDigit(text[at])) at++;
         if (at == from) return false;
         while (at < text.Length && at - from < 14 && (char.IsAsciiLetterLower(text[at]) || char.IsAsciiDigit(text[at]) || text[at] is '[' or ']')) at++;
-        return at + 1 < text.Length && text[at] == '.' && text[at + 1] == ' ';
+        if (at >= text.Length || text[at++] != '.') return false;
+        // The number of a note may stand right behind the full stop: "Art. 210.⁸⁵⁾ ".
+        for (from = at; at < text.Length && at - from < 3 && char.IsAsciiDigit(text[at]);) at++;
+        if (at > from && (at >= text.Length || text[at++] != ')')) return false;
+        return at < text.Length && text[at] == ' ';
     }
 
     /// <summary>"Chapter 3", "Rozdział IV Przepisy końcowe": the name of a part of a book or an act, then its number, then nothing or a title.</summary>

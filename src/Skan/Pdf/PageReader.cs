@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Skan.Reading;
 
 namespace Skan.Pdf;
@@ -514,9 +515,18 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         if (characters == glyphs.Length)
         {
             var i = 0;
-            foreach (var rune in text.EnumerateRunes()) glyphs[i++].Text = rune.IsBmp ? ((char)rune.Value).ToString() : rune.ToString();
+            var kept = 0;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var glyph = glyphs[i++];
+                if (IsSilent(rune)) continue;
+                glyph.Text = rune.IsBmp ? ((char)rune.Value).ToString() : rune.ToString();
+                glyphs[kept++] = glyph;
+            }
+            _page.Glyphs.RemoveRange(mark.From + kept, i - kept);
             return;
         }
+        if (text.EnumerateRunes().Any(IsSilent)) text = string.Concat(text.EnumerateRunes().Where(static r => !IsSilent(r)));
         var (first, last) = (glyphs[0], glyphs[^1]);
         _page.Glyphs.RemoveRange(mark.From, glyphs.Length);
         if (text.Length == 0) return;
@@ -538,6 +548,9 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             at = end + 1;
         }
     }
+
+    /// <summary>Signs for machines, such as the U+0007 that InDesign writes where the lines below are to begin.</summary>
+    private static bool IsSilent(Rune c) => Rune.IsControl(c) && !Rune.IsWhiteSpace(c);
 
     private void Show(ReadOnlySpan<byte> s)
     {

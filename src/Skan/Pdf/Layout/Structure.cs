@@ -100,8 +100,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     private void MarkRepeated(List<PageParts> pages)
     {
         var seen = new Dictionary<(string Text, int Place), HashSet<int>>();
-        // In large letters another number makes another text: "Chapter 1", "Chapter 2".
-        (string, int) Key(LayoutLine line, PageParts page) => (line.Size > 1.2 * _body ? line.Text : Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
+        var notes = Notes(pages);
+        // In large letters another number makes another text: "Chapter 1", "Chapter 2". So it does in notes, which in acts of law say much the same on page after page.
+        (string, int) Key(LayoutLine line, PageParts page) => (line.Size > 1.2 * _body || notes.Contains(line) ? line.Text : Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
         IEnumerable<(PageParts Page, LayoutLine Line)> Edges()
         {
             foreach (var page in pages)
@@ -126,6 +127,25 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (isRepeated || isNumber || line.Size <= 1.15 * _body && IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
         }
         Watermarks(pages);
+    }
+
+    /// <summary>Lines that begin with the raised number of a note, and those that go on right under them.</summary>
+    private HashSet<LayoutLine> Notes(List<PageParts> pages)
+    {
+        var notes = new HashSet<LayoutLine>(ReferenceEqualityComparer.Instance);
+        foreach (var page in pages)
+            foreach (var region in page.Regions)
+            {
+                context.Work(region.Lines.Count);
+                LayoutLine? before = null; // a line of a note
+                foreach (var line in region.Lines)
+                {
+                    var isStart = line.Words.Count > 1 && line.Words[0] is { Script: TextStyle.Superscript, Text: var number } && (char.IsAsciiDigit(number[0]) || number[0] == '*');
+                    before = isStart || before is not null && Math.Abs(line.Size - before.Size) < 0.5 && line.Base - before.Base is > 0 and var step && step < 1.35 * line.Size ? line : null;
+                    if (before is not null) notes.Add(line);
+                }
+            }
+        return notes;
     }
 
     /// <summary>Huge or slanted letters at the same place of most pages lie under the text and would cut it in two.</summary>
@@ -268,7 +288,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
         var isShort = p.Right < right - 3 * _body;
-        if (Lists.Mark(line.Text, out _) > 0 || Lists.IsArticle(line.Text) && (isShort || Ends(p) || line.Words[0].IsBold && !p.Words[^1].IsBold)) return true;
+        var isUnderTitle = p.Left > line.Left + 3 * _body; // the end of a sentence never stands in the middle
+        if (Lists.Mark(line.Text, out _) > 0 || Lists.IsArticle(line.Text) && (isShort || isUnderTitle || Ends(p) || line.Words[0].IsBold && !p.Words[^1].IsBold || p.IsWhollyBold && !line.IsWhollyBold)) return true;
+        if (Lists.IsPart(line.Text) && line.Left > first + 3 * _body && (isShort || Ends(p))) return true; // "Chapter 4" in the middle, in the letters of the text
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.

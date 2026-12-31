@@ -195,6 +195,15 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void Notes_that_say_much_the_same_on_page_after_page_are_no_footers()
+    {
+        // In acts of law: "6) As worded by art. 1 item 2 of the act named in note 3.", at the same height of every page.
+        var document = Strict.Read(With(b => { for (var i = 1; i <= 5; i++) b.Page(Lines(51, 700, 12, Prose) + At(51, 66, $"{i})", 6) + At(62, 63, $"As worded by art. 1 item {i + 1} of the", 9) + At(62, 52.5, $"act named in note {i}.", 9) + At(280, 30, $"Page {i} of 5")); }));
+        Assert.Equal([.. Enumerable.Range(1, 5).Select(i => $"{i}) As worded by art. 1 item {i + 1} of the act named in note {i}.")], document.Blocks.Where(b => b.Role == BlockRole.Footnote).Select(b => ((TextBlock)b).Text));
+        Assert.Equal(5, document.Blocks.Count(b => b.Role == BlockRole.PageFooter));
+    }
+
+    [Fact]
     public void Tags_say_what_is_a_heading_and_what_a_picture_shows()
     {
         var document = Strict.Read(With(b =>
@@ -548,6 +557,33 @@ public class PdfReaderTests
             "Art. 2. (repealed)", "Art. 126[2]. (repealed)", "Art. 30011. The number was put in later.",
             "The help of a lawyer", "Art. 4. The court gives a lawyer to those who cannot pay for one, when they ask for it.")));
         Assert.Equal(["Art. 1. T", "Art. 2. (", "Art. 126[", "Art. 3001", "The help ", "Art. 4. T"], document.Blocks.OfType<TextBlock>().Select(p => p.Text[..9]));
+    }
+
+    [Fact]
+    public void A_title_in_the_middle_does_not_swallow_the_article_under_it()
+    {
+        // Both titles end near the right edge or stand alone in their part of the page, so their lines are not short.
+        var document = Strict.Read(OnePage(At(200, 760, "Hearing of witnesses") + At(72, 748, "Art. 258. (repealed)") + At(72, 736, "Art. 259. (repealed)") + At(250, 724, "Chapter 4")
+            + At(110, 700, "Leave to stay for the sake of work that asks for much learning and skill, and its end", 10, "F2") + At(72, 688, "Art. 127.", 10, "F2") + At(122, 688, "Leave is given when the work of a stranger asks for it, and for no longer than it lasts at one place.")));
+        Assert.Equal(["Hearing ", "Art. 258", "Art. 259", "Chapter ", "Art. 127"], document.Blocks.OfType<TextBlock>().Select(p => p.Text[..8]));
+        Assert.Equal("Chapter 4 Leave to stay for the sake of work that asks for much learning and skill, and its end", Assert.IsType<Heading>(document.Blocks[3]).Text);
+    }
+
+    [Fact]
+    public void The_number_of_a_note_may_stand_between_an_article_and_its_text()
+    {
+        const string first = "Art. 209. The office decides within six months, and when it does not, the stranger may ask the court to do so.";
+        var document = Strict.Read(OnePage(At(72, 700, first) + At(72, 688, "Art. 210.") + At(72 + Width("Art. 210.", 10), 692, "85)", 6) + At(130, 688, "The leave to stay is given for ten years.")));
+        Assert.Equal([first, "Art. 210.85) The leave to stay is given for ten years."], document.Blocks.OfType<TextBlock>().Select(p => p.Text));
+    }
+
+    [Fact]
+    public void Signs_for_machines_are_not_in_the_text()
+    {
+        // InDesign writes U+0007 where the lines below are to begin.
+        string Said(string text, string drawn, double x) => $"/Span<</ActualText<{text}>>> BDC " + At(x, 700, drawn) + "EMC ";
+        Assert.Equal("a) The office", Strict.Read(OnePage(At(72, 700, "a) ") + Said("0754", "xT", 84) + At(84 + Width("xT", 10), 700, "he office"))).ToText().Trim());
+        Assert.Equal("a) The office", Strict.Read(OnePage(At(72, 700, "a) ") + Said("075468", "T", 84) + At(84 + Width("T", 10), 700, "e office"))).ToText().Trim());
     }
 
     [Theory, InlineData(103), InlineData(104)]
