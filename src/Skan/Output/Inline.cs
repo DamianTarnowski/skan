@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 
 namespace Skan.Output;
@@ -35,6 +36,58 @@ internal static class Inline
         Escaped(to, text.AsSpan(at), cell);
     }
 
+    /// <summary>The text as HTML, with the same marks that Markdown gets.</summary>
+    public static void Html(StringBuilder to, string text, IReadOnlyList<TextSpan> spans, bool styles)
+    {
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (!Fits(span, at, text)) continue;
+            Encoded(to, text[at..span.Start]);
+            var tags = new List<string>();
+            var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
+            if (styles && IsHarmless(span.Link))
+            {
+                to.Append("<a href=\"").Append(WebUtility.HtmlEncode(span.Link)).Append("\">");
+                tags.Add("a");
+            }
+            var part = text.Substring(span.Start, span.Length);
+            var isDigits = (style & (TextStyle.Superscript | TextStyle.Subscript)) != 0 && !part.AsSpan().ContainsAnyExceptInRange('0', '9');
+            foreach (var (one, tag) in Tags)
+                if (style.HasFlag(one) && !(isDigits && one is TextStyle.Superscript or TextStyle.Subscript))
+                {
+                    to.Append('<').Append(tag).Append('>');
+                    tags.Add(tag);
+                }
+            if (!isDigits || !Digits(to, part, style)) Encoded(to, part);
+            for (var i = tags.Count - 1; i >= 0; i--) to.Append("</").Append(tags[i]).Append('>');
+            at = span.Start + span.Length;
+        }
+        Encoded(to, text[at..]);
+
+        static void Encoded(StringBuilder to, string part)
+        {
+            // Only what HTML needs: WebUtility would write every letter over U+00A0 as a number.
+            foreach (var c in part)
+                switch (c)
+                {
+                    case '<': to.Append("&lt;"); break;
+                    case '>': to.Append("&gt;"); break;
+                    case '&': to.Append("&amp;"); break;
+                    case '\n': to.Append("<br>"); break;
+                    case '\r': break;
+                    default: to.Append(c); break;
+                }
+        }
+    }
+
+    private static readonly (TextStyle Style, string Tag)[] Tags =
+        [(TextStyle.Bold, "b"), (TextStyle.Italic, "i"), (TextStyle.Strikethrough, "s"), (TextStyle.Code, "code"), (TextStyle.Superscript, "sup"), (TextStyle.Subscript, "sub")];
+
+    /// <summary>Whether a link only leads somewhere. What a file gives as an address may as well be a script or a program on the reader's disk.</summary>
+    private static bool IsHarmless(string? link) =>
+        link is not null && (link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || link.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) || link.StartsWith('#'));
+
     private static bool Fits(TextSpan span, int at, string text) => span.Start >= at && span.Length > 0 && span.Length <= text.Length - span.Start;
 
     private static void Span(StringBuilder to, ReadOnlySpan<char> text, TextSpan span, bool styles, bool cell)
@@ -45,7 +98,7 @@ internal static class Inline
         var lead = text.IndexOf(body[0]);
         to.Append(text[..lead]);
         var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
-        var link = styles ? span.Link : null;
+        var link = styles && IsHarmless(span.Link) ? span.Link : null;
         if (link is not null) to.Append('[');
         if (style.HasFlag(TextStyle.Code)) to.Append('`').Append(body).Append('`');
         else

@@ -23,8 +23,8 @@ public sealed partial record Table
         }
     }
 
-    /// <summary>The table with <c>|</c> between columns.</summary>
-    public string ToMarkdown() => MarkdownWriter.Write([this], MarkdownOptions.Default).TrimEnd('\n');
+    /// <summary>The table with <c>|</c> between columns. The text of a merged cell stands in its first column and row; <see cref="ToHtml"/> keeps it merged.</summary>
+    public string ToMarkdown() => MarkdownWriter.Write([this], new() { Tables = TableStyle.Pipes }).TrimEnd('\n');
 
     /// <summary>The table as HTML, with merged cells kept.</summary>
     public string ToHtml()

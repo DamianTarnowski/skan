@@ -44,6 +44,34 @@ public class OutputTests
     }
 
     [Fact]
+    public void A_table_with_merged_cells_becomes_html_and_keeps_links_and_styles()
+    {
+        var table = new Table(2, 2,
+        [
+            new(0, 0, "Art. 1092 <b>") { ColumnSpan = 2, Spans = [new(8, 1, TextStyle.Superscript)] },
+            new(1, 0, "terms\nof sale") { Spans = [new(0, 5, TextStyle.Bold) { Link = "https://example.com/a?b=1&c=\"2\"" }] },
+            new(1, 1, "run") { Spans = [new(0, 3, TextStyle.None) { Link = "javascript:alert(1)" }] },
+        ]) { HeaderRows = 1 };
+        Assert.Equal("""
+            <table>
+            <tr><th colspan="2">Art. 109² &lt;b&gt;</th></tr>
+            <tr><td><a href="https://example.com/a?b=1&amp;c=&quot;2&quot;"><b>terms</b></a><br>of sale</td><td>run</td></tr>
+            </table>
+
+            """.ReplaceLineEndings("\n"), Markdown(table));
+        Assert.StartsWith("| Art. 109² &lt;b> |  |", table.ToMarkdown());
+    }
+
+    [Theory]
+    [InlineData("https://example.com/", "[x](https://example.com/)")]
+    [InlineData("#part-2", "[x](#part-2)")]
+    [InlineData("javascript:alert(1)", "x")]
+    [InlineData("file://server/share/tool.exe", "x")]
+    [InlineData("data:text/html,<b>", "x")]
+    public void Only_links_that_lead_somewhere_harmless_are_written(string link, string expected) =>
+        Assert.Equal(expected + "\n", Markdown(new Paragraph("x") { Spans = [new(0, 1, TextStyle.None) { Link = link }] }));
+
+    [Fact]
     public void Csv_holds_no_formula_of_a_stranger() =>
         Assert.Equal("'=cmd|x,-5\r\n\"a \"\"b\"\"\"", new Table(2, 2, [new(0, 0, "=cmd|x"), new(0, 1, "-5"), new(1, 0, "a \"b\"")]).ToCsv());
 }

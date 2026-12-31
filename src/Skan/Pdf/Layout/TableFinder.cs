@@ -294,7 +294,8 @@ internal sealed class TableFinder(ReadContext context)
             {
                 context.Work();
                 if (used[j] || Math.Abs(rules[j].X0 - rules[i].X0) > 5 || Math.Abs(rules[j].X1 - rules[i].X1) > 5) continue;
-                if (IsProse(Between(words, rules[chain[^1]], rules[j]), rules[i].X1 - rules[i].X0)) break;
+                var between = Between(words, rules[chain[^1]], rules[j]);
+                if (IsProse(between, rules[i].X1 - rules[i].X0) || Sticks(words, between, rules[chain[^1]], rules[j])) break;
                 chain.Add(j);
             }
             if (chain.Count < 2) continue;
@@ -361,6 +362,19 @@ internal sealed class TableFinder(ReadContext context)
         return words.FindAll(w => w.Angle == 0 && w.Middle >= top.X0 - 5 && w.Middle <= top.X1 + 5 && (w.Top + w.Bottom) / 2 is var y && y > top.Y0 && y < bottom.Y0);
     }
 
+    /// <summary>Whether a line of text goes on past the ends of the rules, as the note under a chart does. Then the rules are not those of a table.</summary>
+    private bool Sticks(List<LayoutWord> words, List<LayoutWord> between, Rule top, Rule bottom)
+    {
+        context.Work(1 + words.Count / 4);
+        foreach (var w in words)
+        {
+            if (w.Angle != 0 || w.Middle >= top.X0 - 5 && w.Middle <= top.X1 + 5 || (w.Top + w.Bottom) / 2 is var y && (y <= top.Y0 || y >= bottom.Y0) || w.Right < top.X0 - 3 * w.Size || w.Left > top.X1 + 3 * w.Size) continue;
+            context.Work(between.Count / 8);
+            if (between.Exists(b => Math.Abs(b.Base - w.Base) < 0.2 * w.Size && b.Left - w.Right < 0.5 * w.Size && w.Left - b.Right < 0.5 * w.Size)) return true;
+        }
+        return false;
+    }
+
     /// <summary>Whether most rows are one text from side to side.</summary>
     private bool IsProse(List<LayoutWord> words, double width)
     {
@@ -418,7 +432,8 @@ internal sealed class TableFinder(ReadContext context)
             {
                 int first = lanes.FindIndex(l => l.Overlaps(piece)), last = lanes.FindLastIndex(l => l.Overlaps(piece));
                 if (first < 0) first = last = Nearest(lanes, piece);
-                placed.Add((piece, first, last));
+                if (last > first && Each(piece, lanes, first, last) is { } parts) for (var i = 0; i < parts.Count; i++) placed.Add((parts[i], first + i, first + i));
+                else placed.Add((piece, first, last));
             }
         context.Work((long)placed.Count * lanes.Count);
         if (!isRuled && !LooksLikeTable(rows, placed, lanes)) return null;
@@ -501,6 +516,30 @@ internal sealed class TableFinder(ReadContext context)
         return lanes;
     }
 
+    /// <summary>
+    /// The headings of several columns that stand so close that they look like one text, "2000-2004 2005-2009 2010-2014": each of them stands over the middle of its column, which the words of one long heading do not.
+    /// </summary>
+    private static List<Piece>? Each(Piece piece, List<Lane> lanes, int first, int last)
+    {
+        if (piece.Words.Count < last - first + 1) return null;
+        var parts = new List<Piece>();
+        var at = 0;
+        for (var i = first; i <= last; i++)
+        {
+            var end = at;
+            // Up to the middle of the white between this column and the next.
+            while (end < piece.Words.Count && (i == last || piece.Words[end].Middle < (lanes[i].Right + lanes[i + 1].Left) / 2)) end++;
+            if (end == at) return null;
+            var part = new Piece(piece.Row, piece.Words[at].Left, piece.Words[end - 1].Right, piece.Words.GetRange(at, end - at));
+            var width = lanes[i].Right - lanes[i].Left;
+            var isCentred = Math.Abs(part.Left + part.Right - lanes[i].Left - lanes[i].Right) / 2 < 0.2 * width;
+            if (!isCentred && Math.Abs(part.Left - lanes[i].Left) > 2 && Math.Abs(part.Right - lanes[i].Right) > 2) return null;
+            parts.Add(part);
+            at = end;
+        }
+        return at == piece.Words.Count ? parts : null;
+    }
+
     private static int Nearest(List<Lane> lanes, Piece piece)
     {
         var best = 0;
@@ -541,6 +580,9 @@ internal sealed class TableFinder(ReadContext context)
         var average = placed.Average(p => p.Piece.Length);
         if (average > (lanes.Count == 2 ? 24 : 40)) return false;
         if (lanes.Count == 2 && rows.Count < 4) return false;
+        // Numbers and nothing else are the labels of a chart. A long sentence across the columns is a note between two things.
+        if (!placed.Exists(p => p.Piece.Words.Exists(w => w.Text.Any(char.IsLetter)))) return false;
+        if (placed.Exists(p => p.Last - p.First + 1 >= Math.Max(2, 0.6 * lanes.Count) && p.Piece.Length > 60)) return false;
         // Text set with wide gaps between its words: cells seldom begin in the middle of a sentence.
         if (placed.Count(p => char.IsLower(p.Piece.Words[0].Text[0])) > 0.45 * placed.Count) return false;
         // The marks of a list, or the dots of a table of contents.
