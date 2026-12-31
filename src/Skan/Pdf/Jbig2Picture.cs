@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Skan.Pdf;
 
 /// <summary>How a picture is laid over another (T.88, 7.4.1.5).</summary>
@@ -56,20 +58,28 @@ internal sealed class Jbig2Picture(int width, int height)
             var source = other.Row((int)(row - y));
             for (int i = first, s = skip; i <= last; i++, s++)
             {
-                var two = ((uint)s < (uint)source.Length ? source[s] << 8 : 0) | ((uint)(s + 1) < (uint)source.Length ? source[s + 1] : 0);
-                var value = two >> (8 - shift) & 0xFF;
-                var mask = (i == first ? head : 0xFF) & (i == last ? tail : 0xFF);
-                int old = to[i];
-                var now = how switch
+                // Eight bytes at once where both have them and no edge is near.
+                while (i > first && i + 8 <= last && s + 9 <= source.Length)
                 {
-                    Jbig2Operator.Or => old | value,
-                    Jbig2Operator.And => old & value,
-                    Jbig2Operator.Xor => old ^ value,
-                    Jbig2Operator.Xnor => ~(old ^ value),
-                    _ => value,
-                };
+                    var eight = BinaryPrimitives.ReadUInt64BigEndian(source[s..]) << shift | (uint)source[s + 8] >> (8 - shift);
+                    BinaryPrimitives.WriteUInt64BigEndian(to[i..], Combine(BinaryPrimitives.ReadUInt64BigEndian(to[i..]), eight, how));
+                    i += 8;
+                    s += 8;
+                }
+                var two = ((uint)s < (uint)source.Length ? source[s] << 8 : 0) | ((uint)(s + 1) < (uint)source.Length ? source[s + 1] : 0);
+                var mask = (i == first ? head : 0xFF) & (i == last ? tail : 0xFF);
+                int old = to[i], now = (int)Combine((ulong)old, (ulong)(two >> (8 - shift) & 0xFF), how);
                 to[i] = (byte)(old & ~mask | now & mask);
             }
         }
     }
+
+    private static ulong Combine(ulong old, ulong value, Jbig2Operator how) => how switch
+    {
+        Jbig2Operator.Or => old | value,
+        Jbig2Operator.And => old & value,
+        Jbig2Operator.Xor => old ^ value,
+        Jbig2Operator.Xnor => ~(old ^ value),
+        _ => value,
+    };
 }

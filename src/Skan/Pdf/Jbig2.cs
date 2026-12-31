@@ -223,7 +223,7 @@ internal sealed partial class Jbig2Reader
 
     private void Draw(Jbig2Picture on, Jbig2Picture picture, long x, long y, Jbig2Operator how)
     {
-        _context.Work(1 + Math.Min(on.Stride, picture.Stride) * (long)Math.Min(on.Height, picture.Height) / 32);
+        _context.Work(1 + (4L + Math.Min(on.Stride, picture.Stride)) * Math.Min(on.Height, picture.Height) / 16);
         on.Draw(picture, x, y, how);
     }
 

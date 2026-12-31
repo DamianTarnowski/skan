@@ -101,7 +101,7 @@ internal ref struct Jbig2Arithmetic
     /// Table E.1. A state is twice the index and one more when black is the likelier answer; an entry holds how likely the other is in the upper half,
     /// then the next state after the likelier answer and the next after the other.
     /// </summary>
-    private static readonly uint[] States = MakeStates();
+    internal static readonly uint[] States = MakeStates();
 
     private static uint[] MakeStates()
     {
