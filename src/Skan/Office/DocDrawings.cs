@@ -9,7 +9,7 @@ internal sealed class DocDrawings
     private const int Deepest = 32, Longest = 100_000;
     private const int Drawing = 0xF002, Shapes = 0xF003, Shape = 0xF004, Entry = 0xF007, Named = 0xF00A, Settings = 0xF00B, MoreSettings = 0xF122, FirstPicture = 0xF01A, LastPicture = 0xF02A;
 
-    private sealed class Found
+    internal sealed class Found
     {
         public int Id { get; set; }
         public string? Description { get; set; }
@@ -34,8 +34,8 @@ internal sealed class DocDrawings
     {
         if (!_floating.TryGetValue(shape, out var found) || found is { Picture: 0, Description: null }) return null;
         var bytes = _context.Options.PictureData && found.Picture > 0 && found.Picture <= _store.Count && _store[found.Picture - 1] is (var at and >= 0, var length and > 0) && at < _file.Word.Length
-            ? Bytes(_file.Word.Slice(at, Math.Min(length, _file.Word.Length - at))) : null;
-        return Made(found.Description, bytes, role);
+            ? Bytes(_file.Word.Slice(at, Math.Min(length, _file.Word.Length - at)), _context) : null;
+        return Made(found.Description, bytes, role, _context);
     }
 
     /// <summary>The picture that is written at a place among the data; null when there is none.</summary>
@@ -50,12 +50,12 @@ internal sealed class DocDrawings
         if (start > length) return null;
         var found = new Found();
         var bytes = Walk(data[start..length], 0, found, false);
-        return Made(found.Description, _context.Options.PictureData && bytes is var (at, size) && size > 0 ? Bytes(data.Slice(start + at, size)) : null, role);
+        return Made(found.Description, _context.Options.PictureData && bytes is var (at, size) && size > 0 ? Bytes(data.Slice(start + at, size), _context) : null, role, _context);
     }
 
-    private Picture Made(string? description, byte[]? bytes, BlockRole role)
+    internal static Picture Made(string? description, byte[]? bytes, BlockRole role, ReadContext context)
     {
-        if (description is not null) _context.Characters(description.Length);
+        if (description is not null) context.Characters(description.Length);
         var picture = new Picture { Description = description, Role = role };
         if (bytes is null) return picture;
         var (type, width, height) = Embedded.Kind(bytes);
@@ -71,7 +71,7 @@ internal sealed class DocDrawings
             _context.Work(2);
             int head = DocFile.U16(data, at), type = DocFile.U16(data, at + 2), length = (int)Math.Min(DocFile.U32(data, at + 4), (uint)(data.Length - at - 8));
             var body = data.Slice(at + 8, length);
-            if (type is Settings or MoreSettings) { if (shape is not null) Set(body, head >> 4, shape); }
+            if (type is Settings or MoreSettings) { if (shape is not null) Set(body, head >> 4, shape, _context); }
             else if (type == Named) { if (shape is not null) shape.Id = DocFile.I32(body, 0); }
             else if (type == Entry && floating) _store.Add((DocFile.I32(body, 28), DocFile.I32(body, 20)));
             else if (type is >= FirstPicture and <= LastPicture || type == Entry)
@@ -97,10 +97,10 @@ internal sealed class DocDrawings
     }
 
     /// <summary>Reads the description and the number of the picture. The long values come after the table, in its order.</summary>
-    private void Set(ReadOnlySpan<byte> data, int count, Found shape)
+    internal static void Set(ReadOnlySpan<byte> data, int count, Found shape, ReadContext context)
     {
         var after = (long)count * 6;
-        _context.Work(count);
+        context.Work(count);
         for (var i = 0; i < count && (i + 1) * 6 <= data.Length; i++)
         {
             int name = DocFile.U16(data, i * 6);
@@ -114,7 +114,7 @@ internal sealed class DocDrawings
     }
 
     /// <summary>The bytes of a picture without the record around them; null for drawings of Windows, which are packed and no program here could show them.</summary>
-    private byte[]? Bytes(ReadOnlySpan<byte> record)
+    internal static byte[]? Bytes(ReadOnlySpan<byte> record, ReadContext context)
     {
         for (var depth = 0; depth < 2 && record.Length > 8; depth++)
         {
@@ -130,7 +130,7 @@ internal sealed class DocDrawings
             // One checksum or two, then a byte with no meaning.
             var skip = ((head >> 4) & 1) != 0 ? 33 : 17;
             if (body.Length <= skip) return null;
-            _context.Unpacked(body.Length);
+            context.Unpacked(body.Length);
             return body[skip..].ToArray();
         }
         return null;

@@ -3,8 +3,8 @@ using Skan.Reading;
 
 namespace Skan.Office;
 
-/// <summary>Reads OpenDocument texts (ISO/IEC 26300, OASIS ODF 1.3). Text and elements mix as in HTML, and so does the white space.</summary>
-internal sealed class OdtReader
+/// <summary>Reads OpenDocument texts, spreadsheets and presentations (ISO/IEC 26300, OASIS ODF 1.3). Text and elements mix as in HTML, and so does the white space.</summary>
+internal sealed partial class OdtReader
 {
     private readonly Package _package;
     private readonly ReadContext _context;
@@ -14,6 +14,8 @@ internal sealed class OdtReader
     private readonly Dictionary<string, int?[]> _counts = new(StringComparer.Ordinal); // how far the lists of each style have counted
     private readonly HashSet<string> _objects = new(StringComparer.Ordinal);
     private XmlPart _xml = null!;
+    private bool _isSheet;
+    private int _fields; // how many page numbers and the like a header has
     private string? _mark; // the number of a note, until its first paragraph takes it
 
     /// <summary>Where in the document something lies.</summary>
@@ -61,6 +63,7 @@ internal sealed class OdtReader
                     for (var inner = manifest.Enter(); manifest.Next(inner);)
                         if (manifest.Name == "encryption-data") throw new ReadStopped(ReadRejection.Password, "The file is encrypted with a password; save it without one.");
 
+        _isSheet = _package.Has("mimetype") && _package.Bytes("mimetype").AsSpan().IndexOf("spreadsheet"u8) >= 0;
         var before = new List<Block>();
         var after = new List<Block>();
         using (var xml = _package.Xml("styles.xml"))
@@ -73,13 +76,21 @@ internal sealed class OdtReader
             }
 
         var blocks = new List<Block>();
+        var format = DocumentFormat.Odt;
         using (var xml = _package.Xml("content.xml") ?? throw ReadStopped.Damaged("The part with the text is missing."))
         {
             if (!xml.Root()) throw ReadStopped.Damaged("The part with the text is not valid XML.");
             _xml = xml;
             for (var at = xml.Enter(); xml.Next(at);)
                 if (xml.Name == "automatic-styles") _styles.Read(xml, _context);
-                else if (xml.Name == "body") Children(blocks, new(BlockRole.Body, 0xFFFFFF));
+                else if (xml.Name == "body")
+                    for (var inner = xml.Enter(); xml.Next(inner);)
+                    {
+                        format = xml.Name switch { "spreadsheet" => DocumentFormat.Ods, "presentation" => DocumentFormat.Odp, _ => DocumentFormat.Odt };
+                        if (format == DocumentFormat.Ods) Workbook(blocks);
+                        else if (format == DocumentFormat.Odp) Presentation(blocks);
+                        else Flow(blocks, new(BlockRole.Body, 0xFFFFFF));
+                    }
         }
         if (blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
         blocks.InsertRange(0, before);
@@ -91,7 +102,7 @@ internal sealed class OdtReader
             if (meta is not null && meta.Root())
                 for (var at = meta.Enter(); meta.Next(at);)
                     if (meta.Name == "meta") info = Package.Properties(meta, info);
-        return new() { Format = DocumentFormat.Odt, Blocks = blocks, Info = info };
+        return new() { Format = format, Blocks = blocks, Pages = _pages, PageCount = format == DocumentFormat.Odt ? null : _pageCount, Info = info };
     }
 
     /// <summary>Headers and footers, which most kinds of pages have alike.</summary>
@@ -101,12 +112,16 @@ internal sealed class OdtReader
         for (var at = _xml.Enter(); _xml.Next(at);)
         {
             if (_xml.Name != "master-page") continue;
+            if (_xml["name"] is { } name) _sizes[name] = _styles.Size(_xml["page-layout-name"]);
             for (var inner = _xml.Enter(); _xml.Next(inner);)
             {
                 var header = _xml.Name.StartsWith("header", StringComparison.Ordinal);
                 if (!header && !_xml.Name.StartsWith("footer", StringComparison.Ordinal) || _xml["display"] is "false") continue;
                 var blocks = new List<Block>();
+                _fields = 0;
                 Children(blocks, new(header ? BlockRole.PageHeader : BlockRole.PageFooter, null));
+                // Every spreadsheet has the name of the sheet and "Page 1" there, whether anybody wanted it or not.
+                if (_isSheet && _fields > 0 && blocks.OfType<TextBlock>().Sum(b => b.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Count(w => w.Any(char.IsLetterOrDigit))) <= 1) continue;
                 foreach (var block in blocks)
                     if (block is not TextBlock text || seen.Add((header ? "h" : "f") + text.Text)) (header ? before : after).Add(block);
             }
@@ -243,6 +258,7 @@ internal sealed class OdtReader
                 case "line-break": Put(line, place, "\n"); break;
                 case "note": Note(line, place); break;
                 case "annotation": Comment(place); break;
+                case "page-number" or "page-count" or "sheet-name" or "date" or "time" or "file-name" when _isSheet && place.Role is BlockRole.PageHeader or BlockRole.PageFooter: _fields++; break;
                 case "ruby":
                     for (var ruby = _xml.Enter(); _xml.Next(ruby);)
                         if (_xml.Name == "ruby-base") Inline(line, place);

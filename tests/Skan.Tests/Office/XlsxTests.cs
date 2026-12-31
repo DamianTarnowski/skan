@@ -99,7 +99,7 @@ public class XlsxTests
         Assert.True(document.Blocks.Cast<Table>().Sum(t => (long)t.RowCount * t.ColumnCount) <= 4);
         Assert.Equal("XFD1048576", ((Table)document.Blocks[^1]).Cells[^1].Address);
         // The same with a diagonal, where every cell has a row and a column of its own.
-        var strewn = string.Concat(Enumerable.Range(1, 5_000).Select(i => $"<row r=\"{i}\"><c r=\"{Skan.Office.XlsxReader.Letters(i)}{i}\"><v>{i}</v></c></row>"));
+        var strewn = string.Concat(Enumerable.Range(1, 5_000).Select(i => $"<row r=\"{i}\"><c r=\"{Skan.Office.SheetCells.Letters(i)}{i}\"><v>{i}</v></c></row>"));
         Assert.True(Read(Xlsx(["<sheetData>" + strewn + "</sheetData>"])).ToMarkdown().Length < 2_000_000);
     }
 

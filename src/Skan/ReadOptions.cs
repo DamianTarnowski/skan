@@ -63,7 +63,7 @@ public sealed record ReadLimits
     // Written out, so that a format added one day is not let in by programs that never heard of it.
     private static readonly FrozenSet<DocumentFormat> All =
     [
-        DocumentFormat.Pdf, DocumentFormat.Docx, DocumentFormat.Xlsx, DocumentFormat.Pptx, DocumentFormat.Odt, DocumentFormat.Doc,
+        DocumentFormat.Pdf, DocumentFormat.Docx, DocumentFormat.Xlsx, DocumentFormat.Xls, DocumentFormat.Pptx, DocumentFormat.Odt, DocumentFormat.Ods, DocumentFormat.Odp, DocumentFormat.Doc,
         DocumentFormat.Html, DocumentFormat.Csv, DocumentFormat.Eml, DocumentFormat.Msg, DocumentFormat.Text,
     ];
 

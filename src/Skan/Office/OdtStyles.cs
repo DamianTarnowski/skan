@@ -30,13 +30,17 @@ internal sealed class OdtStyles
 
     private readonly Dictionary<string, Written> _written = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Style> _styles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (double Width, double Height)> _sizes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Level?[]> _lists = new(StringComparer.Ordinal);
 
     /// <summary>How the headings of the document are numbered.</summary>
     public const string Outline = "\0outline";
 
     public Style OfParagraph(string? name) => Get("p:", name);
+    public Look OfCell(string? name) => Get("c:", name) is var style ? style.Look with { Behind = style.Look.Behind ?? style.Behind } : default;
+    public bool IsHidden(string? name) => Get("s:", name).Look.Hidden == true;
     public Look OfText(string? name) => Get("t:", name).Look;
+    public (double Width, double Height) Size(string? layout) => layout is null ? default : _sizes.GetValueOrDefault(layout);
     public Level?[]? List(string? name) => name is not null && _lists.TryGetValue(name, out var levels) ? levels : null;
 
     private Style Get(string family, string? name)
@@ -64,6 +68,10 @@ internal sealed class OdtStyles
             {
                 case "style" or "default-style": One(xml); break;
                 case "list-style" when xml["name"] is { } name: _lists[name] = Numbers(xml); break;
+                case "page-layout" when xml["name"] is { } layout:
+                    for (var inner = xml.Enter(); xml.Next(inner);)
+                        if (xml.Name == "page-layout-properties") _sizes[layout] = (Points(xml["page-width"]) ?? 0, Points(xml["page-height"]) ?? 0);
+                    break;
                 case "outline-style": _lists[Outline] = Numbers(xml); break;
             }
         }
@@ -72,13 +80,15 @@ internal sealed class OdtStyles
     private void One(XmlPart xml)
     {
         var usual = xml.Name == "default-style";
-        var family = xml["family"] switch { "paragraph" => "p:", "text" => "t:", _ => null };
+        var family = xml["family"] switch { "paragraph" => "p:", "text" => "t:", "table-cell" => "c:", "table" or "drawing-page" => "s:", _ => null };
         if (family is null || !usual && xml["name"] is null) return;
         var (name, below, look, behind) = (xml["name"] ?? "", xml["parent-style-name"], default(Look), (int?)null);
         var heading = xml.Int("default-outline-level") is >= 1 and <= Levels and var level ? level : name == "Title" ? 1 : (int?)null;
         for (var at = xml.Enter(); xml.Next(at);)
             if (xml.Name == "text-properties") look = Letters(xml);
-            else if (xml.Name == "paragraph-properties") behind = Colour(xml["background-color"]);
+            else if (xml.Name == "paragraph-properties" && family == "p:" || xml.Name == "table-cell-properties") behind = Colour(xml["background-color"]);
+            else if (xml.Name is "table-properties" or "drawing-page-properties") look.Hidden = xml["display"] is "false" || xml["visibility"] is "hidden";
+            else if (xml.Name == "map") behind = Look.Unknown; // the cell looks otherwise when some rule holds
         _written[family + name] = new(below, look, behind, heading, name);
     }
 
@@ -103,6 +113,14 @@ internal sealed class OdtStyles
         [>= '1' and <= '9', ..] => TextStyle.Superscript,
         _ => TextStyle.None,
     };
+
+    /// <summary>A length such as 1.5cm in points.</summary>
+    public static double? Points(string? length)
+    {
+        if (length is not { Length: > 2 } || !double.TryParse(length.AsSpan(0, length.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return null;
+        var unit = length.AsSpan(length.Length - 2) switch { "cm" => 72 / 2.54, "mm" => 72 / 25.4, "in" => 72, "pt" => 1, "pc" => 12, "px" => 0.75, _ => 0.0 };
+        return unit > 0 && double.IsFinite(number) ? number * unit : null;
+    }
 
     private static int? Colour(string? text) => text is ['#', .. var digits] ? Look.Rgb(digits) : null;
 

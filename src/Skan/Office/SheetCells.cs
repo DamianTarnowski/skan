@@ -1,0 +1,222 @@
+using System.Globalization;
+using System.Text;
+using Skan.Reading;
+
+namespace Skan.Office;
+
+/// <summary>What was found in a cell before anybody decided how it looks.</summary>
+internal record struct CellValue()
+{
+    /// <summary>The text, or for a number what the file itself says is shown, when it does.</summary>
+    public string? Text { get; set; }
+    public IReadOnlyList<TextSpan> Spans { get; set; } = [];
+    public double? Number { get; set; }
+    public string? Formula { get; set; }
+    public string? Address { get; set; }
+    /// <summary>Whether <see cref="Text"/> is already as people see it, so that no format is put on it.</summary>
+    public bool IsShown { get; set; }
+    /// <summary>Whether the characters of the text were counted while it was read.</summary>
+    public bool IsCounted { get; set; }
+    /// <summary>Whether the file says that the result of the formula is an empty text, which differs from saying nothing.</summary>
+    public bool IsEmptyText { get; set; }
+}
+
+/// <summary>The cells of one sheet while it is being read, from whatever format: what they show, which of them people do not see, and the tables they make.</summary>
+internal sealed class SheetCells(ReadContext context, int number)
+{
+    public const int LastColumn = 16_384, LastRow = 1_048_576;
+    private const int MostMerged = 100_000;
+
+    /// <summary>What a cell costs of the work a document may take: many times what its bytes do, because it stays in memory.</summary>
+    private const int CellWork = 40;
+
+    private readonly List<SheetTables.Cell> _cells = [];
+    private readonly List<SheetTables.Area> _merged = [], _headers = [];
+    private readonly List<(SheetTables.Area Area, string Link)> _links = [];
+    private readonly bool[] _hiddenColumns = new bool[LastColumn + 1];
+    private readonly HashSet<int> _hiddenRows = [];
+    private readonly StringBuilder _unseen = new();
+    private bool _sorted = true, _anyHiddenColumn;
+
+    /// <summary>Whether rules of the sheet may give cells other colours than their own.</summary>
+    public bool PaintedByRules { get; set; }
+
+    /// <summary>How many rows at the top stay in view.</summary>
+    public int Frozen { get; set; }
+
+    public void HideRow(int row) => _hiddenRows.Add(row);
+
+    public void HideColumns(int from, int to)
+    {
+        (from, to) = (Math.Max(1, from), Math.Min(LastColumn, to));
+        for (var column = from; column <= to; column++) _hiddenColumns[column] = _anyHiddenColumn = true;
+        context.Work(Math.Max(0, to - from) / 64 + 1);
+    }
+
+    public void Merge(SheetTables.Area area)
+    {
+        if (area.Bottom < area.Top || area.Right < area.Left || area.Bottom == area.Top && area.Right == area.Left) return;
+        if (_merged.Count >= MostMerged) throw new ReadStopped(ReadRejection.TooLarge, $"A sheet has more than {MostMerged} merged cells.");
+        _merged.Add(area);
+    }
+
+    public void Link(SheetTables.Area area, string link) => _links.Add((area, link));
+
+    /// <summary>Names rows that the file says are the header of a table.</summary>
+    public void Header(SheetTables.Area area) => _headers.Add(area);
+
+    public void Add(int row, int column, in CellValue cell, XlsxStyles.Style style, bool since1904)
+    {
+        context.Work(CellWork);
+        var (text, spans, value, formula) = (cell.Text, cell.Spans, cell.Number, cell.Formula);
+        var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!);
+        if (string.IsNullOrEmpty(shown))
+        {
+            // A format may show nothing, as ;;; does. A zero left out this way is a habit of accountants and not worth a word.
+            if (value is not (null or 0) || !string.IsNullOrWhiteSpace(text)) context.Hide(value is { } unseenValue ? NumberFormat.General(unseenValue) : text!, HiddenReason.Invisible, number);
+            if (value is not null || text is { Length: > 0 }) { if (!context.KeepHidden) return; shown = value is { } kept ? NumberFormat.General(kept) : text; }
+            else if (formula is null || cell.IsEmptyText) return;
+            else
+            {
+                shown = formula;
+                context.Warn(WarningKind.LeftOut, "Some formulas have no result in the file, because the program that wrote it did not calculate; the formula stands in its place.", number);
+            }
+        }
+        if (!cell.IsCounted) context.Characters(shown!.Length);
+        if (!ReferenceEquals(shown, text)) spans = [];
+        if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
+        if (_cells.Count > 0 && _cells[^1] is var last && (last.Row > row || last.Row == row && last.Column >= column)) _sorted = false;
+        _cells.Add(new(row, column, shown!, spans, value, formula, cell.Address ?? Letters(column) + row.ToString(CultureInfo.InvariantCulture), style.Look.Unseen(0xFFFFFF)));
+    }
+
+    /// <summary>The tables of the sheet, when all of it was read.</summary>
+    public IEnumerable<Table> Tables(string name)
+    {
+        Judge();
+        return SheetTables.Make(_cells, _merged, _headers, Frozen, name, number, context);
+    }
+
+    /// <summary>Puts the cells in order and takes out those people would not see.</summary>
+    private void Judge()
+    {
+        if (!_sorted)
+        {
+            // A cell written twice counts as it was written last.
+            var order = _cells.Index().OrderBy(c => c.Item.Row).ThenBy(c => c.Item.Column).ThenBy(c => c.Index).Select(c => c.Item).ToList();
+            _cells.Clear();
+            foreach (var cell in order)
+                if (_cells.Count > 0 && _cells[^1].Row == cell.Row && _cells[^1].Column == cell.Column) _cells[^1] = cell; else _cells.Add(cell);
+        }
+        foreach (var (area, link) in _links) // most lead from one cell
+            for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
+            {
+                context.Work();
+                if (_cells[i] is var cell && cell.Column >= area.Left && cell.Column <= area.Right) _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
+            }
+        var covered = Covered();
+        if (covered is null && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_cells.Exists(c => c.Unseen is not null)) return;
+        HiddenReason? reason = null;
+        int row = 0, kept = 0;
+        for (var i = 0; i < _cells.Count; i++)
+        {
+            var cell = _cells[i];
+            var why = covered is not null && covered[i] || _hiddenColumns[cell.Column] || _hiddenRows.Contains(cell.Row) ? HiddenReason.Marked : cell.Unseen;
+            if (why == HiddenReason.SameColour && PaintedByRules) why = null; // a rule may give the cell another colour
+            if (why is not null)
+            {
+                if (_unseen.Length > 0 && (why != reason || cell.Row > row + 1)) Flush();
+                if (_unseen.Length > 0) _unseen.Append(cell.Row == row ? '\t' : '\n');
+                _unseen.Append(cell.Text);
+                (reason, row) = (why, cell.Row);
+                if (!context.KeepHidden) continue;
+            }
+            _cells[kept++] = cell;
+        }
+        _cells.RemoveRange(kept, _cells.Count - kept);
+        Flush();
+
+        void Flush()
+        {
+            if (_unseen.Length > 0) context.Hide(_unseen.ToString(), reason!.Value, number);
+            _unseen.Clear();
+        }
+    }
+
+    private int First(int row, int column)
+    {
+        int low = 0, high = _cells.Count;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (_cells[middle].Row < row || _cells[middle].Row == row && _cells[middle].Column < column) low = middle + 1; else high = middle;
+        }
+        return low;
+    }
+
+    /// <summary>Which cells lie under a merged one; null when none does.</summary>
+    private bool[]? Covered()
+    {
+        bool[]? covered = null;
+        foreach (var area in _merged)
+            for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
+            {
+                context.Work();
+                var cell = _cells[i];
+                if (cell.Column > area.Right || cell.Column < area.Left)
+                {
+                    // On to the next place the area reaches.
+                    i = First(cell.Column > area.Right ? cell.Row + 1 : cell.Row, area.Left) - 1;
+                    continue;
+                }
+                if (cell.Row != area.Top || cell.Column != area.Left) (covered ??= new bool[_cells.Count])[i] = true;
+            }
+        return covered;
+    }
+
+    /// <summary>The words of a header or a footer, without the codes for its three parts, letters, pages and dates.</summary>
+    public static string Printed(string code)
+    {
+        var text = new StringBuilder();
+        for (var i = 0; i < code.Length; i++)
+        {
+            if (code[i] != '&' || i + 1 >= code.Length) { text.Append(code[i]); continue; }
+            switch (code[++i])
+            {
+                case '&': text.Append('&'); break;
+                case 'L' or 'C' or 'R': if (text.Length > 0) text.Append('\t'); break;
+                case '"': i = code.IndexOf('"', i + 1) is >= 0 and var end ? end : code.Length; break;
+                case 'K': i += 6; break;
+                case >= '0' and <= '9': while (i + 1 < code.Length && char.IsAsciiDigit(code[i + 1])) i++; break;
+            }
+        }
+        var words = text.ToString().Trim();
+        return words.Any(char.IsLetterOrDigit) ? words : "";
+    }
+
+    /// <summary>The letters of a column, counted from 1.</summary>
+    public static string Letters(int column)
+    {
+        Span<char> letters = stackalloc char[8];
+        var at = letters.Length;
+        for (; column > 0 && at > 0; column = (column - 1) / 26) letters[--at] = (char)('A' + (column - 1) % 26);
+        return letters[at..].ToString();
+    }
+
+    /// <summary>Row and column of an address such as B7, counted from 1; 0 where it says none.</summary>
+    public static (int Row, int Column) Place(ReadOnlySpan<char> text)
+    {
+        int row = 0, column = 0, i = 0;
+        for (; i < text.Length && (char.IsAsciiLetter(text[i]) || text[i] == '$') && column <= LastColumn; i++) if (text[i] != '$') column = column * 26 + (text[i] | 32) - 'a' + 1;
+        for (; i < text.Length && (char.IsAsciiDigit(text[i]) || text[i] == '$') && row <= LastRow; i++) if (text[i] != '$') row = row * 10 + text[i] - '0';
+        return (row <= LastRow ? row : 0, column <= LastColumn ? column : 0);
+    }
+
+    public static SheetTables.Area? Area(string? text)
+    {
+        if (text is null) return null;
+        var colon = text.IndexOf(':');
+        var (top, left) = Place(colon < 0 ? text : text.AsSpan(0, colon));
+        var (bottom, right) = colon < 0 ? (top, left) : Place(text.AsSpan(colon + 1));
+        return top > 0 && left > 0 && bottom >= top && right >= left ? new(top, left, bottom, right) : null;
+    }
+}

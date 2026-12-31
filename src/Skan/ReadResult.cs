@@ -9,10 +9,16 @@ public enum DocumentFormat
     Docx,
     /// <summary>Excel (.xlsx, .xlsm, .xltx).</summary>
     Xlsx,
+    /// <summary>Excel 5 to 2003 (.xls).</summary>
+    Xls,
     /// <summary>PowerPoint (.pptx, .pptm, .ppsx).</summary>
     Pptx,
     /// <summary>OpenDocument text (.odt).</summary>
     Odt,
+    /// <summary>OpenDocument spreadsheet (.ods).</summary>
+    Ods,
+    /// <summary>OpenDocument presentation (.odp).</summary>
+    Odp,
     /// <summary>Word 97–2003 (.doc).</summary>
     Doc,
     /// <summary>A web page.</summary>
@@ -38,7 +44,7 @@ public enum ReadRejection
     UnknownFormat,
     /// <summary>A known format that <see cref="ReadLimits.Formats"/> leaves out.</summary>
     FormatNotAllowed,
-    /// <summary>A known relative of a format Skan reads, such as .xls or Word 95. The message says what to save it as.</summary>
+    /// <summary>A known relative of a format Skan reads, such as .xlsb or Word 95. The message says what to save it as.</summary>
     Unsupported,
     /// <summary>Encrypted, and the password is missing or wrong.</summary>
     Password,
