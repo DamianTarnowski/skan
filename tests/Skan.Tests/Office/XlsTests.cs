@@ -120,6 +120,16 @@ public class XlsTests
     }
 
     [Fact]
+    public void A_graph_that_says_it_is_a_sheet_is_named_as_left_out()
+    {
+        var stream = new XlsFile().Sheet("s", Number(0, 0, 1)).Stream();
+        var begin = stream.AsSpan().LastIndexOf([.. U16(0x809), .. U16(16)]);
+        U16(0x8000).CopyTo(stream, begin + 6);
+        var document = Read(Wrap(stream));
+        Assert.Equal((0, WarningKind.LeftOut), (document.Blocks.Count, Assert.Single(document.Warnings).Kind));
+    }
+
+    [Fact]
     public void Excel_95_and_files_without_a_container()
     {
         byte[] Old(int row, int column, byte[] text) => Record(0x204, Place(row, column), U16(text.Length), text);

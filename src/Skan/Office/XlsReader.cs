@@ -47,8 +47,8 @@ internal sealed class XlsReader
         _records.Go((int)Math.Min(sheet.Place, int.MaxValue));
         if (sheet.Kind == 6) _context.Warn(WarningKind.LeftOut, "A module of Visual Basic was left out.", number);
         else if (!_records.Next() || _records.Type != XlsBook.Begin) _context.Warn(WarningKind.Damaged, "A sheet is missing from the file.", number);
-        // The list of sheets may call a sheet of cells a chart, so the sheet has the last word.
-        else if (XlsRecords.U16At(_records.Rest, 2) == 0x20) _context.Warn(WarningKind.LeftOut, "A chart was left out.", number);
+        // The list of sheets may call a sheet of cells a chart, so the sheet has the last word; the larger number is that of Microsoft Graph.
+        else if (XlsRecords.U16At(_records.Rest, 2) is 0x20 or 0x8000) _context.Warn(WarningKind.LeftOut, "A chart was left out.", number);
         else blocks = new Grid(this, sheet, number).Read();
         if (sheet.Hidden)
         {
