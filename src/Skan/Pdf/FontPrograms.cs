@@ -235,9 +235,9 @@ internal sealed class TrueTypeFont
         }
         if (best > 0)
             foreach (var (code, glyph) in Pairs(best, context))
-                if (code is > 32 and < 0x110000 and not (>= 0xD800 and < 0xF900)) _characters.TryAdd(glyph, code);
+                if (code is > 32 and < 0x110000 and not (>= 0xD800 and < 0xF900) && _characters.TryAdd(glyph, code)) context.Held(24);
         if (symbols > 0)
-            foreach (var (code, glyph) in Pairs(symbols, context)) _symbols.TryAdd(code, glyph);
+            foreach (var (code, glyph) in Pairs(symbols, context)) if (_symbols.TryAdd(code, glyph)) context.Held(24);
     }
 
     private IEnumerable<(int Code, int Glyph)> Pairs(long at, ReadContext context)
@@ -263,6 +263,7 @@ internal sealed class TrueTypeFont
                 }
                 break;
             case 6:
+                context.Work(_d.U16(at + 8));
                 for (int code = _d.U16(at + 6), i = 0; i < _d.U16(at + 8); i++) if (_d.U16(at + 10 + i * 2) is > 0 and var glyph) yield return (code + i, glyph);
                 break;
             case 12:

@@ -29,34 +29,35 @@ internal sealed class PdfTags
         if (file.DictOf(file.Root?["StructTreeRoot"]) is not { } root) return;
         var roles = file.DictOf(root["RoleMap"]);
         var seen = new HashSet<Dict>(ReferenceEqualityComparer.Instance);
-        var stack = new Stack<(object? Node, int Page, Tag Tag, int Depth)>([(root["K"], -1, Other, 0)]);
+        var stack = new Stack<(object? Node, int Next, int Page, Tag Tag, int Depth)>([(root["K"], 0, -1, Other, 0)]); // Next: the place reached in a list
         while (stack.TryPop(out var top) && seen.Count < MostElements)
         {
             context.Work();
             var node = file.Get(top.Node);
             if (node is double number)
             {
-                if (top.Page >= 0 && !ReferenceEquals(top.Tag, Other) && number is >= 0 and < int.MaxValue) _tags.TryAdd((top.Page, (int)number), top.Tag);
+                if (top.Page >= 0 && !ReferenceEquals(top.Tag, Other) && number is >= 0 and < int.MaxValue && _tags.TryAdd((top.Page, (int)number), top.Tag)) context.Held(48);
                 continue;
             }
             if (top.Depth > Deepest) continue;
             if (node is List<object?> list)
             {
-                context.Work(list.Count);
-                for (var i = list.Count - 1; i >= 0; i--) stack.Push((list[i], top.Page, top.Tag, top.Depth + 1));
+                if (top.Next >= list.Count) continue;
+                stack.Push(top with { Next = top.Next + 1 });
+                stack.Push((list[top.Next], 0, top.Page, top.Tag, top.Depth + 1));
                 continue;
             }
             if (node is not Dict element) continue;
             var page = element["Pg"] is Ref r ? r.Number : top.Page;
             if (element["MCID"] is { } mark)
             {
-                if (element["Stm"] is null) stack.Push((file.Get(mark), page, top.Tag, top.Depth + 1)); // marks in a form of its own are numbered from the start again
+                if (element["Stm"] is null) stack.Push((file.Get(mark), 0, page, top.Tag, top.Depth + 1)); // marks in a form of its own are numbered from the start again
                 continue;
             }
             if (!seen.Add(element)) continue;
             var tag = TagOf(file, element, roles, top.Tag);
             HasHeadings |= tag.Kind == TagKind.Heading;
-            stack.Push((element["K"], page, tag, top.Depth + 1));
+            stack.Push((element["K"], 0, page, tag, top.Depth + 1));
         }
     }
 

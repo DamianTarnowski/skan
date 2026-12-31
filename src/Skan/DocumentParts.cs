@@ -92,6 +92,12 @@ public enum HiddenReason
     OutsidePage,
     /// <summary>Marked as hidden in the document: hidden text, a hidden row, sheet, slide or element of a web page.</summary>
     Marked,
+    /// <summary>Something was drawn over it, as when a name is blacked out but still there.</summary>
+    Covered,
+    /// <summary>Cut away: outside of the part of the page through which it is drawn.</summary>
+    Clipped,
+    /// <summary>Given by the file as the meaning of a drawing that shows far less.</summary>
+    NotDrawn,
 }
 
 /// <summary>Text that is in the file but that a person looking at the document would not see.</summary>

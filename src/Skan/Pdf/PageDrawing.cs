@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Skan.Pdf;
 
 /// <summary>A change of coordinates: x' = A·x + C·y + E, y' = B·x + D·y + F.</summary>
@@ -29,14 +31,19 @@ internal struct Glyph
     public int Mark; // index into PageDrawing.Marks, or -1
     public short Angle; // of the base line, clockwise, in degrees
     public bool IsInvisible, IsInHiddenLayer;
+    public bool IsCut; // outside of the part of the page through which it is drawn
+    public bool IsWindow; // only a shape through which what is painted later is seen
     public HiddenReason? Hidden;
 }
 
 /// <summary>A straight line, level or upright, or a rectangle so thin that it looks like one.</summary>
 internal readonly record struct Rule(double X0, double Y0, double X1, double Y1);
 
-/// <summary>A filled area. <paramref name="Before"/> is the number of glyphs drawn before it, so it lies under those that come later.</summary>
-internal readonly record struct Fill(Bounds Bounds, int Colour, int Before);
+/// <summary>What an area does to the text under it. A picture is told apart, because scans often have their text under them.</summary>
+internal enum Cover : byte { None, Paint, Picture }
+
+/// <summary>A filled area. <paramref name="Before"/> is the number of glyphs drawn before it, so it lies under those that come later, and over the others when it covers them.</summary>
+internal readonly record struct Fill(Bounds Bounds, int Colour, int Before, Cover Cover);
 
 internal readonly record struct DrawnPicture(Bounds Bounds, PdfStream? Stream, Dict Dict, ReadOnlyMemory<byte> Inline, int Mark, int Before);
 
@@ -59,4 +66,15 @@ internal sealed class PageDrawing(double width, double height)
 
     /// <summary>Glyphs drawn that nothing gives a meaning to.</summary>
     public int Unreadable { get; set; }
+
+    /// <summary>Texts that have no place on the page: too small or too far away to be drawn at all, or not what is drawn.</summary>
+    public Dictionary<HiddenReason, StringBuilder> Unseen { get; } = [];
+
+    /// <summary>How much of the page lies under pictures, from 0 to 1.</summary>
+    public double PictureShare()
+    {
+        double area = 0;
+        foreach (var p in Pictures) area += Math.Max(0, Math.Min(Width, p.Bounds.Right) - Math.Max(0, p.Bounds.Left)) * Math.Max(0, Math.Min(Height, p.Bounds.Bottom) - Math.Max(0, p.Bounds.Top));
+        return Math.Min(1, area / Math.Max(1, Width * Height));
+    }
 }

@@ -19,7 +19,11 @@ internal sealed class PdfFile
     private readonly Dictionary<int, object?> _known = [];
     private readonly HashSet<int> _loading = [];
     private readonly Dictionary<int, Pack?> _packs = [];
+    private (int From, int To) _endOfStream = (0, -1), _endOfObject = (0, -1);
     private PdfCrypt? _crypt;
+
+    /// <summary>Whether only the files attached to the document need a password.</summary>
+    public bool AreFilesLocked => _crypt is { AreFilesLocked: true };
     private bool _rebuilt;
 
     /// <summary>An object stream: many small objects packed together.</summary>
@@ -66,20 +70,30 @@ internal sealed class PdfFile
             var lexer = Lexer((int)where + _shift);
             Dict? trailer = null;
             var first = lexer.Next();
-            if (first is Keyword { Value: "xref" }) trailer = ReadTable(lexer);
-            else if (first is double && lexer.Next() is double && lexer.Next() is Keyword { Value: "obj" } && ReadBody(lexer, -1, 0) is PdfStream stream)
+            if (first is Keyword { Value: "xref" })
             {
-                trailer = stream.Dict;
-                ReadPlaces(stream);
+                var free = new List<double>();
+                trailer = ReadTable(lexer, free);
+                // A file for old readers and new ones calls the objects free that only the new ones can find, in the stream named here (7.5.8.4).
+                if (trailer?["XRefStm"] is double hybrid && hybrid >= 0 && hybrid + _shift < _length && seen.Add((int)hybrid)) ReadStreamAt((int)hybrid + _shift);
+                foreach (var number in free) Place(number, Kind.Free, 0, 0);
             }
+            else trailer = ReadStreamAt((int)where + _shift);
             if (trailer is null) continue;
             foreach (var (key, value) in trailer.Items) if (!Trailer.Has(key)) Trailer[key] = value; // the newest section comes first
-            if (trailer["XRefStm"] is double hybrid) queue.Enqueue(hybrid);
             if (trailer["Prev"] is double previous) queue.Enqueue(previous);
+        }
+
+        Dict? ReadStreamAt(int at)
+        {
+            var lexer = Lexer(at);
+            if (lexer.Next() is not double || lexer.Next() is not double || lexer.Next() is not Keyword { Value: "obj" } || ReadBody(lexer, -1, 0) is not PdfStream stream) return null;
+            ReadPlaces(stream);
+            return stream.Dict;
         }
     }
 
-    private Dict? ReadTable(PdfLexer lexer)
+    private Dict? ReadTable(PdfLexer lexer, List<double> free)
     {
         while (true)
         {
@@ -89,7 +103,7 @@ internal sealed class PdfFile
             for (var i = 0; i < count; i++)
             {
                 if (lexer.Next() is not double offset || lexer.Next() is not double generation || lexer.Next() is not Keyword kind) return null;
-                Place(first + i, kind.Value == "n" ? Kind.InFile : Kind.Free, offset, generation);
+                if (kind.Value == "n") Place(first + i, Kind.InFile, offset, generation); else free.Add(first + i);
             }
         }
     }
@@ -172,9 +186,11 @@ internal sealed class PdfFile
             }
         }
         if (_crypt is null) Unlock();
-        foreach (var number in packs)
+        // Files are changed by adding to their end, so of two objects with one number the later one counts.
+        foreach (var (at, number) in packs.Select(p => (_places[p].At, p)).Order().ToList())
             if (Unpack(number) is { } pack)
-                for (var i = 0; i < pack.Numbers.Length; i++) Place(pack.Numbers[i], Kind.InStream, number, i);
+                for (var i = 0; i < pack.Numbers.Length; i++)
+                    if (pack.Numbers[i] is >= 0 and var inside && (!_places.TryGetValue(inside, out var other) || other.Kind != Kind.InFile || other.At < at)) _places[inside] = (Kind.InStream, number, i);
         _known.Clear();
         if (Root is not null) return;
         foreach (var (number, place) in _places.ToArray())
@@ -205,7 +221,12 @@ internal sealed class PdfFile
     public double NumberOf(object? o, double otherwise = 0) => Get(o) is double number ? number : otherwise;
     public int IntOf(object? o, int otherwise = 0) => Get(o) is double number ? (int)Math.Clamp(number, int.MinValue, int.MaxValue) : otherwise;
     public string? NameOf(object? o) => (Get(o) as Name)?.Value;
-    public string? TextOf(object? o) => Get(o) is byte[] bytes && PdfText.Decode(bytes).Trim('\0', ' ', '\r', '\n', '\t') is { Length: > 0 } text ? text : null;
+    public string? TextOf(object? o)
+    {
+        if (Get(o) is not byte[] bytes) return null;
+        _context.Work(1 + bytes.Length / 16);
+        return PdfText.Decode(bytes).Trim('\0', ' ', '\r', '\n', '\t') is { Length: > 0 } text ? text : null;
+    }
 
     /// <summary>At least <paramref name="count"/> numbers, or null.</summary>
     public double[]? NumbersOf(object? o, int count)
@@ -289,14 +310,21 @@ internal sealed class PdfFile
         var length = Get(dict["Length"]) is double given and >= 0 ? (long)given : -1;
         if (length < 0 || at + length > _length || !EndsAt(at + (int)length))
         {
-            var rest = _data.AsSpan(at, _length - at);
-            _context.Work(1);
-            var end = rest.IndexOf("endstream"u8);
-            if (end < 0) end = rest.IndexOf("endobj"u8);
-            length = end < 0 ? rest.Length : end;
-            _context.Work(length / 64);
+            var end = NextAfter(at, "endstream"u8, ref _endOfStream);
+            if (end == _length) end = NextAfter(at, "endobj"u8, ref _endOfObject);
+            length = end - at;
         }
         return new PdfStream(dict, at, (int)length, number, generation);
+    }
+
+    /// <summary>Where the word comes next, or the end of the file. The last answer is remembered, or a file of streams without an end would be gone over again for each of them.</summary>
+    private int NextAfter(int at, ReadOnlySpan<byte> word, ref (int From, int To) known)
+    {
+        if (at >= known.From && at <= known.To) return known.To;
+        var hit = _data.AsSpan(at, _length - at).IndexOf(word);
+        known = (at, hit < 0 ? _length : at + hit);
+        _context.Work(1 + (known.To - at) / 64);
+        return known.To;
     }
 
     private bool EndsAt(int at)
@@ -314,6 +342,7 @@ internal sealed class PdfFile
         if (Get(new Ref(number, 0)) is not PdfStream stream) return null;
         var data = Segment(Data(stream));
         var count = Math.Clamp(IntOf(stream.Dict["N"]), 0, data.Count / 2);
+        _context.Held(data.Count + 8L * count);
         var first = Math.Clamp(IntOf(stream.Dict["First"]), 0, data.Count);
         var lexer = new PdfLexer(data.Array!, 0, first, false, _context);
         int[] numbers = new int[count], offsets = new int[count];
@@ -339,7 +368,9 @@ internal sealed class PdfFile
     /// <summary>The bytes of a stream, unpacked up to the filter that packs pictures.</summary>
     public ReadOnlyMemory<byte> Data(PdfStream stream, out (string Filter, Dict? Parameters)? picture)
     {
-        return PdfFilters.Decode(Raw(stream), Filters(stream.Dict), _context, out picture);
+        var raw = Raw(stream);
+        _context.Work(1 + raw.Length / 64);
+        return PdfFilters.Decode(raw, Filters(stream.Dict), _context, out picture);
     }
 
     /// <summary>The bytes as they are in the file, but for the encryption.</summary>
@@ -348,7 +379,17 @@ internal sealed class PdfFile
         ReadOnlyMemory<byte> raw = _data.AsMemory(stream.Start, Math.Min(stream.Length, _length - stream.Start));
         if (_crypt is null || stream.Number < 0 || NameOf(stream.Dict["Type"]) == "XRef") return raw;
         _context.Unpacked(raw.Length);
-        return _crypt.Stream(raw, stream.Number, stream.Generation);
+        string? own = null;
+        if (stream.Dict["Filter"] is { } filter)
+        {
+            var first = Get(filter) is List<object?> { Count: > 0 } list ? list[0] : filter;
+            if (NameOf(first) == "Crypt")
+            {
+                var parameters = Get(stream.Dict["DecodeParms"]);
+                own = NameOf(DictOf(parameters is List<object?> { Count: > 0 } each ? each[0] : parameters)?["Name"]) ?? "Identity";
+            }
+        }
+        return _crypt.Stream(raw, stream.Number, stream.Generation, NameOf(stream.Dict["Type"]) == "EmbeddedFile", own);
     }
 
     /// <summary>The same for a picture written in the middle of a page.</summary>
@@ -393,15 +434,23 @@ internal sealed class PdfFile
         var pages = new List<PdfPage>();
         if (Root is not { } root) return pages;
         var seen = new HashSet<Dict>(ReferenceEqualityComparer.Instance);
-        var stack = new Stack<(object? Node, object? Resources, object? Media, object? Crop, object? Rotate)>([(root["Pages"], null, null, null, null)]);
+        // Of each list on the way down only the place is kept, not all that is still to come: a short file can say a long list again and again.
+        var stack = new Stack<(List<object?> Kids, int Next, object? Resources, object? Media, object? Crop, object? Rotate)>([([root["Pages"]], 0, null, null, null, null)]);
         while (stack.TryPop(out var above))
         {
             _context.Work();
-            if (Get(above.Node) is not Dict node || !seen.Add(node)) continue;
+            if (above.Next >= above.Kids.Count) continue;
+            stack.Push(above with { Next = above.Next + 1 });
+            var kid = above.Kids[above.Next];
+            if (Get(kid) is not Dict node)
+            {
+                if (kid is Ref) _context.Warn(WarningKind.Damaged, "A page that the document names is not in the file.");
+                continue;
+            }
+            if (!seen.Add(node)) continue;
             object? resources = node["Resources"] ?? above.Resources, media = node["MediaBox"] ?? above.Media, crop = node["CropBox"] ?? above.Crop, rotate = node["Rotate"] ?? above.Rotate;
-            if (Get(node["Kids"]) is List<object?> kids && NameOf(node["Type"]) != "Page")
-                for (var i = kids.Count - 1; i >= 0; i--) stack.Push((kids[i], resources, media, crop, rotate));
-            else pages.Add(MakePage(node, resources, media, crop, rotate, (above.Node as Ref)?.Number ?? -1));
+            if (Get(node["Kids"]) is List<object?> kids && NameOf(node["Type"]) != "Page") stack.Push((kids, 0, resources, media, crop, rotate));
+            else pages.Add(MakePage(node, resources, media, crop, rotate, (kid as Ref)?.Number ?? -1));
         }
         return pages;
     }
@@ -421,21 +470,31 @@ internal sealed class PdfFile
         }
     }
 
-    /// <summary>What a page draws: one stream or several, which are read as if joined with a line break.</summary>
-    public ArraySegment<byte> Contents(PdfPage page)
+    /// <summary>What a page draws: one stream or several, which are read as if joined with a line break. <paramref name="isWhole"/> says whether all of them could be read.</summary>
+    public ArraySegment<byte> Contents(PdfPage page, out bool isWhole)
     {
         var contents = Get(page.Dict["Contents"]);
-        if (contents is PdfStream one) return Segment(Data(one));
+        isWhole = contents is not null || page.Dict["Contents"] is null; // a page may be empty, but not point to nothing
+        if (contents is PdfStream one) return Segment(Read(one, ref isWhole));
         if (contents is not List<object?> many) return new([]);
         var all = new MemoryStream();
         foreach (var part in many)
         {
-            if (Get(part) is not PdfStream stream) continue;
-            all.Write(Data(stream).Span);
+            _context.Work();
+            if (Get(part) is not PdfStream stream) { isWhole = false; continue; }
+            all.Write(Read(stream, ref isWhole).Span);
             all.WriteByte(10);
             if (all.Length > _context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"A page takes more than {_context.LargestPart} bytes when unpacked.");
         }
         return new(all.GetBuffer(), 0, (int)all.Length);
+
+        ReadOnlyMemory<byte> Read(PdfStream stream, ref bool isWhole)
+        {
+            var data = Data(stream, out var unknown);
+            if (unknown is null) return data;
+            isWhole = false;
+            return default;
+        }
     }
 }
 

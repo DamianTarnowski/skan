@@ -553,7 +553,7 @@ public class PdfReaderTests
         Assert.Equal(["This is page 5", "This is page 2", "This is page 2"], Strict.Read(taken.Data.ToArray()).Pages.Select(p => string.Join(' ', p.Words.Select(w => w.Text))));
         Assert.DoesNotContain("alert", Encoding.Latin1.GetString(taken.Data.Span));
         Assert.True(taken.Data.Length < data.Length);
-        Assert.Equal(ReadRejection.Unsupported, Assert.IsType<PagesResult.Rejected>(PdfPages.Take(data, [7])).Reason);
+        Assert.Equal(ReadRejection.NoSuchPage, Assert.IsType<PagesResult.Rejected>(PdfPages.Take(data, [7])).Reason);
         Assert.Throws<ArgumentException>(() => PdfPages.Take(data, []));
         Assert.Throws<ArgumentOutOfRangeException>(() => PdfPages.Take(data, [0]));
         Assert.Equal(ReadRejection.UnknownFormat, Assert.IsType<PagesResult.Rejected>(PdfPages.Take(Bytes("just text"), [1])).Reason);

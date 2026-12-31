@@ -16,14 +16,13 @@ internal sealed class CMap
     private readonly List<(uint Low, uint High, byte[] First)> _textRanges = [];
 
     public bool HasText => _text.Count + _textRanges.Count > 0;
-    public bool HasSpaces => _spaces.Count > 0;
+    public int Spaces => _spaces.Count;
     public bool IsVertical { get; private set; }
 
     public string? Text(uint code)
     {
         if (_text.TryGetValue(code, out var text)) return text;
-        var (low, high, first) = Last(_textRanges, code, r => r.Low);
-        if (first is null || code > high) return null;
+        if (Holding(_textRanges, code, r => (r.Low, r.High)) is not (var low, _, var first)) return null;
         var bytes = (byte[])first.Clone();
         var add = code - low;
         for (var k = bytes.Length - 1; k >= 0 && add > 0; k--, add >>= 8)
@@ -37,20 +36,21 @@ internal sealed class CMap
     public int Cid(uint code)
     {
         if (_cids.TryGetValue(code, out var cid)) return cid;
-        if (Last(_ranges, code, r => r.Low) is var range && range.High >= code && range.Low <= code && _ranges.Count > 0) return range.Cid + (int)(code - range.Low);
+        if (Holding(_ranges, code, r => (r.Low, r.High)) is { } range) return range.Cid + (int)(code - range.Low);
         return _cids.Count + _ranges.Count == 0 ? (int)code : 0;
     }
 
-    /// <summary>The last of the sorted ranges that does not start after the code.</summary>
-    private static T? Last<T>(List<T> ranges, uint code, Func<T, uint> start)
+    /// <summary>The narrowest of the sorted ranges around the code: one may lie in another, as an exception in a rule.</summary>
+    private static T? Holding<T>(List<T> ranges, uint code, Func<T, (uint Low, uint High)> ends) where T : struct
     {
         int low = 0, high = ranges.Count;
         while (low < high)
         {
             var middle = (low + high) / 2;
-            if (start(ranges[middle]) <= code) low = middle + 1; else high = middle;
+            if (ends(ranges[middle]).Low <= code) low = middle + 1; else high = middle;
         }
-        return low > 0 ? ranges[low - 1] : default;
+        for (var back = 0; back < 16 && low - 1 - back >= 0; back++) if (ends(ranges[low - 1 - back]).High >= code) return ranges[low - 1 - back];
+        return null;
     }
 
     /// <summary>How many bytes the next code takes: every byte must lie between those of one of the ranges.</summary>
@@ -86,11 +86,12 @@ internal sealed class CMap
                 if (operands.Count < 4096) operands.Add(next); // a section has at most 100 entries
                 continue;
             }
+            context.Held(24 * operands.Count);
             switch (word.Value)
             {
                 case "endcodespacerange":
                     for (var i = 0; i + 1 < operands.Count && map._spaces.Count < MostSpaces; i += 2)
-                        if (operands[i] is byte[] { Length: > 0 and <= 4 } low && operands[i + 1] is byte[] high) map._spaces.Add((low.Length, Code(low), Code(high)));
+                        if (operands[i] is byte[] { Length: > 0 and <= 4 } low && operands[i + 1] is byte[] high && (low.Length, Code(low), Code(high)) is var space && !map._spaces.Contains(space)) map._spaces.Add(space);
                     break;
                 case "endbfchar":
                     for (var i = 0; i + 1 < operands.Count; i += 2)
@@ -114,8 +115,8 @@ internal sealed class CMap
             }
             operands.Clear();
         }
-        map._ranges.Sort((a, b) => a.Low.CompareTo(b.Low));
-        map._textRanges.Sort((a, b) => a.Low.CompareTo(b.Low));
+        map._ranges.Sort((a, b) => (a.Low, b.High).CompareTo((b.Low, a.High)));
+        map._textRanges.Sort((a, b) => (a.Low, b.High).CompareTo((b.Low, a.High)));
         return map;
     }
 

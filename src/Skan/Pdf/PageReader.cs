@@ -8,7 +8,9 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
 {
     private const int MostSaved = 512, MostForms = 24, MostMarks = 1 << 18, MostRules = 60_000, MostFills = 20_000, MostPictures = 20_000, MostPoints = 1 << 18, MostAnnotations = 20_000;
     private const int SmallForm = 1 << 16, FormsKept = 1 << 24;
+    private const int MostGlyphs = 2_000_000;
     private const int Unknown = -1;
+    private static readonly string Unread = new('\uFFFD', 1); // stands for a letter that the font does not explain, until the mark around it does
 
     private enum Space : byte { Grey, Rgb, Cmyk, Tint, Other }
 
@@ -19,33 +21,40 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         public double Size, CharSpace, WordSpace, Scale, Leading, Rise, LineWidth;
         public int Mode, Fill, Stroke;
         public Space FillSpace, StrokeSpace;
-        public double Opacity; // of what is filled, letters too
+        public double Opacity, StrokeOpacity; // of what is filled, letters too, and of lines
+        public bool IsBlended; // mixed with what is under it, as the mark of a highlighter
+        public Bounds Clip; // what is drawn outside of it is not seen
+        public bool IsRough; // the clip is of another shape than a rectangle, and what is known is only the rectangle around it
 
         /// <summary>The colour that is seen; not known when what lies under it shines through.</summary>
-        public readonly int Seen => Opacity < 0.9 ? Unknown : Fill;
-        public readonly bool IsFaint => Opacity < 0.02;
+        public readonly int Seen => Opacity < 0.9 || IsBlended ? Unknown : Fill;
+        public readonly int SeenStroke => StrokeOpacity < 0.9 || IsBlended ? Unknown : Stroke;
+        public readonly bool IsFaint => Opacity <= 0.05;
 
-        public static State At(Matrix ctm) => new() { Ctm = ctm, Size = 1, Scale = 1, LineWidth = 1, Opacity = 1 };
+        public static State At(Matrix ctm) => new() { Ctm = ctm, Size = 1, Scale = 1, LineWidth = 1, Opacity = 1, StrokeOpacity = 1, Clip = new(-1e9, -1e9, 1e9, 1e9) };
     }
 
     private readonly Dictionary<Dict, PdfFont> _fonts = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<PdfStream, Func<int, string?>?> _programs = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<PdfStream, object?> _programs = new(ReferenceEqualityComparer.Instance);
     private readonly List<ContentLexer> _lexers = []; // one for each depth of forms
     private readonly Dictionary<PdfStream, ArraySegment<byte>> _formContents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<PdfStream> _open = new(ReferenceEqualityComparer.Instance);
     private readonly List<(double X, double Y, bool IsMove, bool IsCurve)> _path = [];
     private readonly State[] _saved = new State[MostSaved];
-    private readonly HashSet<int> _hiddenLayers = HiddenLayers(file);
-    private int _savedCount, _forms, _kept, _mark, _hiddenDepth;
+    private readonly HashSet<int> _hiddenLayers = HiddenLayers(file, context);
+    private readonly Dictionary<Dict, bool> _groups = new(ReferenceEqualityComparer.Instance); // of layers, and whether they are hidden
+    private int _savedCount, _forms, _kept, _mark, _hiddenDepth, _number, _meanings;
+    private bool _clips;
     private PageDrawing _page = new(0, 0);
     private State _s;
     private Matrix _tm = Matrix.One, _line = Matrix.One;
 
-    private readonly record struct Open(string? ActualText, int From, int Before, bool IsHidden);
+    private readonly record struct Open(byte[]? ActualText, int From, int Before, bool IsHidden);
     private readonly Stack<Open> _marks = [];
 
-    public PageDrawing Read(PdfPage page)
+    public PageDrawing Read(PdfPage page, int number)
     {
+        _number = number;
         var (left, bottom, right, top) = (page.Box[0], page.Box[1], page.Box[2], page.Box[3]);
         var isTurned = page.Turns % 2 == 1;
         _page = isTurned ? new(top - bottom, right - left) : new(right - left, top - bottom);
@@ -57,24 +66,54 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             2 => new Matrix(-1, 0, 0, 1, right, -bottom),
             _ => new Matrix(0, -1, -1, 0, top, right),
         };
-        (_s, _savedCount, _mark, _hiddenDepth) = (State.At(start), 0, -1, 0);
+        (_s, _savedCount, _mark, _hiddenDepth, _meanings) = (State.At(start), 0, -1, 0, 0);
         _marks.Clear();
-        Run(file.Contents(page), page.Resources);
+        var content = file.Contents(page, out var isWhole);
+        if (!isWhole) context.Warn(WarningKind.LeftOut, "A part of what the page draws is missing or cannot be unpacked.", number);
+        Run(content, page.Resources);
         if (file.Get(page.Dict["Annots"]) is List<object?> annotations)
             for (var i = 0; i < annotations.Count && i < MostAnnotations; i++) if (file.Get(annotations[i]) is Dict annotation) Annotate(annotation, start);
+        if (_page.Fills.Count >= MostFills) context.Warn(WarningKind.LeftOut, "The page has so many painted areas that text which cannot be seen on them may have been taken for ordinary text.", number);
         return _page;
     }
 
     /// <summary>Layers that the document opens with switched off.</summary>
-    private static HashSet<int> HiddenLayers(PdfFile file)
+    private static HashSet<int> HiddenLayers(PdfFile file, ReadContext context)
     {
         var hidden = new HashSet<int>();
-        var settings = file.DictOf(file.DictOf(file.Root?["OCProperties"])?["D"]);
-        if (file.Get(settings?["OFF"]) is List<object?> off) foreach (var layer in off) if (layer is Ref r) hidden.Add(r.Number);
+        var layers = file.DictOf(file.Root?["OCProperties"]);
+        var settings = file.DictOf(layers?["D"]);
+        if (file.NameOf(settings?["BaseState"]) == "OFF")
+        {
+            foreach (var number in Numbers(layers?["OCGs"])) hidden.Add(number);
+            foreach (var number in Numbers(settings?["ON"])) hidden.Remove(number);
+        }
+        foreach (var number in Numbers(settings?["OFF"])) hidden.Add(number);
         return hidden;
+
+        IEnumerable<int> Numbers(object? list)
+        {
+            if (file.Get(list) is not List<object?> all) yield break;
+            context.Work(all.Count);
+            foreach (var one in all) if (one is Ref r) yield return r.Number;
+        }
     }
 
-    private bool IsHiddenLayer(object? layer) => _hiddenLayers.Count > 0 && layer is Ref r && _hiddenLayers.Contains(r.Number);
+    private bool IsHiddenLayer(object? layer)
+    {
+        if (layer is Ref r && _hiddenLayers.Contains(r.Number)) return true;
+        if (layer is null || file.DictOf(layer) is not { } group || file.NameOf(group["Type"]) != "OCMD") return false;
+        if (_groups.TryGetValue(group, out var known)) return known;
+        // A group of layers, and which of them have to be on for it to be seen (8.11.2.2).
+        int on = 0, off = 0;
+        foreach (var one in file.Get(group["OCGs"]) as List<object?> ?? [group["OCGs"]])
+        {
+            context.Work();
+            if (one is not Ref member) continue;
+            if (_hiddenLayers.Contains(member.Number)) off++; else on++;
+        }
+        return _groups[group] = file.NameOf(group["P"]) switch { "AllOn" => off > 0, "AnyOff" => on > 0 && off == 0, "AllOff" => on > 0, _ => off > 0 && on == 0 };
+    }
 
     private void Annotate(Dict annotation, in Matrix start)
     {
@@ -101,17 +140,32 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         else if (kind == "Widget" && Inherited(annotation, "FT") is Name { Value: "Tx" or "Ch" } && file.TextOf(Inherited(annotation, "V")) is { } value)
         {
             // A field that was filled in by a program that left drawing it to the viewer.
-            context.Characters(value.Length);
-            var size = Math.Clamp(place.Height * 0.7, 4, 11);
-            var width = Math.Min(size / 2, (place.Width - 2) / Math.Max(1, value.Length));
-            foreach (var word in value.AsSpan().SplitAny(' ', '\t', '\r', '\n', '\u00A0'))
+            Write(value, place);
+        }
+        else if (kind == "FreeText" && file.TextOf(annotation["Contents"]) is { } note) Write(note, place);
+    }
+
+    /// <summary>Sets a text into a box, in letters as large as fit in, for want of anything that says how.</summary>
+    private void Write(string text, Bounds place)
+    {
+        context.Characters(text.Length);
+        var lineBreaks = text.AsSpan().Count('\n');
+        var size = Math.Clamp(Math.Min(place.Height * 0.7 / (1 + lineBreaks), Math.Max(Math.Min(place.Height * 0.7, 2 * place.Width / text.Length), Math.Sqrt(place.Width * place.Height / (0.7 * text.Length)))), 1.5, 11);
+        double x = place.Left + 2, y = place.Height < 2 * size ? place.Bottom - size * 0.3 : place.Top + size;
+        for (var from = 0; from < text.Length;)
+        {
+            var end = from;
+            while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
+            context.Work();
+            if (end > from)
             {
-                var (from, length) = word.GetOffsetAndLength(value.Length);
-                if (length == 0) continue;
-                var x = place.Left + 2 + from * width;
-                context.Work();
-                _page.Glyphs.Add(new() { Text = value.Substring(from, length), X0 = x, X1 = x + length * width, Y0 = place.Bottom - size * 0.3, Y1 = place.Bottom - size * 0.3, Size = size, Mark = -1 });
+                var width = (end - from) * size / 2;
+                if (x + width > place.Right && x > place.Left + 2) (x, y) = (place.Left + 2, y + 1.2 * size);
+                _page.Glyphs.Add(new() { Text = text[from..end], X0 = x, X1 = x + width, Y0 = y, Y1 = y, Size = size, Mark = -1 });
+                x += width + size / 2;
             }
+            if (end < text.Length && text[end] == '\n') (x, y) = (place.Left + 2, y + 1.2 * size);
+            from = end + 1;
         }
     }
 
@@ -136,6 +190,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         context.Work(200); // two forms that each draw the next one twice make millions out of a few lines
         var (state, tm, line, floor) = (_s, _tm, _line, _savedCount);
         _s.Ctm = MatrixOf(form.Dict["Matrix"]) * _s.Ctm;
+        if (file.NumbersOf(form.Dict["BBox"], 4) is { } box && box[0] != box[2] && box[1] != box[3]) Clip(_s.Ctm.Around(box[0], box[1], box[2], box[3]), IsUpright(_s.Ctm));
         if (!_formContents.TryGetValue(form, out var content))
         {
             content = PdfFile.Segment(file.Data(form));
@@ -157,6 +212,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var lexer = _lexers[_forms];
         lexer.Start(content);
         int saved = _savedCount, marks = _marks.Count;
+        _clips = false;
         (double X, double Y) begin = default;
         double N(int fromEnd) => lexer.Number(fromEnd);
         object? Resource(string kind, string? name) => name is null ? null : file.DictOf(resources[kind])?[name];
@@ -272,7 +328,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     break;
 
                 case Op.Object:
-                    if (file.Get(Resource("XObject", lexer.Name(1))) is not PdfStream drawn) break;
+                    if (file.Get(Resource("XObject", lexer.Name(1))) is not PdfStream drawn)
+                    {
+                        context.Warn(WarningKind.LeftOut, "The page draws something that is not in the file.", _number);
+                        break;
+                    }
                     if (file.NameOf(drawn.Dict["Subtype"]) != "Image") Form(drawn, resources);
                     else if (!IsHiddenLayer(drawn.Dict["OC"])) Picture(drawn, drawn.Dict, default);
                     break;
@@ -282,7 +342,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     Picture(null, dict, data);
                     break;
                 case Op.Shade:
-                    AddFill(new(0, 0, _page.Width, _page.Height), Unknown); // within a clip that is not followed, so it may be anywhere
+                    AddFill(new(0, 0, _page.Width, _page.Height), Unknown); // all that the clip lets through
                     break;
 
                 case Op.BeginMark or Op.BeginMarkWith:
@@ -325,12 +385,16 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     if (_path.Count > 0 && op is Op.CloseFillStroke or Op.CloseFillStrokeEvenOdd) AddPoint(begin);
                     Paint(true, true, op is Op.FillStrokeEvenOdd or Op.CloseFillStrokeEvenOdd);
                     break;
+                case Op.Clip or Op.ClipEvenOdd:
+                    _clips = true;
+                    break;
                 case Op.PathEnd:
-                    _path.Clear();
+                    EndPath();
                     break;
             }
         }
         while (_marks.Count > marks) EndMark();
+        _clips = false;
         _path.Clear();
     }
 
@@ -338,6 +402,9 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     {
         if (file.Get(settings["Font"]) is List<object?> { Count: >= 2 } font) (_s.Font, _s.Size) = (FontOf(file.DictOf(font[0])), file.NumberOf(font[1], 1));
         if (file.Get(settings["ca"]) is double opacity) _s.Opacity = opacity;
+        if (file.Get(settings["CA"]) is double lines) _s.StrokeOpacity = lines;
+        if (settings.Has("BM")) _s.IsBlended = (file.Get(settings["BM"]) is List<object?> { Count: > 0 } modes ? file.NameOf(modes[0]) : file.NameOf(settings["BM"])) is not ("Normal" or "Compatible" or null);
+        if (settings.Has("SMask")) _s.IsBlended |= file.Get(settings["SMask"]) is Dict;
         if (file.Get(settings["LW"]) is double width) _s.LineWidth = width;
     }
 
@@ -400,7 +467,9 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var isHidden = tag == "OC" && IsHiddenLayer(properties);
         if (isHidden) _hiddenDepth++;
         var dict = file.DictOf(properties);
-        _marks.Push(new(file.Get(dict?["ActualText"]) is byte[] actual ? PdfText.Decode(actual) : null, _page.Glyphs.Count, _mark, isHidden));
+        var meaning = file.Get(dict?["ActualText"]) as byte[];
+        if (meaning is not null) _meanings++;
+        _marks.Push(new(meaning, _page.Glyphs.Count, _mark, isHidden));
         var inArtifact = _mark >= 0 && _page.Marks[_mark].IsArtifact;
         if (tag == "Artifact") Mark(new(-1, true, file.NameOf(dict?["Subtype"]) ?? file.NameOf(dict?["Type"])));
         else if (!inArtifact && _forms == 0 && file.Get(dict?["MCID"]) is double and >= 0 and < int.MaxValue and var number) Mark(new((int)number, false, tag));
@@ -417,14 +486,28 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var mark = _marks.Pop();
         _mark = mark.Before;
         if (mark.IsHidden) _hiddenDepth--;
-        if (mark.ActualText is null || mark.From >= _page.Glyphs.Count) return;
+        if (mark.ActualText is null) return;
+        _meanings--;
+        if (mark.From >= _page.Glyphs.Count) return;
         // The file says what these glyphs mean together, for example that a hyphen is only there because the line ends.
         var glyphs = CollectionsMarshal.AsSpan(_page.Glyphs)[mark.From..];
-        var text = mark.ActualText.Trim('\u200B', '\uFEFF', '\0');
+        context.Work(1 + mark.ActualText.Length / 16);
+        var text = PdfText.Decode(mark.ActualText).Trim('\u200B', '\uFEFF', '\0');
         context.Characters(text.Length);
-        if (text.Length == glyphs.Length)
+        int characters = 0, drawn = 0;
+        foreach (var _ in text.EnumerateRunes()) characters++;
+        foreach (ref readonly var g in glyphs) drawn += g.Text.Length;
+        if (characters > 4 * drawn + 16)
         {
-            for (var i = 0; i < text.Length; i++) glyphs[i].Text = text[i].ToString();
+            // A word or two may be written out where an abbreviation or a sign is drawn, but not a story.
+            Unseen(text, HiddenReason.NotDrawn);
+            _page.Unreadable += _page.Glyphs.RemoveAll(g => ReferenceEquals(g.Text, Unread));
+            return;
+        }
+        if (characters == glyphs.Length)
+        {
+            var i = 0;
+            foreach (var rune in text.EnumerateRunes()) glyphs[i++].Text = rune.IsBmp ? ((char)rune.Value).ToString() : rune.ToString();
             return;
         }
         var (first, last) = (glyphs[0], glyphs[^1]);
@@ -462,14 +545,21 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var size = Math.Sqrt(c * c + d * d) * font.Em;
         var isVertical = font.IsVertical;
         var angle = isVertical ? Angle(-c, -d) : Angle(a, b);
-        var isVisible = _s.Mode is not 3 && !_s.IsFaint;
+        // Filled, outlined, both or neither (9.3.6); from 4 on, what is drawn later is seen only through the letters.
+        var mode = _s.Mode is >= 0 and <= 7 ? _s.Mode & 3 : 0;
+        var isWindow = _s.Mode == 7;
+        var isLine = mode == 1 || mode == 2 && _s.Seen >= 0xF0F0F0; // white letters with a dark outline are seen
+        var isVisible = mode != 3 && !(isLine ? _s.StrokeOpacity <= 0.05 : _s.IsFaint);
+        var colour = isLine ? _s.SeenStroke : _s.Seen;
+        if (_s.Mode is >= 4 and <= 7) _s.IsRough = true;
+        double riseX = 0.7 * c * font.Em, riseY = 0.7 * d * font.Em;
         double moved = 0;
         context.Work(s.Length);
         while (!s.IsEmpty)
         {
             s = s[font.Next(s, out var glyph)..];
             var advance = isVertical ? -_s.Size + _s.CharSpace : (glyph.Width * _s.Size + _s.CharSpace + (glyph.IsSpace ? _s.WordSpace : 0)) * _s.Scale;
-            if (glyph.Text is null)
+            if (glyph.Text is null && _meanings == 0)
             {
                 if (glyph.Width != 0 && isVisible) _page.Unreadable++;
             }
@@ -478,12 +568,16 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 var (x1, y1) = isVertical ? (x - c, y - d) : (x + a * glyph.Width, y + b * glyph.Width);
                 if (size > 0.01 && double.IsFinite(x1 + y1 + size) && Math.Abs(x1) + Math.Abs(y1) < 1e6)
                 {
-                    context.Characters(glyph.Text.Length);
+                    var text = glyph.Text ?? Unread; // what it means is said by the mark around it
+                    context.Characters(text.Length);
+                    if (_page.Glyphs.Count >= MostGlyphs) throw new ReadStopped(ReadRejection.TooLarge, $"A page has more than {MostGlyphs} letters.");
                     _page.Glyphs.Add(new()
                     {
-                        Text = glyph.Text, X0 = x, Y0 = y, X1 = x1, Y1 = y1, Size = size, Font = font, Colour = _s.Seen, Mark = _mark, Angle = angle, IsInvisible = !isVisible, IsInHiddenLayer = _hiddenDepth > 0,
+                        Text = text, X0 = x, Y0 = y, X1 = x1, Y1 = y1, Size = size, Font = font, Colour = colour, Mark = _mark, Angle = angle,
+                        IsInvisible = !isVisible, IsWindow = isWindow, IsInHiddenLayer = _hiddenDepth > 0, IsCut = IsCut(x, y, x1, y1, riseX, riseY),
                     });
                 }
+                else if (glyph.Text is not null) Unseen(glyph.Text, size > 0.01 ? HiddenReason.OutsidePage : HiddenReason.TooSmall);
             }
             moved += advance;
             if (isVertical) (x, y) = (x + advance * toPage.C, y + advance * toPage.D);
@@ -499,17 +593,76 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         }
     }
 
-    private void Picture(PdfStream? stream, Dict dict, ReadOnlyMemory<byte> inline)
+    private void Unseen(string text, HiddenReason reason)
     {
-        if (_hiddenDepth > 0 || _page.Pictures.Count >= MostPictures) return;
-        var place = _s.Ctm.Around(0, 0, 1, 1);
-        _page.Pictures.Add(new(place, stream, dict, inline, _mark, _page.Glyphs.Count));
-        AddFill(place, Unknown);
+        context.Characters(text.Length);
+        if (!_page.Unseen.TryGetValue(reason, out var all)) _page.Unseen[reason] = all = new();
+        if (reason == HiddenReason.NotDrawn && all.Length > 0) all.Append(' ');
+        all.Append(text);
     }
 
-    private void AddFill(Bounds place, int colour)
+    /// <summary>Whether a letter lies outside of the clip, but for a sliver.</summary>
+    private bool IsCut(double x0, double y0, double x1, double y1, double riseX, double riseY)
     {
-        if (_page.Fills.Count < MostFills) _page.Fills.Add(new(place, colour, _page.Glyphs.Count));
+        double left = Math.Min(x0, x1) + Math.Min(0, riseX), right = Math.Max(x0, x1) + Math.Max(0, riseX), top = Math.Min(y0, y1) + Math.Min(0, riseY), bottom = Math.Max(y0, y1) + Math.Max(0, riseY);
+        double width = 0.2 * (right - left), height = 0.2 * (bottom - top);
+        return right - width < _s.Clip.Left || left + width > _s.Clip.Right || bottom - height < _s.Clip.Top || top + height > _s.Clip.Bottom;
+    }
+
+    private static bool IsUpright(in Matrix m) => Math.Abs(m.B) + Math.Abs(m.C) < 1e-6 * (Math.Abs(m.A) + Math.Abs(m.D)) || Math.Abs(m.A) + Math.Abs(m.D) < 1e-6 * (Math.Abs(m.B) + Math.Abs(m.C));
+
+    private void Clip(Bounds to, bool isExact)
+    {
+        if (!double.IsFinite(to.Left + to.Top + to.Right + to.Bottom)) return;
+        _s.Clip = Common(_s.Clip, to);
+        _s.IsRough |= !isExact;
+    }
+
+    /// <summary>What two rectangles share; one without any width or height when they are apart.</summary>
+    private static Bounds Common(Bounds a, Bounds b)
+    {
+        double left = Math.Max(a.Left, b.Left), top = Math.Max(a.Top, b.Top);
+        return new(left, top, Math.Max(left, Math.Min(a.Right, b.Right)), Math.Max(top, Math.Min(a.Bottom, b.Bottom)));
+    }
+
+    /// <summary>Forgets the path, after making the clip of it when an operator before asked for that.</summary>
+    private void EndPath()
+    {
+        if (_clips && _path.Count is > 0 and < MostPoints)
+        {
+            double x0 = double.MaxValue, y0 = x0, x1 = double.MinValue, y1 = x1;
+            context.Work(_path.Count / 8);
+            var isLevel = _path.Count is 4 or 5;
+            for (var i = 0; i < _path.Count; i++)
+            {
+                var (x, y, isMove, isCurve) = _path[i];
+                (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
+                isLevel &= !isCurve && isMove == (i == 0) && (i == 0 || Math.Abs(x - _path[i - 1].X) < 0.01 != Math.Abs(y - _path[i - 1].Y) < 0.01);
+            }
+            Clip(new(x0, y0, x1, y1), isLevel);
+        }
+        _clips = false;
+        _path.Clear();
+    }
+
+    private void Picture(PdfStream? stream, Dict dict, ReadOnlyMemory<byte> inline)
+    {
+        if (_hiddenDepth > 0) return;
+        var place = _s.Ctm.Around(0, 0, 1, 1);
+        if (!double.IsFinite(place.Left + place.Top + place.Right + place.Bottom)) return;
+        var seen = Common(place, _s.Clip);
+        if (seen.Width * seen.Height > 0) place = seen;
+        if (_page.Pictures.Count < MostPictures) _page.Pictures.Add(new(place, stream, dict, inline, _mark, _page.Glyphs.Count));
+        else context.Warn(WarningKind.LeftOut, "The page has too many pictures; the last ones were left out.", _number);
+        var isWhole = _s is { Opacity: >= 0.9, IsBlended: false } && IsUpright(_s.Ctm) && !dict.Has("SMask") && !dict.Has("Mask") && file.Get(dict["ImageMask"] ?? dict["IM"]) is not true;
+        AddFill(place, Unknown, isWhole ? Cover.Picture : Cover.None);
+    }
+
+    private void AddFill(Bounds place, int colour, Cover cover = Cover.None)
+    {
+        if (_page.Fills.Count >= MostFills) return;
+        place = Common(place, _s.Clip);
+        if (place.Width > 0 && place.Height > 0) _page.Fills.Add(new(place, colour, _page.Glyphs.Count, _s.IsRough ? Cover.None : cover));
     }
 
     private void AddPoint((double X, double Y) at, bool isMove = false, bool isCurve = false)
@@ -520,9 +673,12 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     /// <summary>Keeps what of a path may be a line of a table, and what may lie under a text.</summary>
     private void Paint(bool fill, bool stroke, bool evenOdd = false)
     {
-        if (_hiddenDepth > 0) _path.Clear();
+        if (_hiddenDepth > 0) EndPath();
         var thickness = _s.LineWidth * Math.Sqrt(Math.Abs(_s.Ctm.A * _s.Ctm.D - _s.Ctm.B * _s.Ctm.C));
         fill &= !_s.IsFaint;
+        stroke &= _s.StrokeOpacity > 0.05;
+        // What covers the text under it. A pattern may have holes.
+        var over = _s is { Opacity: >= 0.9, IsBlended: false } && _s.FillSpace != Space.Other ? Cover.Paint : Cover.None;
         var isDark = _s.Seen is Unknown or < 0xFEFEFE;
         (Bounds Box, double Area)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
         for (var i = 0; i < _path.Count;)
@@ -541,7 +697,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 if (!stroke || k == i || isCurve) continue;
                 var (px, py) = (_path[k - 1].X, _path[k - 1].Y);
                 if (Math.Abs(px - x) < 0.5 == Math.Abs(py - y) < 0.5) continue; // neither level nor upright, or a point
-                if (thickness > 3) AddFill(new(Math.Min(px, x) - thickness / 2, Math.Min(py, y) - thickness / 2, Math.Max(px, x) + thickness / 2, Math.Max(py, y) + thickness / 2), _s.Stroke);
+                if (thickness > 3) AddFill(new(Math.Min(px, x) - thickness / 2, Math.Min(py, y) - thickness / 2, Math.Max(px, x) + thickness / 2, Math.Max(py, y) + thickness / 2), _s.SeenStroke, _s.SeenStroke != Unknown ? Cover.Paint : Cover.None);
                 else if (_s.Stroke is Unknown or < 0xFEFEFE) AddRule(px, py, x, y);
             }
             if (fill && end - i >= 3)
@@ -562,7 +718,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 else if (w < 2.5 && h > 4 && !hasCurve) { if (isDark) AddRule((x0 + x1) / 2, y0, (x0 + x1) / 2, y1); }
                 else if (w > 2.5 && h > 2.5)
                 {
-                    if (hasCurve) AddFill(box, _s.Seen == 0xFFFFFF ? Unknown : _s.Seen);
+                    if (hasCurve) AddFill(box, _s.Seen == 0xFFFFFF ? Unknown : _s.Seen, Math.Abs(area) > 0.9 * w * h ? over : Cover.None);
                     else if (Math.Abs(area) > 0.5 * w * h) outer = (box, area);
                     else if (isDark) // a thin figure that goes around, or an L
                         for (var k = i + 1; k < end; k++)
@@ -572,11 +728,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             i = end;
         }
         Settle();
-        _path.Clear();
+        EndPath();
 
         void Settle()
         {
-            if (outer is var (box, _)) AddFill(box, _s.Seen);
+            if (outer is var (box, area)) AddFill(box, _s.Seen, Math.Abs(area) > 0.9 * box.Width * box.Height ? over : Cover.None);
             outer = null;
         }
 

@@ -16,10 +16,15 @@ internal sealed class PdfCrypt
     ];
 
     private readonly byte[] _key;
-    private readonly string _streams, _strings;
+    private readonly string _streams, _strings, _files;
+    private readonly Func<string, string> _methods;
     private readonly bool _oneKey; // from revision 5 on, every object has the same key
 
-    private PdfCrypt(byte[] key, string streams, string strings, bool oneKey) => (_key, _streams, _strings, _oneKey) = (key, streams, strings, oneKey);
+    private PdfCrypt(byte[] key, string streams, string strings, string files, bool oneKey, Func<string, string> methods) =>
+        (_key, _streams, _strings, _files, _oneKey, _methods) = (key, streams, strings, files, oneKey, methods);
+
+    /// <summary>Whether the document is open to everybody and only the files attached to it need a password (7.6.5.1).</summary>
+    public bool AreFilesLocked => _key.Length == 0;
 
     /// <summary>The handler, or null when neither the password nor an empty one opens the file.</summary>
     public static PdfCrypt? Open(Dict e, byte[] id, string? password, Func<object?, object?> get)
@@ -29,22 +34,19 @@ internal sealed class PdfCrypt
         if (get(e["Filter"]) is Name { Value: not "Standard" }) return null;
         int version = (int)Number("V", 0), revision = (int)Number("R", 2);
         var length = version == 1 ? 5 : version == 4 ? 16 : (int)Math.Clamp(Number("Length", 40) / 8, 5, 16);
-        string streams = "V2", strings = "V2";
-        if (version >= 4) (streams, strings) = (Method("StmF"), Method("StrF"));
+        string streams = "V2", strings = "V2", files = "V2";
+        if (version >= 4) (streams, strings, files) = (Method("StmF"), Method("StrF"), Method(e.Has("EFF") ? "EFF" : "StmF"));
         byte[] owner = Bytes("O"), user = Bytes("U");
         foreach (var attempt in password is null ? [""] : new[] { password, "" })
         {
             var key = revision >= 5 ? Key5(revision, Encoding.UTF8.GetBytes(attempt), owner, user, Bytes("OE"), Bytes("UE"))
                 : Key4(revision, length, Encoding.Latin1.GetBytes(attempt), owner, user, id, unchecked((int)(long)Number("P", 0)), get(e["EncryptMetadata"]) is not false);
-            if (key is not null) return new(key, streams, strings, revision >= 5);
+            if (key is not null) return new(key, streams, strings, files, revision >= 5, Named);
         }
-        return null;
+        return streams == "None" && strings == "None" && files != "None" ? new([], streams, strings, files, false, Named) : null;
 
-        string Method(string which)
-        {
-            if (get(e[which]) is not Name { Value: var name } || name == "Identity") return "None";
-            return get((get((get(e["CF"]) as Dict)?[name]) as Dict)?["CFM"]) is Name method ? method.Value : "None";
-        }
+        string Method(string which) => get(e[which]) is Name { Value: var name } ? Named(name) : "None";
+        string Named(string name) => name != "Identity" && get((get((get(e["CF"]) as Dict)?[name]) as Dict)?["CFM"]) is Name method ? method.Value : "None";
     }
 
     /// <summary>Algorithms 2 to 7: the password of the user first, then that of the owner, which only leads to the other.</summary>
@@ -122,7 +124,17 @@ internal sealed class PdfCrypt
         return key[..32];
     }
 
-    public ReadOnlyMemory<byte> Stream(ReadOnlyMemory<byte> data, int number, int generation) => Decrypt(data, number, generation, _streams);
+    /// <summary>The bytes of a stream.</summary>
+    /// <param name="data">What stands in the file.</param>
+    /// <param name="number">The number of the object.</param>
+    /// <param name="generation">Its generation.</param>
+    /// <param name="isFile">Whether it is a file attached to the document.</param>
+    /// <param name="own">The crypt filter that the stream itself asks for, if it does (7.4.10).</param>
+    public ReadOnlyMemory<byte> Stream(ReadOnlyMemory<byte> data, int number, int generation, bool isFile, string? own)
+    {
+        var method = own is not null ? _methods(own) : isFile ? _files : _streams;
+        return method != "None" && _key.Length == 0 ? default : Decrypt(data, number, generation, method);
+    }
 
     public byte[] String(byte[] data, int number, int generation) => _strings == "None" ? data : Decrypt(data, number, generation, _strings).ToArray();
 

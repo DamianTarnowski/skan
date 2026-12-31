@@ -8,7 +8,7 @@ namespace Skan.Pdf;
 /// <summary>What the document says about itself outside of its pages: title and dates, files inside, the numbers printed on the pages, the outline.</summary>
 internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
 {
-    private const int MostNodes = 1 << 18, MostAttachments = 10_000, MostTitles = 100_000, LongestMetadata = 4 << 20;
+    private const int MostNodes = 1 << 18, MostAttachments = 10_000, MostTitles = 100_000, LongestMetadata = 4 << 20, LongestText = 10_000;
 
     // ---- title, author, dates (14.3) ----
 
@@ -29,7 +29,7 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
     private string? Kept(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        text = text.Length > 10_000 ? text[..10_000] : text;
+        text = text.Length > LongestText ? text[..LongestText] : text;
         context.Characters(text.Length);
         return text;
     }
@@ -66,10 +66,13 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
         if (data.Length is 0 or > LongestMetadata) return info;
         context.Work(data.Length / 32);
         var found = new Dictionary<string, string>();
+        var creators = new StringBuilder();
         void Note(string space, string name, string value)
         {
             var key = space switch { Core => "dc:" + name, Basic => "xmp:" + name, Pdf => "pdf:" + name, _ => null };
-            if (key is not null && !string.IsNullOrWhiteSpace(value)) found[key] = found.TryGetValue(key, out var before) && name == "creator" ? before + "; " + value.Trim() : found.GetValueOrDefault(key) ?? value.Trim();
+            if (key is null || string.IsNullOrWhiteSpace(value)) return;
+            if (key == "dc:creator") { if (creators.Length < LongestText) creators.Append(creators.Length > 0 ? "; " : "").Append(value.AsSpan().Trim()); }
+            else found.TryAdd(key, value.Trim());
         }
         try
         {
@@ -91,10 +94,11 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
         {
             // What came before the damage is kept.
         }
-        DateTimeOffset? When(string key) => found.TryGetValue(key, out var text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
+        // An hour without a day would be taken for one of today.
+        DateTimeOffset? When(string key) => found.TryGetValue(key, out var text) && text.Length >= 4 && !text.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9') && DateTimeOffset.TryParse(text.Length == 4 ? text + "-01-01" : text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
         return info with
         {
-            Title = info.Title ?? Kept(found.GetValueOrDefault("dc:title")), Author = info.Author ?? Kept(found.GetValueOrDefault("dc:creator")), Subject = info.Subject ?? Kept(found.GetValueOrDefault("dc:description")),
+            Title = info.Title ?? Kept(found.GetValueOrDefault("dc:title")), Author = info.Author ?? Kept(creators.ToString()), Subject = info.Subject ?? Kept(found.GetValueOrDefault("dc:description")),
             Keywords = info.Keywords ?? Kept(found.GetValueOrDefault("pdf:Keywords")), Producer = info.Producer ?? Kept(found.GetValueOrDefault("pdf:Producer")),
             Created = info.Created ?? When("xmp:CreateDate"), Modified = info.Modified ?? When("xmp:ModifyDate"),
         };
@@ -121,7 +125,14 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
             if (output.Count >= MostAttachments || file.Get(specification) is not Dict spec || file.DictOf(spec["EF"]) is not { } files) return;
             if (file.Get(files["UF"] ?? files["F"] ?? files["DOS"]) is not PdfStream stream || !seen.Add(stream)) return;
             var name = file.TextOf(spec["UF"]) ?? file.TextOf(spec["F"]) ?? (key is null ? null : PdfText.Decode(key));
-            output.Add(new(Plain(name), file.Data(stream).ToArray()) // a copy, so that the whole PDF is not kept alive by it
+            if (file.AreFilesLocked)
+            {
+                context.Warn(WarningKind.LeftOut, "The files attached to the document need a password.");
+                return;
+            }
+            var data = file.Data(stream);
+            if (stream.Dict["Filter"] is null) context.Unpacked(data.Length); // it was not packed, but it is copied
+            output.Add(new(Plain(name), data.ToArray()) // a copy, so that the whole PDF is not kept alive by it
             {
                 ContentType = file.NameOf(stream.Dict["Subtype"]) is { Length: > 0 and < 200 } type ? type : null, Description = Kept(file.TextOf(spec["Desc"]) ?? note), Relationship = file.NameOf(spec["AFRelationship"]),
             });
@@ -143,13 +154,20 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
     private IEnumerable<(object? Key, object? Value)> Leaves(object? root, string list)
     {
         var seen = new HashSet<Dict>(ReferenceEqualityComparer.Instance);
-        var stack = new Stack<object?>([root]);
+        var stack = new Stack<(List<object?> Kids, int Next)>([([root], 0)]);
         while (stack.TryPop(out var top) && seen.Count < MostNodes)
         {
             context.Work();
-            if (file.Get(top) is not Dict node || !seen.Add(node)) continue;
-            if (file.Get(node[list]) is List<object?> pairs) for (var i = 0; i + 1 < pairs.Count; i += 2) yield return (file.Get(pairs[i]), pairs[i + 1]);
-            if (file.Get(node["Kids"]) is List<object?> kids) for (var i = kids.Count - 1; i >= 0; i--) stack.Push(kids[i]);
+            if (top.Next >= top.Kids.Count) continue;
+            stack.Push(top with { Next = top.Next + 1 });
+            if (file.Get(top.Kids[top.Next]) is not Dict node || !seen.Add(node)) continue;
+            if (file.Get(node[list]) is List<object?> pairs)
+                for (var i = 0; i + 1 < pairs.Count; i += 2)
+                {
+                    context.Work();
+                    yield return (file.Get(pairs[i]), pairs[i + 1]);
+                }
+            if (file.Get(node["Kids"]) is List<object?> kids) stack.Push((kids, 0));
         }
     }
 
@@ -160,7 +178,9 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
     {
         var labels = new string?[count];
         if (file.Root?["PageLabels"] is not { } root) return labels;
-        var ranges = Leaves(root, "Nums").Where(l => l.Key is double and >= 0 && (double)l.Key < count).Select(l => (From: (int)(double)l.Key!, Style: file.DictOf(l.Value))).OrderBy(r => r.From).Take(count).ToList();
+        var styles = new SortedDictionary<int, Dict?>(); // by the page they begin on
+        foreach (var (key, value) in Leaves(root, "Nums")) if (key is double and >= 0 and var from && from < count) styles[(int)from] = file.DictOf(value);
+        var ranges = styles.ToList();
         for (var i = 0; i < ranges.Count; i++)
         {
             var (from, style) = ranges[i];
@@ -168,7 +188,7 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
             var prefix = file.TextOf(style["P"]) is { Length: < 50 } p ? p : "";
             var kind = file.NameOf(style["S"]);
             var first = Math.Clamp(file.IntOf(style["St"], 1), 1, 1 << 20);
-            for (var page = from; page < (i + 1 < ranges.Count ? ranges[i + 1].From : count); page++)
+            for (var page = from; page < (i + 1 < ranges.Count ? ranges[i + 1].Key : count); page++)
             {
                 context.Work();
                 var number = first + page - from;

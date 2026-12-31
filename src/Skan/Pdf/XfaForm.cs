@@ -31,33 +31,38 @@ internal static class XfaForm
         if (all.Length == 0) return null;
         context.Work(all.Length / 16);
         var values = new Dictionary<string, Queue<string>>();
-        Walk(all, context, (names, text) =>
+        Walk(all, context, (names, text, _) =>
         {
             if (names.Contains("datasets")) Add(values, names[^1], text);
         });
         var output = new List<Block>();
         string? caption = null;
-        Walk(all, context, (names, text) =>
+        Walk(all, context, (names, text, isHidden) =>
         {
             if (!names.Contains("template") || !names.Contains("value") || names.Contains("script") || names.Contains("items") || names.Contains("image")) return;
             text = text.Trim();
             if (text.Length == 0) return;
             if (names.Contains("caption")) caption = text;
-            else if (names.Contains("draw")) Say(text);
-        }, field =>
+            else if (names.Contains("draw")) Say(text, isHidden);
+        }, (field, isHidden) =>
         {
             var value = field is not null && values.TryGetValue(field, out var found) && found.TryDequeue(out var next) ? next : null;
-            if (caption is not null || value is not null) Say(caption is null ? value! : value is null ? caption : $"{caption}{(caption[^1] is ':' or '?' ? "" : ":")} {value}");
+            if (caption is not null || value is not null) Say(caption is null ? value! : value is null ? caption : $"{caption}{(caption[^1] is ':' or '?' ? "" : ":")} {value}", isHidden);
             caption = null;
         });
         if (output.Count == 0) return null;
         context.Warn(WarningKind.LeftOut, "The form is drawn by programs of Adobe only (XFA). Its texts and what was filled in are given without their places, and its page, which only says so, was left out.");
         return output;
 
-        void Say(string text)
+        void Say(string text, bool isHidden)
         {
             text = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
             context.Characters(text.Length);
+            if (isHidden)
+            {
+                context.Hide(text, HiddenReason.Marked, 1);
+                if (!context.KeepHidden) return;
+            }
             output.Add(new Paragraph(text) { Page = 1 });
         }
     }
@@ -70,12 +75,13 @@ internal static class XfaForm
     }
 
     /// <summary>Calls <paramref name="onText"/> for the text of each innermost element with the names of those around it, and <paramref name="onField"/> at the end of each field.</summary>
-    private static void Walk(MemoryStream xml, ReadContext context, Action<List<string>, string> onText, Action<string?>? onField = null)
+    private static void Walk(MemoryStream xml, ReadContext context, Action<List<string>, string, bool> onText, Action<string?, bool>? onField = null)
     {
         xml.Position = 0;
         var names = new List<string>();
         var fields = new Stack<string?>();
         var text = new StringBuilder();
+        var hidden = 0; // how deep the outermost part stands that is there but not shown
         try
         {
             using var reader = XmlReader.Create(xml, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = false });
@@ -88,13 +94,15 @@ internal static class XfaForm
                         if (names.Count > 200) return;
                         var isField = reader.LocalName == "field";
                         if (isField) fields.Push(reader.GetAttribute("name"));
+                        var isShown = reader.GetAttribute("presence") is null or "visible";
                         if (reader.IsEmptyElement)
                         {
-                            if (isField) onField?.Invoke(fields.Pop());
+                            if (isField) onField?.Invoke(fields.Pop(), hidden > 0 || !isShown);
                             if (reader.LocalName is "p" or "br") text.Append(' ');
                             break;
                         }
                         names.Add(reader.LocalName);
+                        if (hidden == 0 && !isShown) hidden = names.Count;
                         if (!IsInline(reader.LocalName)) text.Clear();
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace or XmlNodeType.Whitespace:
@@ -104,10 +112,11 @@ internal static class XfaForm
                         if (IsInline(names[^1])) text.Append(names[^1] == "p" ? " " : "");
                         else
                         {
-                            if (text.Length > 0) onText(names, text.ToString());
+                            if (text.Length > 0) onText(names, text.ToString(), hidden > 0);
                             text.Clear();
                         }
-                        if (names[^1] == "field" && fields.TryPop(out var field)) onField?.Invoke(field);
+                        if (names[^1] == "field" && fields.TryPop(out var field)) onField?.Invoke(field, hidden > 0);
+                        if (names.Count == hidden) hidden = 0;
                         names.RemoveAt(names.Count - 1);
                         break;
                 }

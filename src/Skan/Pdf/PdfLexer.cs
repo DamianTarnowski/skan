@@ -4,7 +4,12 @@ using Skan.Reading;
 namespace Skan.Pdf;
 
 /// <summary>Reads objects one after another. Damage never stops it: what makes no sense is skipped, and every call moves forward or says the end was reached.</summary>
-internal sealed class PdfLexer(byte[] data, int position, int end, bool references, ReadContext context)
+/// <param name="data">The bytes.</param>
+/// <param name="position">Where to begin.</param>
+/// <param name="end">Where to stop.</param>
+/// <param name="isFile">Whether these are the objects of the file, which are kept and may refer to each other, and not what a page draws or a map says.</param>
+/// <param name="context">What is left to spend.</param>
+internal sealed class PdfLexer(byte[] data, int position, int end, bool isFile, ReadContext context)
 {
     public static readonly object End = new();
     private static readonly object CloseArray = new(), CloseDict = new(), True = true, False = false;
@@ -57,6 +62,7 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
     {
         Skip();
         if (Position >= _end) return End;
+        if (isFile) context.Held(40);
         var b = data[Position];
         switch (b)
         {
@@ -104,7 +110,7 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
         var at = start;
         var value = ParseNumber(data, ref at, _end);
         Position = at;
-        if (!references || value is < 0 or > int.MaxValue || value != (int)value || !char.IsAsciiDigit((char)data[at - 1])) return Number(value);
+        if (!isFile || value is < 0 or > int.MaxValue || value != (int)value || !char.IsAsciiDigit((char)data[at - 1])) return Number(value);
         // "12 0 R" is a reference.
         int p = at, generation = 0, digits = 0;
         while (p < _end && IsSpace(data[p]) && p - at < 32) p++;
@@ -150,7 +156,9 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
         var start = ++Position;
         var escaped = false;
         for (; Position < _end && IsRegular(data[Position]); Position++) escaped |= data[Position] == '#';
+        context.Work((Position - start) / 64);
         var raw = data.AsSpan(start, Math.Min(Position - start, MaxName));
+        if (isFile) context.Held(2 * raw.Length);
         return escaped ? Unescape(raw) : Encoding.Latin1.GetString(raw);
     }
 
@@ -173,16 +181,23 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
     private byte[] ReadHex()
     {
         var bytes = new List<byte>();
+        var from = Position;
         Position = ReadHex(data, Position, _end, bytes);
-        context.Work(bytes.Count / 64);
-        return [.. bytes];
+        return Kept(bytes, from);
     }
 
     private byte[] ReadString()
     {
         var bytes = new List<byte>();
+        var from = Position;
         Position = ReadString(data, Position, _end, bytes);
-        context.Work(bytes.Count / 64);
+        return Kept(bytes, from);
+    }
+
+    private byte[] Kept(List<byte> bytes, int from)
+    {
+        context.Work((Position - from) / 16); // what was gone over, which may be more than what came out
+        if (isFile) context.Held(bytes.Count);
         return [.. bytes];
     }
 
@@ -258,7 +273,9 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
             var item = Token(depth);
             if (item == End || item == CloseArray) return list;
             if (item is Keyword { Value: "endobj" or "endstream" }) { Position = before; return list; }
-            if (item is not Keyword && item != CloseDict) list.Add(item);
+            if (item is Keyword || item == CloseDict) continue;
+            if (isFile) context.Held(16); // the list is copied as it grows
+            list.Add(item);
         }
     }
 
@@ -274,7 +291,9 @@ internal sealed class PdfLexer(byte[] data, int position, int end, bool referenc
             if (key is not Name name) continue;
             var value = Token(depth);
             if (value == End || value == CloseDict) return dict;
-            if (value is not Keyword && value != CloseArray) dict[name.Value] = value;
+            if (value is Keyword || value == CloseArray) continue;
+            if (isFile) context.Held(40);
+            dict[name.Value] = value;
         }
     }
 }

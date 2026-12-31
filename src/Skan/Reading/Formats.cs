@@ -15,9 +15,10 @@ internal static class Formats
         var d = data.Span;
         if (d.StartsWith("PK"u8)) return Zip(data);
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(d);
-        if (d[..Math.Min(d.Length, 1024)].IndexOf("%PDF-"u8) >= 0) return (DocumentFormat.Pdf, null);
+        if (IsPdf(d)) return (DocumentFormat.Pdf, null);
         if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        if (extension is ".pdf") return (DocumentFormat.Pdf, null); // its reader looks for objects, and says so when there are none
         if (extension is ".eml") return (DocumentFormat.Eml, null); // before the look at its bytes: old mails have some that no text should
         var head = Head(d);
         if (head is null) return (null, null);
@@ -28,6 +29,13 @@ internal static class Formats
             || start.StartsWith('<') && start.Contains("<html", StringComparison.OrdinalIgnoreCase)) return (DocumentFormat.Html, null);
         if (IsMail(head)) return (DocumentFormat.Eml, null);
         return (DocumentFormat.Text, null);
+    }
+
+    /// <summary>The mark may have something before it, and some files have lost it but not their objects.</summary>
+    private static bool IsPdf(ReadOnlySpan<byte> d)
+    {
+        var head = d[..Math.Min(d.Length, 1024)];
+        return head.IndexOf("%PDF-"u8) >= 0 || (head.StartsWith("%"u8) || char.IsAsciiDigit((char)(head.IsEmpty ? 0 : head[0]))) && head.IndexOf(" 0 obj"u8) >= 0 && d[Math.Max(0, d.Length - 1024)..].IndexOf("startxref"u8) >= 0;
     }
 
     private static (DocumentFormat?, string?) Zip(ReadOnlyMemory<byte> data)
