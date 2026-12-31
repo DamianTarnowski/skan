@@ -101,13 +101,13 @@ internal sealed partial class HtmlPage
     {
         if (!html.Contains("<style", StringComparison.OrdinalIgnoreCase)) return;
         // By the same rules as the page itself: what stands in a comment, in an attribute, or is written by a script, is no style.
-        var tokens = new HtmlTokens(html, _context);
+        var tokens = new HtmlTokens(html, _context, Book is not null);
         var scriptless = false; // styles for browsers without scripts
         while (tokens.Next() is not HtmlToken.End and var token)
         {
             if (token == HtmlToken.Text) continue;
             if (tokens.Tag == HtmlTag.Noscript) scriptless = token == HtmlToken.Open;
-            if (token != HtmlToken.Open) continue;
+            if (token != HtmlToken.Open || Book is not null && tokens.SelfClosing) continue;
             if (tokens.Tag == HtmlTag.Style)
             {
                 var tag = tokens.Written;

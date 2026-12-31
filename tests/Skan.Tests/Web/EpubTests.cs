@@ -55,6 +55,15 @@ public class EpubTests
     }
 
     [Fact]
+    public void Styles_after_an_element_that_ends_itself_are_read()
+    {
+        var book = Read(Book(Package(Item("a", "a.xhtml"), "<itemref idref=\"a\"/>"),
+            ("OPS/a.xhtml", Page("<p>seen</p><p class=\"x\">secret</p>", "<script src=\"a.js\"/><style/><style>.x{display:none}</style>"))));
+        Assert.Equal("secret", Assert.Single(book.Hidden).Text);
+        Assert.DoesNotContain("secret", book.ToText());
+    }
+
+    [Fact]
     public void Only_the_pages_asked_for()
     {
         var book = Read(Sample(), new() { FirstPage = 3 });
