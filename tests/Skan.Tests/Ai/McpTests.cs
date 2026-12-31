@@ -468,6 +468,9 @@ public sealed class McpTests : IDisposable
         await Says("between 1000 and 200000", "read_document", """{"path":"raport.pdf","max_characters":5}""");
         await Says("at least 1", "read_document", """{"path":"raport.pdf","part":0}""");
         await Says("an integer", "read_document", """{"path":"raport.pdf","part":1e300}""");
+        await Says("an integer", "read_document", """{"path":"raport.pdf","part":"two"}""");
+        await Says("There is no part 900", "read_document", """{"path":"raport.pdf","part":"900"}""");
+        await Says("no such attachment", "read_document", """{"path":"raport.pdf","attachment":1}""");
         await Says("There is no part 900", "read_document", """{"path":"raport.pdf","part":900}""");
         await Says("only 30 pages", "read_document", """{"path":"raport.pdf","first_page":31}""");
         await Says("before first_page", "read_document", """{"path":"raport.pdf","first_page":3,"last_page":2}""");

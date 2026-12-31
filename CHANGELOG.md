@@ -17,7 +17,7 @@ For contracts, laws and invoices, and for the programs and models that work on t
 - PDF: a page of letters that were turned into shapes is no longer called empty: `PageContent.Drawing`, and `NeedsOcr` is true. `Document.IsEncrypted`. A warning when the values of an XFA form cannot be read.
 - PDF: letters that are printed twice to make them look bold are read once, and so is the value of a field that is also printed under it. Fonts that name their letters by numbers (`G72`, `C101`), and ligatures and dashes of a family of fonts that keeps them at places of its own.
 - New package `Skan.Extensions.AI`: tools for a language model as `AIFunction`s for `Microsoft.Extensions.AI`, without a server and without files: read, search, cite, check numbers and dates, provisions, tables as records, tracked changes, comparison.
-- MCP server: `search_document`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`. `view_scanned_pages` also shows scans that stand beside text.
+- MCP server: `search_document`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`. `view_scanned_pages` also shows scans that stand beside text. A number may be given as text and the number of an attachment as a number, as some models write them.
 - Command line: `skan compare old.docx new.pdf`, `--find-value`, `--records`, `--changes`.
 - Word: a comment on text that was marked as deleted is shown, as Word does, and no longer given as hidden.
 - A small PDF whose streams are packed several times is refused before it takes much memory.

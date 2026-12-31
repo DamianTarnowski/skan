@@ -23,6 +23,9 @@ internal sealed record ToolParameter(string Name, string Type, string Descriptio
 {
     /// <summary>What it may be; null when it may be anything.</summary>
     public IReadOnlyList<string>? Choices { get; init; }
+
+    /// <summary>Whether the text is mostly the number of something, which many models write as a number.</summary>
+    public bool IsNumber { get; init; }
 }
 
 /// <summary>A tool as it is told to a model.</summary>
@@ -498,6 +501,7 @@ internal sealed class ToolValues
             switch (parameter.Type)
             {
                 case "string" when Json.String(given.Value) is { } text: values._values[parameter.Name] = text; break;
+                case "string" when parameter.IsNumber && given.Value.ValueKind == JsonValueKind.Number: values._values[parameter.Name] = given.Value.GetRawText(); break;
                 case "boolean" when given.Value.ValueKind is JsonValueKind.True or JsonValueKind.False: values._values[parameter.Name] = given.Value.GetBoolean(); break;
                 // Many models write a number as a number, and one value without the list.
                 case "array" when given.Value.ValueKind is JsonValueKind.Array or JsonValueKind.Number or JsonValueKind.String:
@@ -507,10 +511,9 @@ internal sealed class ToolValues
                     if (texts.Length < items.Length) return $"{parameter.Name} must be a list of strings.";
                     values._values[parameter.Name] = texts;
                     break;
-                // 3.0 is an integer in JSON Schema.
-                case "integer" when given.Value.ValueKind == JsonValueKind.Number && given.Value.TryGetDouble(out var number) && number == Math.Floor(number) && Math.Abs(number) <= int.MaxValue:
+                case "integer" when Whole(given.Value) is { } number:
                     if (number < parameter.Least || number > parameter.Most) return $"{parameter.Name} must be {(parameter.Most is null ? $"at least {parameter.Least}" : $"between {parameter.Least} and {parameter.Most}")}.";
-                    values._values[parameter.Name] = (int)number;
+                    values._values[parameter.Name] = number;
                     break;
                 default: return $"{parameter.Name} must be {(parameter.Type switch { "integer" => "an integer", "array" => "a list of strings", var type => $"a {type}" })}.";
             }
@@ -518,4 +521,9 @@ internal sealed class ToolValues
         foreach (var parameter in parameters) if (parameter.Required && !values._values.ContainsKey(parameter.Name)) return $"{parameter.Name} is missing.";
         return null;
     }
+
+    /// <summary>A whole number: 3, also 3.0, which is one in JSON Schema, and "3", as some models write it.</summary>
+    private static int? Whole(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Number ? value.TryGetDouble(out var number) && number == Math.Floor(number) && Math.Abs(number) <= int.MaxValue ? (int)number : null
+        : int.TryParse(Json.String(value), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var whole) ? whole : null;
 }

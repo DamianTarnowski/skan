@@ -10,7 +10,7 @@ internal sealed class Tools(Folders folders)
     private const string Attachments = "list_attachments", Older = "older", Newer = "newer";
 
     private static readonly ToolParameter Path = new("path", "string", "Path of the file, absolute or relative to the folder of the server.", Required: true);
-    private static readonly ToolParameter Inside = new("attachment", "string", "To open a file inside the document instead: its number from list_attachments, such as \"2\", or \"2/1\" for an attachment of an attachment.");
+    private static readonly ToolParameter Inside = new("attachment", "string", "To open a file inside the document instead: its number from list_attachments, such as \"2\", or \"2/1\" for an attachment of an attachment.") { IsNumber = true };
     private static readonly ToolParameter Password = new("password", "string", "Password of an encrypted file, when the user gave one.");
 
     private static readonly ToolDefinition[] All =
