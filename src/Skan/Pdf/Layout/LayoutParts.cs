@@ -67,9 +67,36 @@ internal sealed class LayoutLine
         if (word.Size > Size || Words.Count == 1) (Size, Base, Angle) = (word.Size, word.Base, word.Angle);
     }
 
+    /// <summary>The dots that lead the eye from a title to its page number stand for nothing, and there may be a hundred of them: one sign is left.</summary>
+    private void LeaveOutDots()
+    {
+        for (var i = 0; i < Words.Count; i++)
+        {
+            var end = i;
+            var dots = 0;
+            for (; end < Words.Count && !Words[end].Text.AsSpan().ContainsAnyExcept(".…_·"); end++) dots += Words[end].Text.Length;
+            if (dots >= 4)
+            {
+                Words.RemoveRange(i, end - i);
+                IsSpread = true;
+                i--;
+            }
+            else if (Words[i].Text is { Length: > 5 } text && text.IndexOf(".....", StringComparison.Ordinal) is > 0 and var at) // "Introduction........3"
+            {
+                IsSpread = true;
+                var rest = text[at..].TrimStart('.');
+                var size = Words[i].Size;
+                Words[i] = Words[i].With(text[..at], Words[i].Left);
+                if (rest.Length > 0) Words.Insert(i + 1, Words[i].With(rest, Math.Max(Words[i].Left, Words[i].Right - rest.Length * size / 2)));
+            }
+            else i = Math.Max(i, end - 1);
+        }
+    }
+
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()
     {
+        LeaveOutDots();
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];

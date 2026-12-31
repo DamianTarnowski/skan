@@ -541,6 +541,8 @@ internal sealed class TableFinder(ReadContext context)
         var average = placed.Average(p => p.Piece.Length);
         if (average > (lanes.Count == 2 ? 24 : 40)) return false;
         if (lanes.Count == 2 && rows.Count < 4) return false;
+        // Text set with wide gaps between its words: cells seldom begin in the middle of a sentence.
+        if (placed.Count(p => char.IsLower(p.Piece.Words[0].Text[0])) > 0.45 * placed.Count) return false;
         // The marks of a list, or the dots of a table of contents.
         var marks = placed.Count(p => p.First == 0 && p.Last == 0 && Lists.IsMark(p.Piece.Words));
         if (marks * 10 > 6 * rows.Count) return false;
