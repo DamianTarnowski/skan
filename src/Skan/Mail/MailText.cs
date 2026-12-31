@@ -22,15 +22,25 @@ internal static class MailText
         var rest = text.AsSpan();
         int depth = 0;
         bool joined = false, own = false, wasQuoted = false;
-        while (!rest.IsEmpty)
+        ReadOnlySpan<char> before = default, pending = default;
+        while (!rest.IsEmpty || !pending.IsEmpty)
         {
             context.Work();
-            var line = Line(ref rest);
+            var line = pending.IsEmpty ? Line(ref rest) : pending;
+            pending = default;
             var quoted = Depth(line, out var from);
             // Mailboxes put the sign in front of "From" at the start of a line.
             if (quoted == 1 && from == 1 && !wasQuoted && line.StartsWith(">From ") && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
+            if (quoted == 1 && !wasQuoted && MailWords.EndsAddress(before[^Math.Min(before.Length, MailWords.LongestLine)..], line)) (quoted, from) = (0, 0);
+            before = line;
             wasQuoted = quoted > 0;
             var body = line[from..];
+            // Yahoo writes its line about the older mail behind the last words of the sender.
+            if (quoted == 0 && !flowed && line.Length <= 2_000 && line.TrimEnd() is { Length: > 0 } whole && whole[^1] is ':' or '：' && whole.LastIndexOf("    ") is > 0 and var gap && IsAttribution(whole[(gap + 4)..]) && Opening(whole[(gap + 4)..]))
+            {
+                pending = whole[(gap + 4)..];
+                body = whole[..gap];
+            }
             if (flowed && body.StartsWith(' ')) body = body[1..];
             var signature = body is "-- ";
             var goesOn = flowed && !signature && body.EndsWith(' ');
@@ -76,7 +86,7 @@ internal static class MailText
         return blocks;
     }
 
-    private static ReadOnlySpan<char> Line(ref ReadOnlySpan<char> rest)
+    private static ReadOnlySpan<char> Line(scoped ref ReadOnlySpan<char> rest)
     {
         var end = rest.IndexOfAny('\n', '\r');
         var line = end < 0 ? rest : rest[..end];

@@ -20,8 +20,8 @@ internal sealed class MailParts
     /// <summary>A line of the text, or a whole block that is not made of lines. Empty lines are not kept.</summary>
     private readonly record struct Line(int Block, int From, int To, bool Quoted, MailLabel Label);
 
-    /// <summary>What was found to begin at a line: where the older mail itself begins, whether it is handed on, and whether that is so sure that it needs no marks.</summary>
-    private readonly record struct Lead(int Next, bool Forwarded, bool Sure);
+    /// <summary>What was found to begin at a line: where the older mail itself begins, whether it is handed on, whether that is so sure that it needs no marks, and whether it is a line such as "Anna wrote:".</summary>
+    private readonly record struct Lead(int Next, bool Forwarded, bool Sure, bool Said = false);
 
     private readonly List<Block> _blocks;
     private readonly ReadContext _context;
@@ -76,6 +76,7 @@ internal sealed class MailParts
         if (_blocks[index] is not (Paragraph or Code)) { _lines.Add(new(index, 0, 0, false, MailLabel.None)); return; }
         var text = ((TextBlock)_blocks[index]).Text;
         var known = _lines.Count;
+        ReadOnlySpan<char> before = default;
         for (var at = 0; at < text.Length;)
         {
             _context.Work();
@@ -85,7 +86,8 @@ internal sealed class MailParts
             if (!line.IsWhiteSpace())
             {
                 // Plain text has been through MailText, which writes the marks with a space after them; without one it is the sign some programs put in front of "From".
-                var quoted = line[0] == '>' && (!_plain || line.Length == 1 || line[1] == ' ');
+                var quoted = line[0] == '>' && (!_plain || line.Length == 1 || line[1] == ' ') && !MailWords.EndsAddress(before[^Math.Min(before.Length, MailWords.LongestLine)..], line);
+                before = line;
                 _lines.Add(new(index, at, end, quoted, quoted ? MailLabel.None : MailWords.Label(line, out _)));
             }
             at = end + 1;
@@ -119,9 +121,10 @@ internal sealed class MailParts
         if (End(_forwarded, line) is > 0 and var handed) return (handed, true);
         if (End(_quoted, line) is > 0 and var marked)
         {
-            _answers = true;
+            // Some people use the box for older mails to set in anything they quote, so a mail that answers nothing has to say that this is one.
             var says = Leads(line);
-            return (marked, says is { Forwarded: true });
+            _said |= says is not null;
+            if (_answers || _said) return (marked, says is { Forwarded: true });
         }
         if (Leads(line) is not { } lead) return (_answers || _said) && IsRun(line) ? (Run(line), false) : default;
         if (lead.Next < _lines.Count)
@@ -143,6 +146,13 @@ internal sealed class MailParts
         var last = _lines.Count;
         if (End(_setIn, line) is > 0 and var box) last = box;
         else if (End(_around, line) is > 0 and var around) last = around;
+        // "Anna wrote: […]", and only then lines with marks: what stands without them is an answer. Another line of this kind on the way says that none of it is.
+        if (lead.Said)
+            for (var i = lead.Next; i < last && Attribution(i) is null; i++)
+            {
+                _context.Work();
+                if (_lines[i].Quoted || End(_quoted, i) > 0) return (lead.Next, false);
+            }
         return (last, lead.Forwarded);
     }
 
@@ -153,7 +163,7 @@ internal sealed class MailParts
         if (!_lines[line].Quoted) return false;
         if (_blocks[_lines[line].Block] is Code && !_said) return false; // what a program printed
         if (_plain) return !IsDifference(line);
-        return line + 1 < _lines.Count && _lines[line + 1].Quoted; // on a page one such line may be an arrow
+        return _lines[line].To - _lines[line].From > 25 || line + 1 < _lines.Count && _lines[line + 1].Quoted; // on a page one short line may be an arrow
     }
 
     private int Run(int line)
@@ -201,7 +211,7 @@ internal sealed class MailParts
             text.CopyTo(joined[length..]);
             length += text.Length;
             _context.Work();
-            if (MailWords.MayEndAttribution(text) && MailWords.IsAttribution(joined[..length], out var sure)) return new(i + 1, false, sure);
+            if (MailWords.MayEndAttribution(text) && MailWords.IsAttribution(joined[..length], out var sure)) return new(i + 1, false, sure, true);
             // Only what begins like one may go on in the next line, or the last words of the sender would be taken with it.
             if (i == line && !(MailWords.Opening(text) && text.ContainsAnyInRange('0', '9'))) return null;
         }
@@ -244,16 +254,27 @@ internal sealed class MailParts
             if (End(_signed, i) is > 0 and var end)
             {
                 end = Math.Min(end, to);
-                // Some people go on writing in the box of their signature.
-                if (Fits(i, end, 60, 6_000)) _roles.AsSpan(i, end - i).Fill(BlockRole.Signature);
-                if (i > from && Text(i - 1) is "--" or "-- ") _roles[i - 1] = BlockRole.Signature;
-                i = end - 1;
-                continue;
+                if (IsSignature(i, end))
+                {
+                    _roles.AsSpan(i, end - i).Fill(BlockRole.Signature);
+                    if (i > from && Text(i - 1) is "--") _roles[i - 1] = BlockRole.Signature;
+                    i = end - 1;
+                    continue;
+                }
             }
             if (found || !IsSign(i, to)) continue;
             found = true;
             _roles.AsSpan(i, to - i).Fill(BlockRole.Signature);
         }
+    }
+
+    /// <summary>Whether a box for the signature holds one. Some people go on writing in it, or paste a whole mail with its box into another.</summary>
+    private bool IsSignature(int from, int to)
+    {
+        if (from == 0 || !Fits(from, to, 25, 2_000)) return false;
+        if (Text(from) is "--" or "—" && ++from == to) return false;
+        var first = Text(from);
+        return first.IsEmpty || first.Length <= 60 && first[^1] is not (':' or '?');
     }
 
     private bool IsSign(int line, int to)

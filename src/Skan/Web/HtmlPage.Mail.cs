@@ -105,6 +105,9 @@ internal sealed partial class HtmlPage
                 if (mark != MailMark.None && (found == MailMark.None || mark is MailMark.Quoted or MailMark.Forwarded)) found = mark;
             }
         }
-        return found == MailMark.None && quotes ? MailMark.SetIn : found;
+        if (found != MailMark.None || !quotes) return found;
+        // A box without a line at its side is how Gmail and others set in a paragraph.
+        var style = token.Raw(HtmlAttribute.Style);
+        return style.Contains("border:none", StringComparison.OrdinalIgnoreCase) || style.Contains("border: none", StringComparison.OrdinalIgnoreCase) ? MailMark.None : MailMark.SetIn;
     }
 }

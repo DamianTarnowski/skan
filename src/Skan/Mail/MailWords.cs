@@ -21,11 +21,11 @@ internal static class MailWords
     private static readonly string[] Opens = ["On ", "At ", "In article ", "W dniu ", "Dnia ", "Am ", "Le ", "El ", "Il ", "Op ", "Den ", "Em ", "No dia ", "Dne ", "Dňa ", "În ", "Pe ", "Στις ", "Vào ", "Quoting ", "Zitat von ", "Cytowanie ", "Citát ", "Quoted from ", "\"On ", "Mensaje citado por ", "Selon ", "Citando "];
 
     private static readonly FrozenDictionary<string, MailLabel> Labels = Table(
-        (MailLabel.From, "From|Von|Od|De|Da|Van|Från|Fra|Lähettäjä|Kimden|Gönderen|От|От кого|Від|Feladó|Odesílatel|Odosielateľ|Από|发件人|發件人|寄件者|差出人|보낸 사람|보낸사람|Reply-To|Expéditeur|Remitente|Mittente"),
+        (MailLabel.From, "From|Von|Od|De|Da|Van|Från|Fra|Lähettäjä|Kimden|Gönderen|От|От кого|Від|Feladó|Odesílatel|Odosielateľ|Από|发件人|發件人|寄件者|差出人|보낸 사람|보낸사람|Expéditeur|Remitente|Mittente"),
         (MailLabel.Date, "Sent|Date|Gesendet|Gesendet am|Datum|Wysłano|Wysłane|Data|Data wysłania|Envoyé|Envoyé le|Date d'envoi|Enviado|Enviado el|Enviada em|Enviado em|Fecha|Inviato|Data invio|Verzonden|Skickat|Sendt|Dato|Lähetetty|Päivämäärä|Gönderildi|Gönderme Tarihi|Tarih|Отправлено|Дата|Відправлено|Elküldve|Dátum|Odesláno|Odoslané|Trimis|Ημερομηνία|发送时间|發送時間|寄件日期|日期|时间|送信日時|日時|日付|보낸 날짜|날짜|Sent at|Date Sent"),
         (MailLabel.To, "To|An|Do|À|A|Para|Aan|Till|Til|Vastaanottaja|Kime|Alıcı|Кому|Címzett|Komu|Pro|Către|Προς|收件人|收件者|宛先|받는 사람|받는사람|Destinataire|Destinatario|Adresat"),
         (MailLabel.Subject, "Subject|Betreff|Temat|Objet|Sujet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Aihe|Konu|Тема|Předmět|Predmet|Tárgy|Assunto|Subiect|Θέμα|主题|主題|主旨|件名|제목|Re"),
-        (MailLabel.Other, "Cc|Bcc|DW|UDW|Kopia|Kopie|Copie|Copia|CC|Копия|Másolat|抄送|副本|참조|Attachments|Anlagen|Załączniki|Pièces jointes|Importance|Priority|Priorität|Wichtigkeit|Ważność|Reply To|Organization|Newsgroups|Message-ID|List-Id|Resent-From|Resent-To|Resent-Date|Posted At|Posted To|Conversation|Categories"));
+        (MailLabel.Other, "Reply-To|Antwort an|Répondre à|Odpowiedz do|Responder a|Cc|Bcc|DW|UDW|Kopia|Kopie|Copie|Copia|CC|Копия|Másolat|抄送|副本|참조|Attachments|Anlagen|Załączniki|Pièces jointes|Importance|Priority|Priorität|Wichtigkeit|Ważność|Reply To|Organization|Newsgroups|Message-ID|List-Id|Resent-From|Resent-To|Resent-Date|Posted At|Posted To|Conversation|Categories"));
 
     private static readonly FrozenDictionary<string, MailLabel>.AlternateLookup<ReadOnlySpan<char>> LabelOf = Labels.GetAlternateLookup<ReadOnlySpan<char>>();
 
@@ -116,6 +116,7 @@ internal static class MailWords
     public static bool Opening(ReadOnlySpan<char> line)
     {
         foreach (var start in Opens) if (line.StartsWith(start, StringComparison.Ordinal)) return true;
+        if (line.IndexOf(" 于20") > 0 || line.IndexOf(" 於 20") > 0) return true; // "Anna <anna@example.com> 于2023年4月14日周五 14:08写道："
         return line.Length > 9 && char.IsAsciiDigit(line[0]) && line[4] is '-' or '/' or '年' && char.IsAsciiDigit(line[3]);
     }
 
@@ -132,9 +133,10 @@ internal static class MailWords
         if (line.Length is < 8 or > LongestLine) return false;
         var framed = Marks(line) >= 2 && line[^1] == '-'; // "---- On … Anna wrote ----"
         var colon = line[^1] is ':' or '：' || line.EndsWith(":*");
-        if (!framed && !colon) return false;
         var words = line.Trim("-*:： \u00A0\n");
         var opens = Opening(words);
+        // "2013/5/3 Anna Nowak <anna@example.com>" comes without a colon.
+        if (!framed && !colon && !(opens && char.IsAsciiDigit(words[0]) && words[^1] == '>')) return false;
         var address = words.IndexOf('@') > 0;
         var (digits, time) = Numbers(words);
         var verb = Wrote(words);
@@ -144,7 +146,7 @@ internal static class MailWords
         if (verb < 0)
         {
             // "2014-03-05 10:00 GMT+01:00 Anna Nowak <anna@example.com>:", "Quoting Anna <anna@example.com>:"
-            var signed = words.EndsWith(">") || words.EndsWith("]") || words.EndsWith(")");
+            var signed = words.EndsWith(">") && colon == (line[^1] != '>') || words.EndsWith("]") || words.EndsWith(")");
             if (!address || !signed || !(opens || time)) return false;
             sure = opens && time && digits >= 6;
             return true;
@@ -159,6 +161,10 @@ internal static class MailWords
     /// <summary>Whether a line that ends with a colon has "wrote" in front of it.</summary>
     public static bool EndsWithWrote(ReadOnlySpan<char> line) => Wrote(line.TrimEnd(":： \u00A0")) >= 0;
 
+    /// <summary>Whether a line that begins with ">" only ends the address in the line before it: "&lt;anna@example.com", "&gt; wrote:".</summary>
+    public static bool EndsAddress(ReadOnlySpan<char> before, ReadOnlySpan<char> line) =>
+        line.Length is > 5 and <= 30 && line[0] == '>' && before.LastIndexOf('<') is >= 0 and var open && !before[open..].Contains('>') && before[open..].Contains('@') && EndsWithWrote(line);
+
     // Where the last word begins when it is "wrote"; -1 when it is not.
     private static int Wrote(ReadOnlySpan<char> words)
     {
@@ -171,7 +177,7 @@ internal static class MailWords
         return -1;
     }
 
-    private static readonly string[] Between = [" schrieb ", " schreef ", " skrev ", " wrote on ", " kirjoitti ", " wrote at ", " napisał(a) w dniu ", " napisał dnia "];
+    private static readonly string[] Between = [" schrieb ", " schreef ", " skrev ", " wrote on ", " kirjoitti ", " wrote at ", " napisał(a) w dniu ", " napisał dnia ", " ezt írta (", " ezt írta: ("];
 
     private static int Count(ReadOnlySpan<char> words)
     {
