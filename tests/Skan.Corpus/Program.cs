@@ -49,7 +49,18 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
     {
         var data = File.ReadAllBytes(file);
         watch.Restart();
-        if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is ReadResult.Done { Document: var document })
+        if (mode == "take")
+        {
+            // Takes the odd pages out, reads them again and compares the words with those of the whole file: "ok" when they are the same.
+            if (Document.Read(data) is not ReadResult.Done { Document: var whole }) return;
+            int[] odd = [.. Enumerable.Range(1, Math.Min(whole.PageCount!.Value, 200)).Where(p => p % 2 == 1)];
+            var taken = PdfPages.Take(data, odd);
+            outcome = taken is PagesResult.Done { Data: var small } && Document.Read(small) is ReadResult.Done { Document: var again }
+                ? again.PageCount == odd.Length && odd.Select((p, i) => again.Pages[i].Words.SequenceEqual(whole.Pages[p - 1].Words)).All(same => same) ? "ok" : "differs" : taken.ToString()!;
+            pages = odd.Length;
+            if (taken is PagesResult.Done { Data: var file2 }) File.WriteAllBytes(Path.Combine(output, Path.GetFileName(file)), file2.Span);
+        }
+        else if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is ReadResult.Done { Document: var document })
         {
             pages = document.Pages.Count;
             text = mode switch
