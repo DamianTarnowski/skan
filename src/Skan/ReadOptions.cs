@@ -85,9 +85,9 @@ public sealed record ReadLimits
     public int MaxCharacters { get; init; } = 20_000_000;
 
     /// <summary>
-    /// Most steps of work, such as an operator on a page, a glyph or a cell. An ordinary page takes a few thousand. Counted and not timed, so the same file always ends the same way.
+    /// Most steps of work, such as an operator on a page, a glyph or a cell. A full page takes about 40,000. Counted and not timed, so the same file always ends the same way.
     /// </summary>
-    public long MaxWork { get; init; } = 100_000_000;
+    public long MaxWork { get; init; } = 250_000_000;
 
     /// <summary>Accepted formats.</summary>
     public IReadOnlySet<DocumentFormat> Formats { get; init; } = All;
