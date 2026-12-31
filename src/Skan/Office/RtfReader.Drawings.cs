@@ -143,10 +143,10 @@ internal sealed partial class RtfReader
                 (_group.Kind, _group.Then) = (Kind.Silent, Then.Sum);
                 _sum = "∫";
                 return true;
-            case "mchr": if (_group.Kind == Kind.Silent) Value(Then.Sign); else _tokens.Skip(); return true;
+            case "mchr": if (_group.Kind == Kind.Silent) Value(Then.Sign); else Skip(); return true;
         }
         if (!name.EndsWith("Pr")) return false;
-        _tokens.Skip();
+        Skip();
         return true;
     }
 

@@ -32,7 +32,7 @@ internal sealed partial class RtfReader
 
             // The tables in front.
             case "fonttbl": (_group.Kind, _group.Then) = (Kind.Fonts, Then.Font); break;
-            case "falt" or "panose" or "fontemb" or "fname" when _group.Kind == Kind.Fonts: _tokens.Skip(); break;
+            case "falt" or "panose" or "fontemb" or "fname" when _group.Kind == Kind.Fonts: Skip(); break;
             case "fcharset": if (_group.Kind == Kind.Fonts) _head.Charset(number ?? 0); break;
             case "cpg": if (_group.Kind == Kind.Fonts) _head.Page(number ?? 0); break;
             case "colortbl": _group.Kind = Kind.Colours; break;
@@ -151,7 +151,7 @@ internal sealed partial class RtfReader
                 _group.Field = new() { Kind = _group.Kind, Value = _group.Value, Link = _group.Link };
                 _group.Kind = Kind.Silent;
                 break;
-            case "fldinst": if (_group.Field is not null) Value(Then.Code); else _tokens.Skip(); break;
+            case "fldinst": if (_group.Field is not null) Value(Then.Code); else Skip(); break;
             case "fldrslt": if (_group.Field is { } field) (_group.Kind, _group.Value, _group.Link) = (field.Kind, field.Value, field.Link); break;
             case "ffres": if (_group.Field is not null) _group.Field.Now = number ?? 0; break;
             case "ffdefres": if (_group.Field is not null) _group.Field.First = number ?? 0; break;
@@ -162,13 +162,13 @@ internal sealed partial class RtfReader
             case "header" or "headerl" or "headerr" or "headerf": Printed(BlockRole.PageHeader); break;
             case "footer" or "footerl" or "footerr" or "footerf": Printed(BlockRole.PageFooter); break;
             case "annotation":
-                if (_group.Kind == Kind.Text) Aside(new(_context, _head, _comments, BlockRole.Comment), Then.Comment); else _tokens.Skip();
+                if (_group.Kind == Kind.Text) Aside(new(_context, _head, _comments, BlockRole.Comment), Then.Comment); else Skip();
                 break;
 
             // Pictures, shapes and objects.
             case "shppict": _drawnTwice = true; break;
             case "nonshppict":
-                if (_drawnTwice) _tokens.Skip(); // the same picture for programs of old
+                if (_drawnTwice) Skip(); // the same picture for programs of old
                 _drawnTwice = false;
                 break;
             case "pict": (_group.Kind, _group.Then, _group.Drawn) = (Kind.Bytes, Then.Picture, new()); break;
@@ -177,7 +177,7 @@ internal sealed partial class RtfReader
             case "emfblip": Kindly("image/emf"); break;
             case "wmetafile": Kindly("image/wmf"); break;
             case "shp":
-                if (_group.Kind is not (Kind.Text or Kind.Silent)) { _tokens.Skip(); break; }
+                if (_group.Kind is not (Kind.Text or Kind.Silent)) { Skip(); break; }
                 _group.Story.Floating = true;
                 (_group.Kind, _group.Then, _group.Drawn) = (Kind.Silent, Then.Shape, new());
                 break;
@@ -197,10 +197,10 @@ internal sealed partial class RtfReader
             case "sv": Value(Then.Property); break;
             case "background": // a picture or a colour behind all pages
                 _main.Paper = null;
-                _tokens.Skip();
+                Skip();
                 break;
             case "object": (_group.Kind, _group.Then, _group.Drawn) = (Kind.Silent, Then.Object, new()); break;
-            case "objdata": if (_group.Drawn is not null) _group.Kind = Kind.Bytes; else _tokens.Skip(); break;
+            case "objdata": if (_group.Drawn is not null) _group.Kind = Kind.Bytes; else Skip(); break;
             case "result": if (_group.Kind == Kind.Silent) _group.Kind = Kind.Text; break;
 
             // Groups whose text is not a part of the document although they do not all say so.
@@ -208,14 +208,20 @@ internal sealed partial class RtfReader
                 or "atnid" or "atnauthor" or "atnref" or "atndate" or "atntime" or "atnicn" or "atnparent" or "atrfstart" or "atrfend" or "ftnsep" or "ftnsepc" or "ftncn" or "aftnsep" or "aftnsepc" or "aftncn" or "objname" or "objclass" or "objsect" or "objalias" or "objtopic"
                 or "objitem" or "datafield" or "template" or "operator" or "company" or "manager" or "category" or "comment" or "hlinkbase" or "userprops" or "private" or "themedata" or "colorschememapping" or "latentstyles" or "datastore" or "xmlnstbl" or "mmathPict"
                 or "ffname" or "ffdeftext" or "ffformat" or "ffhelptext" or "ffstattext" or "ffentrymcr" or "ffexitmcr" or "ffl" or "blipuid" or "keycode" or "nextfile" or "passwordhash" or "wgrffmtfilter" or "mailmerge" or "docvar" or "pgptbl" or "sxe" or "macpict":
-                _tokens.Skip();
+                Skip();
                 break;
             case "formfield" or "moMath" or "moMathPara" or "mmath" or "moMathParaPr": break;
             default:
                 if (name.Length > 1 && name[0] == 'm' && Equation(name)) break;
-                if (_group.Unknown) _tokens.Skip();
+                if (_group.Unknown) Skip();
                 break;
         }
+    }
+
+    /// <summary>Leaves out the rest of the group, but never of the whole document, where such a word has lost its braces.</summary>
+    private void Skip()
+    {
+        if (!_group.Root) _tokens.Skip();
     }
 
     private static int Place(int? number) => Math.Clamp(number ?? 0, -1_000_000, 1_000_000);
@@ -246,7 +252,7 @@ internal sealed partial class RtfReader
 
     private void Printed(BlockRole role)
     {
-        if (_group.Kind == Kind.Text) Aside(new(_context, _head, [], role), Then.Header); else _tokens.Skip();
+        if (_group.Kind == Kind.Text) Aside(new(_context, _head, [], role), Then.Header); else Skip();
     }
 
     /// <summary>The number of a note in the text. Whether it is a footnote or an endnote stands only in the note, which follows.</summary>
@@ -263,7 +269,7 @@ internal sealed partial class RtfReader
 
     private void Note()
     {
-        if (_group.Kind != Kind.Text || _group.Deleted || _group.Story.Role == BlockRole.Footnote) { _tokens.Skip(); return; }
+        if (_group.Kind != Kind.Text || _group.Deleted || _group.Story.Role == BlockRole.Footnote) { Skip(); return; }
         var end = _tokens.Rest.TrimStart(" \r\n"u8).StartsWith("\\ftnalt"u8);
         Aside(new(_context, _head, end ? _endnotes : _footnotes, BlockRole.Footnote), Then.Note);
     }

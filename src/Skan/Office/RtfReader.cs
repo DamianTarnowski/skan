@@ -169,6 +169,12 @@ internal sealed partial class RtfReader
                 case RtfToken.Sign: Sign(_tokens.Sign); break;
                 case RtfToken.Word:
                     Word(_tokens.Name, _tokens.Number);
+                    // A word that begins a picture or a note and has lost its braces must not take the whole document with it.
+                    if (_group.Root && (_group.Kind != Kind.Text || _group.Then != Then.Nothing))
+                    {
+                        (_group.Kind, _group.Then, _group.Story, _group.Value, _group.Field, _group.Drawn) = (Kind.Text, Then.Nothing, _main, null, null, null);
+                        _main.Floating = false;
+                    }
                     _group.Unknown = false;
                     break;
                 default:

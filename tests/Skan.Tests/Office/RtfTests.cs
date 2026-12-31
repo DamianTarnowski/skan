@@ -114,6 +114,9 @@ public class RtfTests
     [Fact]
     public void Equations_in_one_line() => Assert.Equal("a/2+√(x+1)", Read(@"{\mmath{\*\moMath{\mf{\mnum{\mr a}}{\mden{\mr 2}}}{\mr +}{\mrad{\mdeg}{\me{\mr x+1}}}}}\par").ToText().Trim());
 
+    [Theory, InlineData("shp"), InlineData("pict"), InlineData("header"), InlineData("footnote"), InlineData("info"), InlineData("fonttbl"), InlineData("field"), InlineData("*\\zzz"), InlineData("xe"), InlineData("object"), InlineData("listtext"), InlineData("mnum")]
+    public void A_word_that_lost_its_braces_does_not_take_the_document_with_it(string word) => Assert.Contains("after", Read($@"before\par\{word} after\par").ToText());
+
     [Fact]
     public void Damage_is_said()
     {
