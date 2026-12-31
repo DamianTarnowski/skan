@@ -11,10 +11,17 @@ internal static class XfaForm
 {
     private const int Largest = 64 << 20;
 
-    /// <summary>The blocks of the form, or null when the file is an ordinary one.</summary>
+    /// <summary>The blocks of the form, or null when the file is an ordinary one, or its description cannot be read and the page that stands in for it is all there is.</summary>
     public static List<Block>? Blocks(PdfFile file, ReadContext context)
     {
-        if (file.Get(file.Root?["NeedsRendering"]) is not true || file.DictOf(file.Root?["AcroForm"]) is not { } form) return null;
+        if (file.Get(file.Root?["NeedsRendering"]) is not true) return null;
+        var blocks = file.DictOf(file.Root?["AcroForm"]) is { } form ? Read(form, file, context) : null;
+        if (blocks is null) context.Warn(WarningKind.LeftOut, "The form is drawn by programs of Adobe only (XFA), and its description could not be read. What the form says and what was filled in is missing; the text is that of a page which only says so.");
+        return blocks;
+    }
+
+    private static List<Block>? Read(Dict form, PdfFile file, ReadContext context)
+    {
         // The XML is one stream, or cut into named parts, of which some only open or close the outermost element.
         var parts = file.Get(form["XFA"]) switch
         {
@@ -130,6 +137,7 @@ internal static class XfaForm
         catch (XmlException)
         {
             // What came before the damage is kept.
+            context.Warn(WarningKind.Damaged, "The description of the form is damaged. What comes after the damage is missing.");
         }
     }
 

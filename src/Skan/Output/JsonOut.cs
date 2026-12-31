@@ -28,6 +28,7 @@ internal sealed class JsonOut
         if (inside == 0) _to.WriteNumber("skan", JsonShape.Version);
         _to.WriteString("format", JsonShape.NameOf(JsonShape.Formats, document.Format));
         Number("pageCount", document.PageCount);
+        if (document.IsEncrypted) _to.WriteBoolean("encrypted", true);
         var info = document.Info;
         if (info != new DocumentInfo())
         {

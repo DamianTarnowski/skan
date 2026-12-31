@@ -32,7 +32,7 @@ internal static class JsonShape
 
     public static readonly (PageContent Value, string Name)[] Contents =
     [
-        (PageContent.Text, "text"), (PageContent.Scan, "scan"), (PageContent.ScanWithText, "scanWithText"), (PageContent.Unreadable, "unreadable"), (PageContent.Empty, "empty"),
+        (PageContent.Text, "text"), (PageContent.Scan, "scan"), (PageContent.ScanWithText, "scanWithText"), (PageContent.Unreadable, "unreadable"), (PageContent.Empty, "empty"), (PageContent.Drawing, "drawing"),
     ];
 
     public static readonly (HiddenReason Value, string Name)[] Reasons =

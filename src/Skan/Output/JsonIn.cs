@@ -54,6 +54,7 @@ internal ref struct JsonIn
     private Document Document(int inside)
     {
         int? version = null, pageCount = null;
+        var isEncrypted = false;
         DocumentFormat? format = null;
         DocumentInfo info = new();
         MailInfo? mail = null;
@@ -75,6 +76,7 @@ internal ref struct JsonIn
                     break;
                 case "format": format = Name(JsonShape.Formats); break;
                 case "pageCount": pageCount = Whole(); break;
+                case "encrypted": isEncrypted = _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected()); break;
                 case "info": info = Info(); break;
                 case "mail": mail = Mail(); break;
                 case "blocks": Start(JsonTokenType.StartArray); while (Item()) blocks.Add(Block()); break;
@@ -106,7 +108,7 @@ internal ref struct JsonIn
         }
         return new()
         {
-            Format = format ?? throw Missing("format"), PageCount = pageCount, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Changes = changes, Comments = comments, Hidden = hidden, Warnings = warnings,
+            Format = format ?? throw Missing("format"), PageCount = pageCount, IsEncrypted = isEncrypted, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Changes = changes, Comments = comments, Hidden = hidden, Warnings = warnings,
         };
     }
 

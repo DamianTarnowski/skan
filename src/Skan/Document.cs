@@ -21,6 +21,12 @@ public sealed partial record Document
     /// <summary>How many pages the file has, whether they were read or not; null in formats without pages.</summary>
     public int? PageCount { get; init; }
 
+    /// <summary>
+    /// Whether the file is encrypted, also when it opens without a password, as a PDF does in which only printing or copying is forbidden. A program that looks for viruses or for certain words may
+    /// not have seen what is in it.
+    /// </summary>
+    public bool IsEncrypted { get; init; }
+
     /// <summary>Title, author and dates, as the file states them.</summary>
     public DocumentInfo Info { get; init; } = new();
 

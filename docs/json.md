@@ -36,10 +36,11 @@
 | `skan` | number | Version of the shape: 1. Always there, except in a document inside an attachment. |
 | `format` | text | `pdf`, `docx`, `xlsx`, `xls`, `pptx`, `odt`, `ods`, `odp`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`. Always there. |
 | `pageCount` | number | Pages of the file, read or not. Missing in formats without pages. |
+| `encrypted` | true | The file is encrypted, also when it opened without a password. |
 | `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |
 | `mail` | object | `subject`, `from`, `to`, `cc` (texts), `date` (ISO 8601). |
 | `blocks` | array | The text in reading order, see below. |
-| `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`; `words`: each `[text, left, top, right, bottom]`. |
+| `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`, `drawing` (only shapes); `words`: each `[text, left, top, right, bottom]`. |
 | `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
 | `changes` | array | What was changed while changes were tracked, in the order of the text, see below. |
 | `comments` | array | The comments with their authors and places, see below. |

@@ -306,11 +306,15 @@ internal sealed class PdfFont
         }
         if (strange.Count == 0 || known > strange.Count / 8 && !strange.Exists(s => GlyphNames.IsNumbered(s.Name))) return; // a few letters without a name do not make the rest numbers
         int tens = strange.Count(s => GlyphNames.Number(s.Name, false) == s.Code), sixteens = strange.Count(s => GlyphNames.Number(s.Name, true) == s.Code);
-        var isHex = sixteens > tens || tens == 0 && strange.Exists(s => GlyphNames.Number(s.Name, false) < 0 && GlyphNames.Number(s.Name, true) >= 0);
+        // G4A can only be hexadecimal and C101 only decimal. Where nothing tells, one name that happens to be its own code proves nothing.
+        bool onlyHex = strange.Exists(s => GlyphNames.Number(s.Name, false) < 0 && GlyphNames.Number(s.Name, true) >= 0), onlyTen = strange.Exists(s => GlyphNames.Number(s.Name, false) >= 0 && GlyphNames.Number(s.Name, true) < 0);
+        var isHex = onlyHex ? sixteens > tens || tens == 0 : !onlyTen && sixteens > tens && sixteens * 2 >= strange.Count;
         var areDingbats = !IsType3 && tens * 2 < strange.Count && sixteens * 2 < strange.Count;
         // Drawings called "square" or "one of mine" say nothing; the code that was given to them is then all there is to go by.
         var areCodes = IsType3 && !strange.Exists(s => GlyphNames.IsNumbered(s.Name) || GlyphNames.Number(s.Name, true) >= 0);
-        foreach (var (at, name) in strange) text[at] = areCodes ? at is > 32 and < 127 ? ((char)at).ToString() : null : (areDingbats ? GlyphNames.Text(name) : null) ?? GlyphNames.Numbered(GlyphNames.Number(name, isHex));
+        // Those of them that hold signs of mathematics have few letters or none.
+        var isAdvent = !isHex && Name.StartsWith("Adv", StringComparison.Ordinal) && strange.Count(s => GlyphNames.Number(s.Name, false) is >= 'A' and <= 'z') * 2 > strange.Count;
+        foreach (var (at, name) in strange) text[at] = isAdvent && GlyphNames.Advent(GlyphNames.Number(name, false)) is { } ligature ? ligature : areCodes ? at is > 32 and < 127 ? ((char)at).ToString() : null : (areDingbats ? GlyphNames.Text(name) : null) ?? GlyphNames.Numbered(GlyphNames.Number(name, isHex));
     }
 
     /// <summary>ZapfDingbats: most of its codes follow the Dingbats block of Unicode, which was made from it.</summary>

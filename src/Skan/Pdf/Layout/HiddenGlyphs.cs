@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Skan.Reading;
 
 namespace Skan.Pdf.Layout;
@@ -57,6 +58,30 @@ internal static class HiddenGlyphs
             }
         }
         return isRecognised;
+    }
+
+    /// <summary>Some programs print what was filled in on the page and leave the field over it. People see it once. When something else is printed there, the letters of the two must not mix.</summary>
+    public static void MarkCopies(PageDrawing page, ReadContext context)
+    {
+        if (page.Fields.Count == 0) return;
+        var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
+        StringBuilder own = new(), printed = new();
+        foreach (var (from, to, place) in page.Fields)
+        {
+            own.Clear();
+            for (var i = from; i < to; i++) if (glyphs[i].Hidden is null && !string.IsNullOrWhiteSpace(glyphs[i].Text)) own.Append(glyphs[i].Text);
+            if (own.Length == 0) continue;
+            context.Work(1 + (page.Fields[0].From + to - from) / 8);
+            printed.Clear();
+            for (var i = 0; i < page.Fields[0].From && printed.Length <= own.Length; i++)
+            {
+                ref readonly var g = ref glyphs[i];
+                if (g.Hidden is null && Holds(place, (g.X0 + g.X1) / 2, (g.Y0 + g.Y1) / 2 - g.Size * 0.3, 1) && !string.IsNullOrWhiteSpace(g.Text)) printed.Append(g.Text);
+            }
+            if (printed.Length == 0) continue;
+            var isCopy = own.Equals(printed);
+            for (var i = from; i < to; i++) (glyphs[i].IsCopy, glyphs[i].IsApart) = (isCopy, !isCopy);
+        }
     }
 
     private static bool IsLike(HashSet<int> colours, int colour)

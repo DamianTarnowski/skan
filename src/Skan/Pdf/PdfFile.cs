@@ -49,6 +49,9 @@ internal sealed class PdfFile
 
     private PdfLexer Lexer(int at, bool references = true) => new(_data, at, _length, references, _context);
 
+    /// <summary>Whether it had to be decrypted, with a password or without one.</summary>
+    public bool IsEncrypted { get; private set; }
+
     private void Unlock()
     {
         if (Trailer["Encrypt"] is not { } reference || Get(reference) is not Dict e) return;
@@ -58,6 +61,7 @@ internal sealed class PdfFile
         _known.Clear();
         _packs.Clear();
         if (reference is Ref r) _known[r.Number] = e; // it is the one thing that is not encrypted
+        IsEncrypted = true;
     }
 
     private void ReadSections(double start)

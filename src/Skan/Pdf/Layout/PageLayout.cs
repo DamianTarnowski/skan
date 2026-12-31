@@ -62,7 +62,7 @@ internal sealed class PageLayout(ReadContext context)
     private (Bounds Box, List<Region> Inside, List<Region> Others)? Sideways(PageDrawing page, Frame frame, List<LayoutWord> words, short angle)
     {
         var turned = new Frame((short)((frame.Turn + angle) % 360));
-        var own = WordBuilder.Words(page, turned.Turn, (in g) => g.Angle == turned.Turn && (context.KeepHidden || g.Hidden is null));
+        var own = WordBuilder.Words(page, turned.Turn, (in g) => !g.IsCopy && g.Angle == turned.Turn && (context.KeepHidden || g.Hidden is null));
         context.Work(own.Count);
         foreach (var word in own) PdfReader.Link(word, turned, page, context);
         var regions = Read(page, turned, own, null).ConvertAll(r => new Region { Lines = r.Lines, Table = r.Table, Bounds = r.Bounds, Frame = turned });

@@ -215,6 +215,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     {
         int[] Of(PageContent content) => [.. document.Pages.Where(p => p.Content == content && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (Of(PageContent.Scan) is { Length: > 0 } scans) yield return $"Only pictures, without text: page {Ranges(scans)}. {(scannedPages is null ? "They need OCR." : $"If you can look at pictures, {scannedPages} shows them; otherwise they need OCR.")}";
+        if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";
         if (Of(PageContent.Unreadable) is { Length: > 0 } unreadable) yield return $"{noLetters} Page {Ranges(unreadable)}.";
         var hidden = document.Hidden.Count(h => h.Page is not { } p || p >= first && p <= last);
         if (hidden > 0) yield return $"Left out: {hidden} {(hidden == 1 ? "piece" : "pieces")} of text that people looking at the document would not see. This is sometimes an attempt to steer a language model. document_info shows them.";

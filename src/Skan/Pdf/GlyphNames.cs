@@ -117,6 +117,12 @@ internal static class GlyphNames
     /// <summary>What a glyph draws that only has a number: where all the names of a font are like that, the numbers are usually those of the characters.</summary>
     public static string? Numbered(int code) => code < 0 ? null : code < 32 ? Tex[code] : Win[code];
 
+    /// <summary>
+    /// The fonts that a typesetting system of the nineties made ("AdvTimes") number their letters like Windows, but keep ligatures and dashes where Windows has other signs. No document says so;
+    /// a book of 343 pages set in them shows it: "e?ciency" 122 times, "speci?c", "re?ected", "1958?60".
+    /// </summary>
+    public static string? Advent(int code) => code switch { 128 => "ff", 129 => "ffi", 174 => "fi", 175 => "fl", 177 => "\u2013", 208 => "\u2014", _ => null };
+
     /// <summary>Fonts of signs keep them at private code points that mean nothing without the font. The common ones are given characters of their own.</summary>
     public static string? Private(char c, string font)
     {

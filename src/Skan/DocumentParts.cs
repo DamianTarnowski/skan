@@ -47,8 +47,13 @@ public enum PageContent
     ScanWithText,
     /// <summary>Text whose letters cannot be told: the file draws them, but does not say what they mean. It takes OCR or a vision model.</summary>
     Unreadable,
-    /// <summary>Nothing, or only drawings.</summary>
+    /// <summary>Nothing, or no more than a few lines.</summary>
     Empty,
+    /// <summary>
+    /// Only shapes, with hardly a letter: a plan, a chart, or a text whose letters were turned into outlines. What it says is not in the file as text; it takes a program that draws the
+    /// page and a vision model.
+    /// </summary>
+    Drawing,
 }
 
 /// <summary>A page, a slide or a sheet.</summary>
@@ -68,7 +73,7 @@ public sealed record DocumentPage(int Number)
     public PageContent Content { get; init; }
 
     /// <summary>Whether the page must be looked at, by OCR or a vision model, because its text is not in the file.</summary>
-    public bool NeedsOcr => Content is PageContent.Scan or PageContent.Unreadable;
+    public bool NeedsOcr => Content is PageContent.Scan or PageContent.Unreadable or PageContent.Drawing;
 
     /// <summary>The words with their places, in reading order. Only in a PDF, and only with <see cref="ReadOptions.Words"/>.</summary>
     public IReadOnlyList<Word> Words { get; init; } = [];

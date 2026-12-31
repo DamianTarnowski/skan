@@ -27,9 +27,10 @@ internal static class PdfReader
             if (!context.Options.Wants(number)) continue;
             var drawing = reader.Read(pages[number - 1], number);
             var isRecognised = HiddenGlyphs.Mark(drawing, context);
+            HiddenGlyphs.MarkCopies(drawing, context);
             var signs = DrawnSigns.Place(drawing, context);
             var frame = Frame.Of(drawing);
-            var words = WordBuilder.Words(drawing, frame.Turn, (in g) => context.KeepHidden || g.Hidden is null);
+            var words = WordBuilder.Words(drawing, frame.Turn, (in g) => !g.IsCopy && (context.KeepHidden || g.Hidden is null));
             context.Work(words.Count);
             foreach (var word in words) Link(word, frame, drawing, context);
             Hide(drawing, number, context);
@@ -40,6 +41,7 @@ internal static class PdfReader
                 Words = context.Options.Words ? words.ConvertAll(w => new Word(w.Text, frame.Out(w.Bounds))) : [],
             });
             if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
+            else if (content == PageContent.Drawing) context.Warn(WarningKind.NeedsOcr, "The page is drawn from shapes and has hardly a letter in it. What they say can only be seen.", number);
             else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
             if (signs > 0) context.Warn(WarningKind.UnreadableText, "Some signs between the letters of the page are drawn and not written, so nobody can tell what they are without looking; U+FFFD stands in their place.", number);
@@ -48,7 +50,7 @@ internal static class PdfReader
         }
         return new()
         {
-            Format = DocumentFormat.Pdf, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
+            Format = DocumentFormat.Pdf, IsEncrypted = file.IsEncrypted, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
         };
     }
 
@@ -68,6 +70,12 @@ internal static class PdfReader
         foreach (var link in page.Links) if (x >= link.Bounds.Left && x <= link.Bounds.Right && y >= link.Bounds.Top && y <= link.Bounds.Bottom) word.Link = link.Address;
     }
 
+    /// <summary>From how many shapes on a page without letters says something: a line or a frame around nothing does not, and neither does the empty grid of a form.</summary>
+    private const int FewCurves = 5, FewShapes = 100;
+
+    /// <summary>From how many a page is drawn though it has a few letters: a poster whose text was turned into outlines all but the name of its maker, and not a chart with a title.</summary>
+    private const int ManyCurves = 500;
+
     private static PageContent ContentOf(PageDrawing page, List<LayoutWord> words, bool isRecognised)
     {
         var letters = words.Sum(w => w.Text.Length);
@@ -75,7 +83,8 @@ internal static class PdfReader
         if (page.Unreadable > 20 && page.Unreadable > letters) return PageContent.Unreadable;
         if (isRecognised && covered > 0.5) return PageContent.ScanWithText;
         if (covered > 0.6 && letters < 60) return PageContent.Scan;
-        return letters > 0 ? PageContent.Text : page.Pictures.Count > 0 ? PageContent.Scan : PageContent.Empty;
+        if (page.Curves >= ManyCurves && letters < 60) return PageContent.Drawing;
+        return letters > 0 ? PageContent.Text : page.Pictures.Count > 0 ? PageContent.Scan : page.Curves >= FewCurves || page.Shapes >= FewShapes ? PageContent.Drawing : PageContent.Empty;
     }
 
     private static void Hide(PageDrawing page, int number, ReadContext context)

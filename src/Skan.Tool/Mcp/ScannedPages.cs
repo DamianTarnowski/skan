@@ -20,7 +20,9 @@ internal static class ScannedPages
         var range = document.Pages.Where(p => p.Number >= (first ?? 1) && p.Number <= (last ?? int.MaxValue)).ToArray();
         int[] wanted = [.. range.Where(p => p.Content == PageContent.Scan || first is not null && p.Content == PageContent.ScanWithText).Select(p => p.Number)];
         int[] unreadable = [.. range.Where(p => p.Content == PageContent.Unreadable).Select(p => p.Number)];
+        int[] drawn = [.. range.Where(p => p.Content == PageContent.Drawing).Select(p => p.Number)];
         var about = new StringBuilder();
+        if (drawn.Length > 0) about.Append(CultureInfo.InvariantCulture, $"Drawn from shapes and not a picture, so it cannot be shown here: page {Answers.Ranges(drawn)}. Another program has to draw it.\n");
         if (unreadable.Length > 0) about.Append(CultureInfo.InvariantCulture, $"{Unreadable} Page {Answers.Ranges(unreadable)}.\n");
         if (wanted.Length == 0) return new([about.Append("There are no scanned pages here. read_document returns the text of the others.").ToString()]);
 

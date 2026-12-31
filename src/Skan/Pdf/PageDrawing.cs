@@ -34,6 +34,8 @@ internal struct Glyph
     public bool IsInvisible, IsInHiddenLayer;
     public bool IsCut; // outside of the part of the page through which it is drawn
     public bool IsWindow; // only a shape through which what is painted later is seen
+    public bool IsCopy; // the value of a field that is printed on the page as well
+    public bool IsApart; // the value of a field over something else that is printed there
     public HiddenReason? Hidden;
 }
 
@@ -138,6 +140,15 @@ internal sealed class PageDrawing(double width, double height, List<Glyph>? glyp
     public List<DrawnPicture> Pictures { get; } = [];
     public List<ContentMark> Marks { get; } = [];
     public List<DrawnLink> Links { get; } = [];
+
+    /// <summary>The fields of a form that were filled in: from which glyph to which, and where.</summary>
+    public List<(int From, int To, Bounds Place)> Fields { get; } = [];
+
+    /// <summary>How many shapes can be seen, and how many of them are more than level and upright lines.</summary>
+    public int Shapes { get; set; }
+
+    /// <inheritdoc cref="Shapes"/>
+    public int Curves { get; set; }
 
     /// <summary>Glyphs drawn that nothing gives a meaning to.</summary>
     public int Unreadable { get; set; }

@@ -25,25 +25,16 @@ internal static class WordBuilder
     {
         var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
         var words = new List<LayoutWord>();
-        var byAngle = new Dictionary<short, List<int>>();
-        var seen = new Dictionary<(int, int, string), int>(glyphs.Length);
+        var byAngle = new Dictionary<(short Angle, bool IsApart), List<int>>();
         for (var i = 0; i < glyphs.Length; i++)
         {
             ref readonly var g = ref glyphs[i];
             if (!wanted(in g)) continue;
-            if (!IsSpace(g.Text))
-            {
-                // Some programs make letters bold by printing them twice, a hair apart.
-                var cell = Math.Max(0.5, g.Size * 0.1);
-                var key = ((int)Math.Round(g.X0 / cell), (int)Math.Round(g.Y0 / cell), g.Text);
-                if (seen.TryGetValue(key, out var twin) && Math.Abs(glyphs[twin].X0 - g.X0) < cell && Math.Abs(glyphs[twin].Y0 - g.Y0) < cell && glyphs[twin].Angle == g.Angle) continue;
-                seen[key] = i;
-            }
             var angle = (short)((g.Angle - turn + 360) % 360);
-            if (!byAngle.TryGetValue(angle, out var list)) byAngle[angle] = list = [];
+            if (!byAngle.TryGetValue((angle, g.IsApart), out var list)) byAngle[(angle, g.IsApart)] = list = [];
             list.Add(i);
         }
-        foreach (var (angle, list) in byAngle.OrderBy(a => a.Key)) Rows(page.Glyphs, list, angle, turn, words);
+        foreach (var ((angle, _), list) in byAngle.OrderBy(a => a.Key)) Rows(page.Glyphs, list, angle, turn, words);
         return words;
     }
 
@@ -52,6 +43,7 @@ internal static class WordBuilder
     private static void Rows(List<Glyph> all, List<int> indexes, short angle, short turn, List<LayoutWord> words)
     {
         var glyphs = CollectionsMarshal.AsSpan(all);
+        var before = words.Count;
         // Coordinates along the text and across it, so that text in any direction is read like level text.
         var radians = (angle + turn) * Math.PI / 180;
         double cos = Exact(Math.Cos(radians)), sin = Exact(Math.Sin(radians));
@@ -72,10 +64,26 @@ internal static class WordBuilder
             var height = glyphs[run[i].Index].Size;
             while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(height, glyphs[run[end].Index].Size))) end++;
             Sort(run.AsSpan(i, end - i), AlongLine);
-            Split(glyphs, run.AsSpan(i, end - i), angle, words);
+            Split(glyphs, Once(glyphs, run.AsSpan(i, end - i)), angle, words);
             i = end;
         }
-        if (angle != 0 && words.Count > 0) Upright(words, angle);
+        if (angle != 0) Upright(words, before, angle);
+    }
+
+    /// <summary>Leaves out the copies of letters. Some programs make a text bold, or give it a shadow, by printing it twice or more, a hair apart.</summary>
+    private static Span<Placed> Once(ReadOnlySpan<Glyph> glyphs, Span<Placed> row)
+    {
+        var kept = 0;
+        foreach (var p in row)
+        {
+            ref readonly var g = ref glyphs[p.Index];
+            // Never as far as half the letter is wide: two narrow letters in small print stand as near to each other as a letter and its shadow in large print.
+            double reach = Math.Max(0.5, g.Size * 0.1), along = p.Right > p.Left ? Math.Min(reach, (p.Right - p.Left) / 2) : reach;
+            var isCopy = false;
+            for (var i = kept - 1; i >= 0 && i >= kept - 16 && p.Left - row[i].Left < along && !isCopy; i--) isCopy = Math.Abs(p.Base - row[i].Base) < reach && glyphs[row[i].Index].Text == g.Text;
+            if (!isCopy) row[kept++] = p;
+        }
+        return row[..kept];
     }
 
     /// <summary>Most files draw their text in the order in which it is read, and then there is nothing to do.</summary>
@@ -170,14 +178,13 @@ internal static class WordBuilder
     }
 
     /// <summary>Gives words that run in another direction than the page their place on the page. They keep the line they are on in <see cref="LayoutWord.Base"/>.</summary>
-    private static void Upright(List<LayoutWord> words, short angle)
+    private static void Upright(List<LayoutWord> words, int from, short angle)
     {
         var radians = angle * Math.PI / 180;
         double cos = Exact(Math.Cos(radians)), sin = Exact(Math.Sin(radians));
-        for (var i = 0; i < words.Count; i++)
+        for (var i = from; i < words.Count; i++)
         {
             var w = words[i];
-            if (w.Angle != angle) continue;
             var place = new Matrix(cos, sin, -sin, cos, 0, 0).Around(w.Left, w.Top, w.Right, w.Bottom);
             words[i] = new()
             {

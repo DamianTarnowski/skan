@@ -129,6 +129,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     {
         context.Work(4);
         var kind = file.NameOf(annotation["Subtype"]);
+        var before = _page.Glyphs.Count;
         if ((file.IntOf(annotation["F"]) & 0x22) != 0 || kind == "Popup" || file.NumbersOf(annotation["Rect"], 4) is not { } r) return; // hidden, or shown only on a screen when asked
         var place = start.Around(r[0], r[1], r[2], r[3]);
         if (kind == "Link")
@@ -153,6 +154,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             Write(value, place);
         }
         else if (kind == "FreeText" && file.TextOf(annotation["Contents"]) is { } note) Write(note, place);
+        if (kind == "Widget" && _page.Glyphs.Count > before) _page.Fields.Add((before, _page.Glyphs.Count, place));
     }
 
     /// <summary>Sets a text into a box, in letters as large as fit in, for want of anything that says how.</summary>
@@ -741,7 +743,12 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         {
             var end = i + 1;
             var hasCurve = false;
-            for (; end < _path.Count && !_path[end].IsMove; end++) hasCurve |= _path[end].IsCurve;
+            var isSlanted = false;
+            for (; end < _path.Count && !_path[end].IsMove; end++)
+            {
+                hasCurve |= _path[end].IsCurve;
+                isSlanted |= Math.Abs(_path[end].X - _path[end - 1].X) > 0.5 && Math.Abs(_path[end].Y - _path[end - 1].Y) > 0.5;
+            }
             context.Work((end - i) / 4);
             double x0 = double.MaxValue, y0 = x0, x1 = double.MinValue, y1 = x1, area = 0;
             for (var k = i; k < end; k++)
@@ -755,6 +762,12 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 if (Math.Abs(px - x) < 0.5 == Math.Abs(py - y) < 0.5) continue; // neither level nor upright, or a point
                 if (thickness > 3) AddFill(new(Math.Min(px, x) - thickness / 2, Math.Min(py, y) - thickness / 2, Math.Max(px, x) + thickness / 2, Math.Max(py, y) + thickness / 2), _s.SeenStroke, _s.SeenStroke != Unknown ? Cover.Paint : Cover.None);
                 else if (_s.Stroke is Unknown or < 0xFEFEFE) AddRule(px, py, x, y);
+            }
+            if ((fill && isDark && end - i >= 3 || stroke && end - i >= 2 && _s.SeenStroke is Unknown or < 0xFEFEFE) && Common(new(x0, y0, x1, y1), _s.Clip) is var shown && Math.Max(shown.Width, shown.Height) > 0.4
+                && Math.Min(shown.Width, shown.Height) >= 0 && shown.Right > 0 && shown.Bottom > 0 && shown.Left < _page.Width && shown.Top < _page.Height)
+            {
+                _page.Shapes++;
+                if (hasCurve || isSlanted) _page.Curves++;
             }
             if (fill && end - i >= 3)
             {

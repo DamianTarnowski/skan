@@ -30,6 +30,8 @@ public class EncryptedPdfTests
     {
         var data = File(name);
         Assert.Equal("Locked text", Strict.Read(data, new() { Password = "user" }).ToText().Trim());
+        Assert.True(Strict.Read(data, new() { Password = "user" }) is { IsEncrypted: true } locked && Document.FromJson(locked.ToJson()).IsEncrypted);
+        Assert.False(Strict.Read(OnePage(At(72, 700, "x"))).IsEncrypted);
         Assert.Equal("Locked text", Strict.Read(data, new() { Password = "owner" }).ToText().Trim());
         Assert.Equal(ReadRejection.Password, Assert.IsType<ReadResult.Rejected>(Document.Read(data)).Reason);
         Assert.Equal(ReadRejection.Password, Assert.IsType<ReadResult.Rejected>(Document.Read(data, new() { Password = "wrong" })).Reason);
