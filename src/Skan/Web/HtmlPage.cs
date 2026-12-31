@@ -324,6 +324,10 @@ internal sealed partial class HtmlPage
             _open[i].Look.Text &= ~dead.Own;
             if (dead.Link is not null && ReferenceEquals(_open[i].Link, dead.Link)) _open[i].Link = null;
         }
+        if (dead.Part == 0) return;
+        var (mark, part) = (dead.Mark, dead.Part);
+        dead.Part = 0;
+        EndMarked(mark, part - 1);
     }
 
     private void Pop()

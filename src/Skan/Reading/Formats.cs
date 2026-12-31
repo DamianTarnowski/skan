@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Unicode;
 using Skan.Mail;
 using Skan.Office;
 
@@ -34,7 +35,7 @@ internal static class Formats
         if (extension is ".md" or ".markdown" or ".mdown" or ".mkd") return (DocumentFormat.Text, null); // may begin with comments and elements of HTML, or with lines that look like those of a mail
         if (IsHtml(start, extension is ".txt")) return (DocumentFormat.Html, null);
         if (OldXml(start) is { } advice) return (null, advice);
-        if (IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && HasMore(d))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
+        if (!d.TrimStart("\uFEFF \t\r\n"u8).StartsWith("<!--"u8) && IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && HasMore(d))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
         return (DocumentFormat.Text, null);
     }
 
@@ -123,13 +124,16 @@ internal static class Formats
         // A mail may carry a PDF as it is, without any code.
         if (Head(head[..mark]) is { } text && (extension is ".eml" || text.Contains("From:", StringComparison.OrdinalIgnoreCase)) && IsMail(text.AsSpan().TrimStart(Blank), false)) return false;
         var part = d[..Math.Min(d.Length, 1 << 16)];
+        if (part.EndsWith("\x1A"u8)) part = part[..^1]; // with which DOS ended its texts
         if (part.IndexOfAnyExceptInRange((byte)9, (byte)255) >= 0 || part.IndexOfAnyInRange((byte)14, (byte)26) >= 0) return true;
-        // The line after the mark, a few bytes that are no letters, by which other programs shall see that the file is not a text (7.5.2).
+        var isNamedText = extension is ".txt" or ".md" or ".markdown" or ".mdown" or ".mkd" or ".html" or ".htm" or ".xhtml" or ".csv" or ".tsv";
+        // The line after the mark, a few bytes that are no letters, by which other programs shall see that the file is not a text (7.5.2). An article that shows the line has it as letters.
         var next = d[(mark + 5)..];
         next = next[(next.IndexOfAny((byte)'\r', (byte)'\n') + 1)..].TrimStart("\r\n"u8);
-        if (next.Length > 4 && next[0] == '%' && next[1..4].IndexOfAnyInRange((byte)0, (byte)127) < 0) return true;
+        var bytes = next[..(next.IndexOfAny((byte)'\r', (byte)'\n') is >= 0 and var stop ? stop : next.Length)];
+        if (next.Length > 4 && next[0] == '%' && next[1..4].IndexOfAnyInRange((byte)0, (byte)127) < 0 && !(isNamedText && Utf8.IsValid(bytes))) return true;
         // Only text: an example in some article, unless the file ends as a PDF does.
-        if (extension is ".txt" or ".md" or ".markdown" or ".mdown" or ".mkd" or ".html" or ".htm" or ".xhtml" or ".csv" or ".tsv") return false;
+        if (isNamedText) return false;
         var tail = d[^Math.Min(d.Length, 1024)..].TrimEnd("\0 \t\r\n"u8);
         if (tail.EndsWith("%%EOF"u8)) return true;
         return tail.LastIndexOf("startxref"u8) is >= 0 and var last && tail[(last + 9)..].Trim("0123456789 \r\n"u8).IsEmpty;
@@ -220,6 +224,7 @@ internal static class Formats
         // Many pages begin with a long comment about who made them, and only what stands after it says what they are.
         var from = 0;
         for (var rest = d.TrimStart("\uFEFF \t\r\n"u8); rest.StartsWith("<!--"u8) && rest.IndexOf("-->"u8) is >= 0 and var end; rest = rest[(end + 3)..].TrimStart(" \t\r\n"u8)) from = d.Length - rest.Length + end + 3;
+        if (d[..from].IndexOfAnyInRange((byte)0, (byte)8) >= 0) return null;
         var part = d[from..Math.Min(d.Length, from + Shown)];
         if (part.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return Encoding.Unicode.GetString(part[2..]);
         if (part.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(part[2..]);

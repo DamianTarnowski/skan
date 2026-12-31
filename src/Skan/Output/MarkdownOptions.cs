@@ -20,7 +20,7 @@ public sealed record MarkdownOptions
 
     /// <summary>
     /// Whether to write a comment where another part of a mail starts, so that a model does not take an old promise for a new one: <c>&lt;!-- quoted --&gt;</c>, <c>&lt;!-- forwarded --&gt;</c>,
-    /// <c>&lt;!-- signature --&gt;</c>, and <c>&lt;!-- new text --&gt;</c> where the sender goes on.
+    /// <c>&lt;!-- signature --&gt;</c>, and <c>&lt;!-- new text --&gt;</c> where the sender goes on. Chunks stand alone, so there every one that is not new text begins with its comment.
     /// </summary>
     public bool MailMarkers { get; init; }
 

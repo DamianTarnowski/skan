@@ -53,8 +53,7 @@ internal sealed class XmlSource(Stream inner) : Stream
     /// <summary>The names of elements, attributes and namespaces, each kept once. A real part has a few hundred.</summary>
     private sealed class Names(ReadContext context) : NameTable
     {
-        private const int Free = 1_000;
-        private int _count;
+        private int _free = 250_000; // bytes
 
         public override string Add(char[] key, int start, int len)
         {
@@ -72,7 +71,8 @@ internal sealed class XmlSource(Stream inner) : Stream
 
         private void Count(int length)
         {
-            if (++_count > Free) context.Held(100 + length * 2L);
+            var size = 100 + length * 2;
+            if (_free >= size) _free -= size; else context.Held(size);
         }
     }
 }

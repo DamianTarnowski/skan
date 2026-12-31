@@ -20,6 +20,7 @@ public sealed class McpTests : IDisposable
         _folder.Add("docs/bad.pdf", "%PDF-1.7 x"u8.ToArray());
         _folder.Add("docs/mail.eml", "Subject: Re: x\r\n\r\nYes.\r\n\r\nOn 29 Dec 2026 at 10:00, Jan wrote:\r\n> Today?\r\n\r\nTomorrow.\r\n-- \r\nAnna\r\n"u8.ToArray());
         _folder.Add("docs/long.eml", Encoding.ASCII.GetBytes("Subject: Re: x\r\n\r\nYes.\r\n\r\nOn 29 Dec 2026 at 10:00, Jan wrote:\r\n" + string.Concat(Enumerable.Range(0, 60).Select(i => $"> {new string('a', 40 + i)}\r\n>\r\n"))));
+        _folder.Add("docs/turns.eml", Encoding.ASCII.GetBytes("Subject: Re: x\r\n\r\n" + string.Concat(Enumerable.Range(0, 24).Select(i => $"{new string('n', 150 + i * 31)}\r\n\r\n> {new string('o', 900 - i * 29)}\r\n\r\n"))));
         _folder.Add("secret.pdf", SamplePdf.Make([["Secret"]]));
         _server = ToolProcess.Start(_folder.Path, "mcp", "--root", Path.Combine(_folder.Path, "docs"));
     }
@@ -127,6 +128,28 @@ public sealed class McpTests : IDisposable
             if (TextOf(result).Contains("Nothing follows.")) break;
         }
         Assert.Equal(Enumerable.Range(0, 60).Sum(i => 40 + i), letters);
+    }
+
+    [Fact]
+    public async Task Whoever_reads_a_mail_part_by_part_knows_what_is_new()
+    {
+        var isOld = false;
+        int fresh = 0, old = 0;
+        for (var part = 1; ; part++)
+        {
+            var result = await CallAsync("read_document", $$"""{"path":"turns.eml","max_characters":1000,"part":{{part}}}""");
+            var text = result.GetProperty("content")[1].GetProperty("text").GetString()!;
+            Assert.DoesNotMatch(@"^<document \w+>\n\\?> ?o", text); // an older mail says what it is at the top of every part
+            foreach (System.Text.RegularExpressions.Match found in System.Text.RegularExpressions.Regex.Matches(text, "<!-- (new text|quoted) -->|n{100,}|o{100,}"))
+                if (found.Value[0] == '<') isOld = found.Value.Contains("quoted");
+                else
+                {
+                    Assert.Equal(found.Value[0] == 'o', isOld);
+                    if (isOld) old++; else fresh++;
+                }
+            if (TextOf(result).Contains("Nothing follows.")) break;
+        }
+        Assert.Equal((24, 24), (fresh, old));
     }
 
     [Fact]

@@ -16,7 +16,7 @@ internal static class MarkdownWriter
         foreach (var block in blocks)
         {
             if (options.LeavesOut(block)) continue;
-            if (options.MailMarkers && block.Part() is var now && now != part)
+            if (options.MailMarkers && block.Part() is var now && now != part && block is not Picture { Description: null or "" })
             {
                 Gap(to);
                 to.Append("<!-- ").Append(now switch { BlockRole.Quoted => "quoted", BlockRole.Forwarded => "forwarded", BlockRole.Signature => "signature", _ => "new text" }).Append(" -->");

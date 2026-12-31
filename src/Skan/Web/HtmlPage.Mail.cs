@@ -88,7 +88,7 @@ internal sealed partial class HtmlPage
         foreach (var attribute in (ReadOnlySpan<HtmlAttribute>)[HtmlAttribute.Class, HtmlAttribute.Id])
         {
             var names = token.Raw(attribute);
-            foreach (var range in names.Split(' '))
+            foreach (var range in names.SplitAny(" \t\r\n\f"))
             {
                 var name = names[range];
                 while (name.StartsWith("x_")) name = name[2..]; // Outlook on the web renames what others wrote

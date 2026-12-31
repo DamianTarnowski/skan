@@ -218,14 +218,15 @@ internal sealed class Tools(Folders folders)
             text.Clear();
             for (; i < chunks.Count; i++)
             {
-                var before = i == first ? BlockRole.Body : PartOf(chunks[i - 1]);
+                var before = i == 0 ? BlockRole.Body : PartOf(chunks[i - 1]);
                 // Chunks of one part were cut where it is best to cut, so they are not joined again.
                 if (i > first && (PartOf(chunks[i]) == before || text.Length + chunks[i].Text.Length + LongestMark > most)) break;
                 if (i > first) text.Append("\n\n");
-                if (PartOf(chunks[i]) != before) text.Append("<!-- ").Append(PartOf(chunks[i]) is var part && part == BlockRole.Body ? "new text" : Json.Name(part)).Append(" -->\n\n");
+                // An answer that goes on with an older mail says so again, for it may be the only one that is read.
+                if (PartOf(chunks[i]) != before || i == first && before != BlockRole.Body) text.Append("<!-- ").Append(PartOf(chunks[i]) is var part && part == BlockRole.Body ? "new text" : Json.Name(part)).Append(" -->\n\n");
                 text.Append(chunks[i].Text);
             }
-            parts.Add(i == first + 1 && PartOf(chunks[first]) == BlockRole.Body ? chunks[first] : chunks[first] with { Text = text.ToString(), LastPage = chunks[i - 1].LastPage, LastBlock = chunks[i - 1].LastBlock });
+            parts.Add(chunks[first] with { Text = text.ToString(), LastPage = chunks[i - 1].LastPage, LastBlock = chunks[i - 1].LastBlock });
         }
         return parts;
     }

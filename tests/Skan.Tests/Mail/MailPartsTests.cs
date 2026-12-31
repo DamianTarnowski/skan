@@ -78,6 +78,8 @@ public class MailPartsTests
     [InlineData("<span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna</div>", "new: --/Anna")] // nothing else was written
     [InlineData("<div class=\"gmail_signature\">Hello, this is all.</div>", "new: Hello, this is all.")] // somebody wrote in the wrong box
     [InlineData("<p>Yes.</p><span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna<br>Example Ltd</div>", "new: Yes. | signature: --/Anna/Example Ltd")]
+    [InlineData("<p>Yes.</p><blockquote class=\"\n\tgmail_quote\n\">Today?</blockquote><p>Tomorrow.</p><div class=\"\n gmail_signature\t\">Anna</div>", "new: Yes. | quoted: Today? | new: Tomorrow. | signature: Anna")]
+    [InlineData("<div>Yes.<br><b class=\"protonmail_quote\">Today?<div>Or not?</b>Tomorrow.</div></div>", "new: Yes. | quoted: Today?/Or not? | new: Tomorrow.")]
     public void Marks_of_pages(string html, string parts) => Assert.Equal(parts, Parts(Page(html)));
 
     [Theory]
@@ -349,6 +351,7 @@ public class MailPartsTests
         Assert.Equal("Yes.\nTomorrow.\n", mail.ToText(quotedMails: false, signatures: false));
         Assert.Equal("Yes.\n\nTomorrow.\n", mail.ToMarkdown(new() { QuotedMails = false, Signatures = false }));
         Assert.Equal("Yes.\n\n<!-- quoted -->\n\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n\n\\> Today?\n\n<!-- new text -->\n\nTomorrow.\n\n<!-- signature -->\n\n\\--  \nAnna\n", mail.ToMarkdown(new() { MailMarkers = true }));
+        Assert.Equal("Yes.\n", (mail with { Blocks = [mail.Blocks[0], new Picture { Role = BlockRole.Signature }] }).ToMarkdown(new() { MailMarkers = true }));
         Assert.Equal(mail.Blocks.Select(b => b.Role), Document.FromJson(mail.ToJson()).Blocks.Select(b => b.Role));
         Assert.Contains("\"role\":\"quoted\"", mail.ToJson());
         Assert.NotEmpty(mail.Locate("Today?"));

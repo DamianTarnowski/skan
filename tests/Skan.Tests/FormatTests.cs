@@ -19,7 +19,8 @@ public class FormatTests
 
     [Fact]
     public void Bytes_that_mean_nothing_are_turned_away() =>
-        Assert.Equal(ReadRejection.UnknownFormat, Assert.IsType<ReadResult.Rejected>(Document.Read(new byte[] { 1, 2, 3, 0, 255 })).Reason);
+        Assert.All(new[] { "\u0001\u0002\u0003\0\u00FF", "<!--\0\0\u0001\u0002-->", "<!--\0\0\u0001\u0002-->text" }, bytes =>
+            Assert.Equal(ReadRejection.UnknownFormat, Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.Latin1.GetBytes(bytes))).Reason));
 
     [Theory]
     [InlineData("ppt/presentation.xml ppt/embeddings/xl/workbook.xml word/media/a.png", DocumentFormat.Pptx)]
@@ -63,6 +64,8 @@ public class FormatTests
     [InlineData("A small one:\n\n" + Pdf, "a.txt", DocumentFormat.Text)]
     [InlineData("A small one:\n\n" + Pdf + "\nThat is all.", null, DocumentFormat.Text)]
     [InlineData(Headers + "MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: application/pdf\nContent-Transfer-Encoding: binary\n\n" + Pdf + "\n--x--\n", null, DocumentFormat.Eml)]
+    [InlineData("# A small one\n\n```\n%PDF-1.7\n%\u00E2\u00E3\u00CF\u00D3\n1 0 obj\n<<>>\nendobj\n```\n", "a.md", DocumentFormat.Text)]
+    [InlineData("A small one:\n\n" + Pdf + "\u001A", "a.txt", DocumentFormat.Text)]
     // Real ones with something in front, or without the mark.
     [InlineData("Some junk\n\n" + Pdf, null, DocumentFormat.Pdf)]
     [InlineData("\0\u0001\u0002" + Pdf + "\nmore", null, DocumentFormat.Pdf)]
@@ -101,6 +104,7 @@ public class FormatTests
     [InlineData("Date: Friday\nTo: the team\n\nBring the boxes.", null, DocumentFormat.Text)]
     [InlineData("From: city,To: city\nRome,Paris\n", null, DocumentFormat.Text)]
     [InlineData("Old text\r\n\u001A", null, DocumentFormat.Text)]
+    [InlineData("<!-- A template -->\n" + Headers + "\nText.", null, DocumentFormat.Text)]
     public void Kinds_of_text_are_told_apart(string text, string? name, DocumentFormat format) => Assert.Equal(format, Document.DetectFormat(Encoding.UTF8.GetBytes(text), name));
 
     [Fact]

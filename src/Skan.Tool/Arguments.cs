@@ -56,7 +56,7 @@ internal sealed record Arguments
           --pages 1-5            only these pages, slides or sheets (3, 3-7, 3-)
           --password <password>  for an encrypted file; or set SKAN_PASSWORD, which other users of the machine cannot see
           --page-markers         with Markdown and --chunks: a comment where each page starts
-          --mail-markers         with Markdown and --chunks: a comment where quoted or forwarded mails, a signature and new text start in a mail
+          --mail-markers         with Markdown: a comment where quoted or forwarded mails, a signature and new text start in a mail; with --chunks: on top of each that is not new text
           --no-quoted            with Markdown, --text and --chunks: without older mails that a mail quotes; forwarded ones stay
           --no-signatures        the same without the signatures of mails
           --max-tokens <n>       with --chunks: the most tokens in one (512), counted by an estimate
