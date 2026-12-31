@@ -260,7 +260,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         if (gap > Math.Max(step, isLarge ? 1.1 * line.Size : 0) * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
-        if (Lists.Mark(line.Text, out _) > 0) return true;
+        if (Lists.Mark(line.Text, out _) > 0 || ".;:\u201D\"".Contains(p.Text[^1]) && Lists.IsArticle(line.Text)) return true;
         var isShort = p.Right < right - 3 * _body;
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;

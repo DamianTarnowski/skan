@@ -18,6 +18,7 @@ internal static class Lists
         var at = text[0] == '(' ? 1 : 0;
         var from = at;
         while (at < text.Length && at - from < 3 && char.IsAsciiDigit(text[at])) at++;
+        if (at > from && at + 1 < text.Length && char.IsAsciiLetterLower(text[at])) at += char.IsAsciiLetterLower(text[at + 1]) && at + 2 < text.Length && text[at + 2] == ')' ? 2 : 1; // 5a) and 5aa), put in later between 5) and 6)
         if (at == from)
         {
             while (at < text.Length && at - from < 5 && text[at] is 'i' or 'v' or 'x') at++; // ii)
@@ -26,6 +27,18 @@ internal static class Lists
         }
         if (at == from || at + 1 >= text.Length || text[at] is not (')' or '.') || from == 1 && text[at] != ')') return 0;
         return text[at + 1] == ' ' ? at + 1 : 0;
+    }
+
+    /// <summary>"Art. 12. ", "§ 3a. ": an article of an act or a contract starts here.</summary>
+    public static bool IsArticle(string text)
+    {
+        var at = text.StartsWith("Art. ", StringComparison.Ordinal) ? 5 : text.StartsWith("§ ", StringComparison.Ordinal) ? 2 : 0;
+        if (at == 0) return false;
+        var from = at;
+        while (at < text.Length && at - from < 4 && char.IsAsciiDigit(text[at])) at++;
+        if (at == from) return false;
+        while (at < text.Length && at - from < 7 && char.IsAsciiLetterLower(text[at])) at++;
+        return at + 1 < text.Length && text[at] == '.' && text[at + 1] == ' ';
     }
 
     /// <summary>"Chapter 3", "Rozdział IV Przepisy końcowe": the name of a part of a book or an act, then its number, then nothing or a title.</summary>

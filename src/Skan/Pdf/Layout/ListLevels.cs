@@ -34,7 +34,9 @@ internal sealed class ListLevels
         // The same kind of number starts again further to the right: a list in the list.
         if (!isBullet && same == _open.Count - 1 && same >= 0 && value == 1 && _open[same].Value > 0 && !_isInterrupted && left > _open[same].Left + Near) same = -1;
         // After other text only the next number goes on with a list.
-        if (_isInterrupted && !_expectsMore && (same < 0 || !isBullet && value != _open[same].Value + 1)) (same, _) = (-1, Clear());
+        if (_isInterrupted && !_expectsMore && (same < 0 || !isBullet && value != _open[same].Value + 1 && value != _open[same].Value)) (same, _) = (-1, Clear());
+        // "2." after "2)" goes on with a list whose "1." is in the text of a paragraph above.
+        if (!isBullet && same < 0 && value > 1 && !_expectsMore) Clear();
         if (same >= 0) _open.RemoveRange(same, _open.Count - same);
         else if (!_expectsMore) while (_open.Count > 0 && left < _open[^1].Left + Near) _open.RemoveAt(_open.Count - 1);
         if (_open.Count > Deepest) _open.RemoveAt(_open.Count - 1);
@@ -54,7 +56,7 @@ internal sealed class ListLevels
     {
         var body = mark.Trim("().");
         var ends = mark.Length > 0 && mark[^1] == ')' ? mark[0] == '(' ? "()" : ")" : ".";
-        if (int.TryParse(body, out var number)) return ("0" + ends, number);
+        if (int.TryParse(body.TrimEnd("abcdefghijklmnopqrstuvwxyz"), out var number)) return ("0" + ends, number); // 5a) comes after 5)
         if (body.Length == 1 && char.IsAsciiLetterLower(body[0])) return ("a" + ends, body[0] - 'a' + 1);
         if (body.Length == 1 && char.IsAsciiLetterUpper(body[0])) return ("A" + ends, body[0] - 'A' + 1);
         return ("i" + ends, 0);

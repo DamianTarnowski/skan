@@ -286,6 +286,19 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void Articles_of_an_act_are_paragraphs_and_points_put_in_later_are_points()
+    {
+        var document = Strict.Read(OnePage(Lines(72, 740, 12,
+            "Art. 34. The entry is refused by a decision of the head of the office, as is said in the act of the year before.",
+            "Art. 35. 1. The carer is a person who works on their own account:",
+            "1) in a house of their own;", "1a) in a flat;", "2) in a room given by the office.",
+            "2. The carer looks after no more than five children in one room.",
+            "Art. 36a. The office pays for the room, as")));
+        Assert.Equal(["Art. 34.", "Art. 35.", "Art. 36a"], document.Blocks.OfType<Paragraph>().Select(p => p.Text[..8]));
+        Assert.Equal([("1)", 0), ("1a)", 0), ("2)", 0), ("2.", 0)], document.Blocks.OfType<ListItem>().Select(i => (i.Marker!, i.Level)));
+    }
+
+    [Fact]
     public void The_number_of_a_note_and_its_lines_stay_together()
     {
         var note = At(51, 103, "1)", 6) + At(65, 100, "The minister leads the branch of finance under the rules of the prime minister of the day, and the", 9) + At(65, 89, "journal has more about it.", 9);
