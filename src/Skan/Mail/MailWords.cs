@@ -51,14 +51,30 @@ internal static class MailWords
         "Início da mensagem reencaminhada:", "Início da mensagem encaminhada:", "Begin doorgestuurd bericht:", "Vidarebefordrat brev:", "Start på videresendt besked:", "Videresendt melding:", "Начало переадресованного сообщения:", "Začátek přeposlané zprávy:",
     ];
 
-    // What a telephone writes under a mail by itself.
-    private static readonly string[] Devices =
+    // How programs begin the line they write under a mail by themselves. What follows has to name a device or a program, for people send things too: "Sent via DHL".
+    private static readonly string[] Sent =
     [
-        "Sent from my ", "Sent from iPhone", "Sent from Mail for ", "Sent from Yahoo Mail", "Sent from Outlook", "Sent from Samsung", "Sent via ", "Sent with ", "Get Outlook for ", "Sent from the ", "Sent on the run",
-        "Von meinem ", "Gesendet von ", "Gesendet mit ", "Diese Nachricht wurde von meinem ", "Holen Sie sich Outlook für ", "Outlook für ", "Wysłane z ", "Wysłano z ", "Wysłane przez ", "Pobierz aplikację Outlook dla ", "Pobierz program Outlook dla ",
-        "Envoyé de mon ", "Envoyé depuis ", "Envoyé à partir de ", "Obtenir Outlook pour ", "Télécharger Outlook pour ", "Enviado desde mi ", "Enviado desde ", "Obtener Outlook para ", "Enviado do meu ", "Enviado de ", "Obter o Outlook para ",
-        "Inviato da ", "Scarica Outlook per ", "Verzonden vanaf ", "Verstuurd vanaf ", "Outlook voor ", "Skickat från min ", "Sendt fra min ", "Hämta Outlook för ", "Hent Outlook til ", "Lähetetty ", "Отправлено с ", "Отправлено из ", "Odesláno z ", "Odoslané z ", "Elküldve az ", "iPhone'umdan gönderildi", "iPhoneから送信", "发自我的", "從我的", "나의 iPhone에서 보냄",
+        "Sent from ", "Sent via ", "Sent with ", "Get Outlook for ", "Von meinem ", "Von meiner ", "Gesendet von ", "Gesendet mit ", "Diese Nachricht wurde von meinem ", "Diese Nachricht wurde mit ", "Holen Sie sich Outlook für ", "Outlook für ",
+        "Wysłane z ", "Wysłano z ", "Wysłane przez ", "Pobierz aplikację Outlook dla ", "Pobierz program Outlook dla ", "Envoyé de ", "Envoyé depuis ", "Envoyé à partir de ", "Obtenir Outlook pour ", "Télécharger Outlook pour ", "Enviado desde ", "Enviado do ", "Enviado de ",
+        "Obtener Outlook para ", "Obter o Outlook para ", "Inviato da ", "Inviato dal ", "Scarica Outlook per ", "Verzonden vanaf ", "Verzonden met ", "Verstuurd vanaf ", "Outlook voor ", "Skickat från ", "Sendt fra ", "Hämta Outlook för ", "Hent Outlook til ", "Lähetetty ",
+        "Отправлено с ", "Отправлено из ", "Надіслано з ", "Odesláno z ", "Odoslané z ", "Elküldve az ",
     ];
+
+    // Whole lines in languages that put the device first or do not part words.
+    private static readonly string[] SentWhole = ["iPhone'umdan gönderildi", "iPad'imden gönderildi", "iPhoneから送信", "iPadから送信", "发自我的iPhone", "发自我的 iPhone", "发自我的iPad", "发自我的 iPad", "從我的 iPhone 傳送", "從我的iPhone傳送", "從我的 iPad 傳送", "나의 iPhone에서 보냄", "나의 iPad에서 보냄"];
+
+    private static readonly FrozenSet<string> Devices = Words(
+        "iphone ipad ipod ios ipados mac macbook imac android samsung galaxy huawei xiaomi redmi oneplus motorola moto nokia lumia htc sony xperia pixel blackberry honor oppo realme windows"
+        + " outlook gmail yahoo thunderbird proton protonmail airmail superhuman mailbird bluemail boxer gmx aol tutanota tuta fairmail yandex k"
+        + " phone smartphone cellphone mobile tablet device handy gerät mobilgerät telefon mobiltelefon telefonu smartfona smartfonu tabletu urządzenia portable téléphone mobil móvil celular teléfono dispositivo telefono cellulare smartphonu mobiel telefoon apparaat"
+        + " enhet enhed iphonesta iphonestani ipadista puhelimesta laitteesta телефона смартфона айфона устройства пристрою телефону telefónu zariadenia zařízení készülékemről iphoneomról iphone-omról");
+
+    private static readonly FrozenSet<string> Beside = Words(
+        "the a an my mail email e app application apps for from on with via using and all new secure client desktop wireless version lte 4g 5g apple google microsoft verizon at t att sprint vodafone orange telekom network web workspace one plus pro max mini ultra se lite note edge fold flip air sm"
+        + " von meinem meiner mein mit der die das dem dem für gesendet geschickt verschickt sicherer mojego mojej programu aplikacji poczta poczty dla systemu systemem mon ma de du le la l pour avec un une appareil mi el desde para con un meu o do da il mio dal per posta"
+        + " mijn voor een min för från fra til мой моего моей почта почты приложения для мого mého pro môjho pre az én");
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> IsKnown = Devices.GetAlternateLookup<ReadOnlySpan<char>>(), IsBeside = Beside.GetAlternateLookup<ReadOnlySpan<char>>();
 
     private static readonly string[] Answers = ["re", "aw", "odp", "sv", "antw", "ref", "rif", "r", "ynt", "ответ", "vá", "bls", "回复", "回覆", "答复"];
     private static readonly string[] Forwards = ["fw", "fwd", "wg", "pd", "tr", "rv", "enc", "i", "vb", "vl", "doorst", "ilt", "пер", "转发", "轉寄", "転送"];
@@ -200,14 +216,92 @@ internal static class MailWords
         return (digits, time);
     }
 
-    /// <summary>"Sent from my iPhone" and the like.</summary>
+    /// <summary>Whether a text names a day of a year: "29 Dec 2026", "29.12.26".</summary>
+    public static bool HasDate(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!char.IsAsciiDigit(text[i])) continue;
+            var start = i;
+            var (parts, sign) = (1, '\0');
+            for (; i < text.Length && (char.IsAsciiDigit(text[i]) || text[i] is '.' or '/' or '-' && i + 1 < text.Length && char.IsAsciiDigit(text[i + 1]) && (sign is '\0' || sign == text[i])); i++)
+                if (!char.IsAsciiDigit(text[i])) (parts, sign) = (parts + 1, text[i]);
+            if (parts == 3 || parts == 1 && i - start == 4 && text[start..i] is ['1', '9', ..] or ['2', '0', ..]) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a line has a word of the name of the sender in it.</summary>
+    public static bool Names(string? sender, ReadOnlySpan<char> line)
+    {
+        var name = sender.AsSpan()[..Math.Min(sender?.Length ?? 0, 120)];
+        if (name.IndexOf('@') is >= 0 and var at) name = name[..at];
+        for (var i = 0; i < name.Length;)
+        {
+            var end = i;
+            while (end < name.Length && char.IsLetter(name[end])) end++;
+            if (end - i >= 3)
+                for (var from = 0; line[from..].IndexOf(name[i..end], StringComparison.OrdinalIgnoreCase) is >= 0 and var found; from += end - i)
+                {
+                    from += found;
+                    if ((from == 0 || !char.IsLetter(line[from - 1])) && (from + end - i == line.Length || !char.IsLetter(line[from + end - i]))) return true;
+                }
+            i = end + 1;
+        }
+        return false;
+    }
+
+    /// <summary>"Sent from my iPhone" and the like, and nothing besides: every word is one that programs write, and one of them names a device or a program.</summary>
     public static bool IsDevice(ReadOnlySpan<char> line)
     {
         if (line.Length is < 5 or > LongestDevice) return false;
-        line = line.TrimStart("-*_([ ");
-        foreach (var known in Devices) if (line.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return true;
+        line = line.Trim("-*_()[] .");
+        foreach (var known in SentWhole) if (line.Equals(known, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var known in Sent)
+        {
+            if (!line.StartsWith(known, StringComparison.OrdinalIgnoreCase)) continue;
+            if (OnlyDevice(line[known.Length..])) return true;
+        }
         return false;
     }
+
+    private static bool OnlyDevice(ReadOnlySpan<char> text)
+    {
+        var named = false;
+        for (var i = 0; i < text.Length;)
+        {
+            if (IsAddress(text[i..], out var length)) { i += length; continue; }
+            if (!char.IsLetterOrDigit(text[i]))
+            {
+                if (text[i] is not (' ' or '\u00A0' or '-' or '.' or '<' or '>' or '(' or ')' or '*' or '_')) return false;
+                i++;
+                continue;
+            }
+            var end = i;
+            var digits = false;
+            while (end < text.Length && char.IsLetterOrDigit(text[end])) digits |= char.IsAsciiDigit(text[end++]);
+            var word = text[i..end];
+            if (IsKnown.Contains(word)) named = true;
+            else if (!IsBeside.Contains(word) && !(digits && word.Length <= 5)) return false; // "Galaxy S21"
+            i = end;
+            // The ending of a case: "iPhone'a".
+            if (i < text.Length && text[i] is '\'' or '’') for (i++; i < text.Length && char.IsLetter(text[i]); i++) { }
+        }
+        return named;
+    }
+
+    /// <summary>Whether a line is the address of a web page and nothing else.</summary>
+    public static bool IsAddress(ReadOnlySpan<char> line) => IsAddress(line.TrimStart("<( "), out var length) && line.TrimStart("<( ")[length..].Trim(">) ").IsEmpty;
+
+    private static bool IsAddress(ReadOnlySpan<char> text, out int length)
+    {
+        length = 0;
+        if (!text.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return false;
+        length = text.IndexOfAny(' ', '>', ')') is >= 0 and var end ? end : text.Length;
+        return true;
+    }
+
+    private static FrozenSet<string> Words(string words) => words.Split(' ').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static FrozenDictionary<string, MailLabel> Table(params ReadOnlySpan<(MailLabel Label, string Names)> rows)
     {
