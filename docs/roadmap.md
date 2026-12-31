@@ -17,7 +17,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 ## Order
 
 1. First users: what real programs miss comes first.
-2. Tables without lines whose cells hold several lines, formulas in PDF, notes that go on over the page, the place where the page cuts a paragraph.
+2. Formulas in PDF, the tables that are still cut wrongly, letters as they stand in odd fonts.
 3. Recognition of letters in scans is not planned. Pages that need it are named, and their pictures are there for a program or a model that can see.
 
 ## Who checks the text
@@ -31,7 +31,7 @@ Tests compare Skan with what we think is right. What follows compares it with pr
 | | Overall | Reading order | Tables | Headings | Overall, kept aside | Tables, kept aside |
 |---|---|---|---|---|---|---|
 | OpenDataLoader, hybrid | 0.907 | 0.934 | 0.928 | 0.821 | 0.901 | 0.937 |
-| **Skan** | 0.889 | 0.922 | 0.807 | 0.822 | 0.873 | 0.757 |
+| **Skan** | 0.891 | 0.923 | 0.845 | 0.819 | 0.872 | 0.803 |
 | Nutrient | 0.885 | 0.925 | 0.708 | 0.819 | 0.876 | 0.718 |
 | Docling | 0.882 | 0.898 | 0.887 | 0.824 | 0.885 | 0.934 |
 | Marker | 0.861 | 0.890 | 0.808 | 0.796 | 0.864 | 0.751 |
@@ -48,7 +48,7 @@ Tests compare Skan with what we think is right. What follows compares it with pr
 - Skan ran with page headers and footers in the output, because the pages of the benchmark have them, and with tables that have merged cells as HTML, which is what it does anyway.
 - Lines of dots in lists of contents are left out by Skan and kept by the benchmark, which costs a little.
 - **On the files kept aside Skan is worse than on those it was tuned on**, mostly in tables, and there Docling, Nutrient and the hybrids of OpenDataLoader are ahead of it. Trust those columns more than the others.
-- Docling, Marker, MinerU and the hybrids look at the page with neural networks. Skan has rules only: a table without lines whose cells hold several lines each is still often cut wrongly, and a table that is a picture is not read at all.
+- Docling, Marker, MinerU and the hybrids look at the page with neural networks. Skan sees only the letters and lines that the file names: a table that is a picture is not read at all.
 
 ### PDF: tables
 
@@ -56,12 +56,29 @@ The 67 files of the [ICDAR 2013 table competition](https://doi.org/10.1109/ICDAR
 
 | F1 | All 67, mean of files | All 67, all cells | The 16, mean of files | The 16, all cells |
 |---|---|---|---|---|
-| **Skan** | 0.966 | 0.968 | 0.892 | 0.891 |
+| **Skan** | 0.948 | 0.964 | 0.843 | 0.871 |
 | Tabula for .NET 1.0.1 | 0.609 | 0.607 | 0.532 | 0.687 |
 | PyMuPDF 1.26.7 | 0.609 | 0.395 | 0.505 | 0.661 |
 | pdfplumber 0.11.9 | 0.585 | 0.385 | 0.498 | 0.657 |
 
 The others ran with their defaults; Tabula with its finder of tables without lines where it saw no lines. Before any work on these files Skan had 0.856 and 0.894 on all 67.
+
+On the 16 files kept aside **preview.1 was better: 0.892 and 0.891**. Its rules had been made on the other 51 files, which are much like these. What was learned from many kinds of tables took their place in preview.2; it is clearly better on papers (below) and on the pages of the benchmark kept aside (tables 0.757 before, 0.803 now), and worse here. In the files that we may look at, the loss comes from names of two lines beside a row of numbers, which become two rows, and from charts taken for tables.
+
+The benchmark has few pages with tables, 25 of the 100 that we tune on, and the tables of the competition mostly have one line in each cell. So we made a harder set: 246 open articles from PubMed Central, whose publishers give the text of every cell in XML, with 662 tables in all, nearly three quarters of them with cells of several lines, two thirds without lines between the rows, a fifth printed sideways. 206 articles were there to learn from; the other 40, from journals that are not among the 206, were kept aside, and nobody has looked into them. *Cells* is the share of cells with the right text in the right row and column (F1, mean of the tables; a table not found counts 0), *neighbours* the measure of the competition.
+
+| 100 tables of the 40 articles kept aside | Cells | Cells, tables without lines and with cells of several lines | Neighbours, F1 | Found | Invented |
+|---|---|---|---|---|---|
+| **Skan** | 0.899 | 0.905 | 0.875 | 94 | 14 |
+| PyMuPDF 2.3, neural networks | 0.485 | 0.282 | 0.392 | 98 | 2 |
+| PyMuPDF 2.3, lines | 0.216 | 0.039 | 0.332 | 29 | 10 |
+| pdfplumber 0.11.11 | 0.192 | 0.020 | 0.329 | 20 | 22 |
+
+The two others look for lines unless told otherwise; told to look for text they invent more than a hundred tables and get under a tenth of the cells right. The set is somewhat easier than the world, because tables whose XML does not agree with the page were left out, and it says nothing about invoices or statements of account.
+
+What is a table without lines, and where its rows begin, is mostly not said by rules but by two networks of 24 units each, which were taught on the 206 articles, on the files of the competition and the benchmark that we tune on, on two hundred pages without tables, and on 300 made-up tables. They are 2,500 numbers in the source, add and multiply and nothing else, and so give the same answer on every machine. Before them, rules got 0.744 of the cells of articles they had not been made for.
+
+A learned rule is wrong where its examples are poor. The first version had seen nearly only papers, and put the rows of short words in lower case, or of yes and no, into one. A review by somebody who had not written it found that with 672 ordinary made-up tables of eight kinds: the rules had got 624 of them wholly right, the first learned version 566, the one that also saw our own made-up tables gets 670. None of the 672 was used for teaching.
 
 Many PDFs say in their tags where the cells of a table are. Skan uses that when it agrees with what is on the page, and does not believe tags that make a row of every line or a table of the whole page.
 
@@ -130,6 +147,10 @@ Of the 1,700 cells of XLS that look otherwise, 1,352 are in one file of fraction
 
 Files that could not be read, of those that are neither encrypted nor broken on purpose: 5 of 2,214 PDFs, 2 of 248 DOCX, 2 of 391 XLSX, none of 127 PPTX, 264 EML and 58 MSG. Of 226 DOC, 24, most of them of Word 95 and older; of 454 XLS, 25, most of them with a password or of Excel 4 and older; of 789 RTF, 45, most of them scrambled on purpose; of 349 EPUB, 2, with a password.
 
+### The parts of a mail
+
+Which text the sender wrote and which is quoted, forwarded or a signature has no truth that everybody shares, so we compare with three programs that answer the same question. On 1,959 plain mails of public lists that were kept aside, the mean F1 of the words of the new text is 0.83 to 0.87 against `email-reply-parser`, 0.81 to 0.84 against `mail-parser-reply` and 0.79 to 0.80 against `quotequail`; on 783 HTML mails kept aside, 0.89 against `quotequail`. Calling new text old is the worst that can happen here, so a review looked for just that and found some: an answer that begins with "On …", "Sent via DHL" taken for the line of a telephone, forms of web sites that begin with "From:". These are mended and are tests now, at the price of 0.002 to 0.007 in the numbers above.
+
 ### Quotations
 
 22,185 sentences cut out of 4,401 documents, with their spaces, line ends and quotation marks changed: `Locate` found all of them. In 327 of them, all in PDFs, a rectangle holds a little more or less than the sentence, mostly raised figures and formulas. The 99,406 chunks of these documents all keep to their limit, and each document that went to JSON and back was the same.
@@ -154,27 +175,30 @@ Files that could not be read, of those that are neither encrypted nor broken on 
 | ExcelDataReader | 1 of 4 |
 | MimeKit | 2 of 2 |
 
-The slowest took Skan 2.4 s, and the largest process had 295 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. The slowest we know of is a workbook of 9 KB (`.ods`) that says it has the same four cells in a million rows: it takes 4 to 9 seconds and 760 MB until it is refused.
+The slowest took Skan 1.2 s on the laptop named below, and the largest process had 541 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. A workbook of 749 bytes (`.ods`) that says it has the same four cells in a million rows is refused in 0.1 seconds with 31 MB; in preview.1 that took 4 to 6 seconds and 1.3 GB. XML of 1 to 2 MB with millions of attributes, levels, names or styles, which used up all the memory, stops after 0.2 to 3.3 seconds and at most 571 MB. Still open: a CSV with 25 million cells takes more than 1.5 GB, a workbook with 4.8 million cells about 1 GB.
 
-Damage at random (bytes changed, cut out, doubled) in 1,778 PDFs and in the files of the other formats: no exception, no process taken down.
+Damage at random (bytes changed, cut out, doubled) in 5,238 files of all formats, twelve times in each: no exception, no process taken down.
+
+Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
 ## Speed and size
 
-One thread, a warmed-up process, a laptop with an Intel Core i7-12700H: an act of parliament of 203 pages takes 0.48 s, one of 343 pages 0.49 s, a book of 352 scanned pages with all its pictures 6.5 s, a web page of 4.7 MB 0.14 s, a CSV file of 13.6 MB 1.0 s.
+One thread, a warmed-up process, a laptop with an Intel Core i7-12700H: an act of parliament of 203 pages takes 0.48 s, a report of 343 pages 0.6 s (a fifth more than in preview.1, which is what the tables and the true shape of what covers a text cost), a book of 352 scanned pages with all its pictures 6.5 s, a web page of 4.7 MB 0.14 s, a CSV file of 13.6 MB 1.0 s.
 
-A program compiled ahead of time (NativeAOT) that reads all the formats has 11.6 MB, without a warning from the compiler, and gives the same answers for 3,689 files. The package has 1.4 MB.
+A program compiled ahead of time (NativeAOT) that reads all the formats has 11.0 MB, without a warning from the compiler, and gives the same answers for 3,968 files. The package has 1.6 MB.
 
 ## Known gaps
 
 - Letters in pictures are not recognised, and tables that are pictures are not found.
-- Tables without lines whose cells hold several lines each may be cut wrongly, and so may tables with grey columns and lines under some of the cells only. Tables in a cell of another table become text of that cell.
+- In tables without lines whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
+- PDF: signs that are drawn among the letters instead of written are not recognised. U+FFFD stands in their place, with a warning; a sign drawn as a small picture is not noticed.
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
-- PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures. A paragraph that runs over the page is one block on the page where it starts; `Locate` and `Chunks` know the pages of its parts, the block does not say where it was cut.
+- PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
 - Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, and Office files with a password: refused with a sentence that says so. PDFs with a password are read when you give it.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` that refers to another file is not given, only its result.
 - RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.
 - EPUB: links from one part of the book to another keep only their text.
-- Mail: quoted parts of older mails are not marked, signatures and encrypted content are not opened, UTF-7 is not read.
+- Mail: a signature without a mark in front of it, or under two hyphens without the name of the sender, and legal notices stay in the text; in a mail that answers another, everything under a line such as "On 29 December 2026 the auditor wrote:" counts as old; a wrapped line of a quotation that lost its `>` counts as new, and answers written inside a quotation of Outlook that has no marks count as old. Digital signatures and encrypted content are not opened, UTF-7 is not read.
 - HTML: only simple CSS selectors say what is hidden.
 - Pictures are given in their full size, not scaled down for a model.
