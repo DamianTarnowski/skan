@@ -120,9 +120,16 @@ public class SignedPdfTests
         });
         var document = Strict.Read(file);
         Assert.Equal(("Anna", 1), (Assert.Single(document.Signatures).ClaimedSigner, document.Signatures[0].Page));
-        // A page keeps the signatures that are shown on it.
-        Assert.Equal([1, 0], document.ByPage().Select(p => p.Signatures.Count));
-        Assert.Single(document.WithRecognized([]).Signatures);
+    }
+
+    [Fact]
+    public void A_page_has_the_signatures_shown_on_it_and_recognised_text_loses_none()
+    {
+        var document = Strict.Read(Written("<</Type/Sig/Name(Anna)/Contents<30>>>"));
+        Assert.Equal([0, 1], document.ByPage().Select(p => p.Signatures.Count));
+        var read = document.WithRecognized([new(1) { Text = "Umowa" }]);
+        Assert.Contains("Umowa", read.ToText());
+        Assert.Equal("Anna", Assert.Single(read.Signatures).ClaimedSigner);
         var unseen = Strict.Read(Sign(SignedFiles.Page("Umowa"), Person()));
         Assert.Single(unseen.Signatures);
         Assert.Empty(Assert.Single(unseen.ByPage()).Signatures);
