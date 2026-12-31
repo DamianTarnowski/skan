@@ -104,7 +104,7 @@ public class OdsTests
         });
         var watch = Stopwatch.StartNew();
         _ = Document.Read(file);
-        Assert.True(watch.Elapsed < Patience.Seconds(20), watch.Elapsed.ToString());
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, Patience.Seconds(20));
     }
 
     [Fact]

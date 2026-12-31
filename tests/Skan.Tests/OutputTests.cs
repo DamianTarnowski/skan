@@ -122,6 +122,7 @@ public class OutputTests
         static TextSpan[] Bold(int start, int length) => [new(start, length, TextStyle.Bold)];
         Assert.Equal("[click]\\(javascript:x)\n", new Document { Format = DocumentFormat.Text, Blocks = [new Paragraph("[click](javascript:x)") { Spans = Bold(0, 7) }] }.ToMarkdown(new() { Styles = false }));
         Assert.Equal("&lt;img src=x>\n", new Document { Format = DocumentFormat.Text, Blocks = [new Paragraph("<img src=x>") { Spans = Bold(1, 3) }] }.ToMarkdown(new() { Styles = false }));
+        Assert.Equal("<**b**> 3 <\n", Markdown(new Paragraph("<b> 3 <") { Spans = Bold(1, 1) })); // no tag, for a mark stands between
         Assert.Equal("[click]\\(x) &lt;script>\n", Markdown(new Paragraph("[click]\r(x) <\rscript>")));
     }
 

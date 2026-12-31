@@ -209,7 +209,7 @@ public class XlsTests
         var watch = Stopwatch.StartNew();
         var before = GC.GetAllocatedBytesForCurrentThread();
         if (Document.Read(bytes) is ReadResult.Done { Document: var document }) Assert.Equal(DocumentFormat.Xls, document.Format);
-        Assert.True(watch.Elapsed < Patience.Seconds(20), watch.Elapsed.ToString());
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, Patience.Seconds(20));
         Assert.InRange((GC.GetAllocatedBytesForCurrentThread() - before) >> 20, 0, 3_000);
     }
 
