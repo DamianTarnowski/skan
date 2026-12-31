@@ -39,7 +39,7 @@
 | `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |
 | `mail` | object | `subject`, `from`, `to`, `cc` (texts), `date` (ISO 8601). |
 | `blocks` | array | The text in reading order, see below. |
-| `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`; `words`: each `[text, left, top, right, bottom]`. |
+| `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`; `scannedParts`: parts of the page that look like scanned writing nobody has read, each `[left, top, right, bottom]`; `recognized`: `true` when text from another program was put in; `words`: each `[text, left, top, right, bottom]`, and for a recognised word perhaps a sixth element, how sure that program was of it, from 0 to 1. |
 | `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
 | `changes` | array | What was changed while changes were tracked, in the order of the text, see below. |
 | `comments` | array | The comments with their authors and places, see below. |
@@ -48,7 +48,7 @@
 
 ## Blocks
 
-Every block has `type`, and may have `page`, `bounds` and `role`: `body` (default), `pageHeader`, `pageFooter`, `footnote`, `comment`, `speakerNotes`, and in a mail `quoted`, `forwarded`, `signature`.
+Every block has `type`, and may have `page`, `bounds` and `role`: `body` (default), `pageHeader`, `pageFooter`, `footnote`, `comment`, `speakerNotes`, and in a mail `quoted`, `forwarded`, `signature`. A block that was read from a picture of the page by another program has `recognized` (`true`) and, when that program said so, `confidence` from 0 to 1.
 
 `quoted` is an older mail that this one answers, with the line above it that says who wrote it. `forwarded` is a mail that is handed on, with everything quoted inside it. What is not sure stays `body`.
 
