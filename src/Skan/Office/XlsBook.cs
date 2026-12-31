@@ -84,8 +84,8 @@ internal sealed class XlsBook
     /// <summary>Whether the file comes from before Excel 97. Its formulas are written in another way.</summary>
     public bool IsOld => Records.Old is not null;
 
-    /// <summary>The names of the workbook, as formulas count them.</summary>
-    public List<string> Names { get; } = [];
+    /// <summary>The names of the workbook, as formulas count them, each with the number of the sheet it belongs to, or 0.</summary>
+    public List<(string Text, int Sheet)> Names { get; } = [];
 
     public List<Source> Sources { get; } = [];
 
@@ -188,18 +188,20 @@ internal sealed class XlsBook
         var flags = records.U16();
         records.U8();
         var length = records.U8();
-        records.Skip(10);
+        records.Skip(4);
+        var sheet = records.U16();
+        records.Skip(4);
         var isWide = (records.U8() & 1) != 0;
         if ((flags & 0x20) != 0 && length == 1)
         {
             // The names Excel gives itself are written as a number.
             var number = records.U8();
-            Names.Add(number < BuiltIn.Length ? BuiltIn[number] : "");
+            Names.Add((number < BuiltIn.Length ? BuiltIn[number] : "", sheet));
             return;
         }
         var text = new StringBuilder();
         records.Letters(length, isWide, text);
-        Names.Add(text.ToString());
+        Names.Add((text.ToString(), sheet));
     }
 
     /// <summary>The texts that cells point to (2.4.265), each with the fonts used in it and how it is read aloud in Japanese.</summary>
@@ -217,7 +219,8 @@ internal sealed class XlsBook
             var more = (flags & 4) != 0 ? records.U32() : 0;
             if (records.Ended)
             {
-                _context.Warn(WarningKind.Damaged, "The list of texts is broken off.");
+                // An empty list that says it has texts does no harm: a cell that needs one says so.
+                if (i > 0) _context.Warn(WarningKind.Damaged, "The list of texts is broken off.");
                 return;
             }
             letters.Clear();

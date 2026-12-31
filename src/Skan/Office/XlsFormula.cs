@@ -22,7 +22,8 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     /// <param name="after">What stands after them: the members of constant arrays.</param>
     /// <param name="row">Row of the cell, from 0; places in formulas shared by many cells are counted from it.</param>
     /// <param name="column">Its column, from 0.</param>
-    public string? Text(ReadOnlySpan<byte> steps, ReadOnlySpan<byte> after, int row, int column)
+    /// <param name="sheet">Number of its sheet, from 1.</param>
+    public string? Text(ReadOnlySpan<byte> steps, ReadOnlySpan<byte> after, int row, int column, int sheet)
     {
         if (book.IsOld || steps.IsEmpty) return null;
         _stack.Clear();
@@ -40,8 +41,8 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                     break;
                 case 0x12 or 0x13 or 0x14 or 0x15:
                     if (_stack.Count < 1) return null;
-                    var one = Pop();
-                    (size, made) = (0, step switch { 0x12 => "+" + one, 0x13 => "-" + one, 0x14 => one + "%", _ => "(" + one + ")" });
+                    var last = Pop();
+                    (size, made) = (0, step switch { 0x12 => "+" + last, 0x13 => "-" + last, 0x14 => last + "%", _ => "(" + last + ")" });
                     break;
                 case 0x16: (size, made) = (0, ""); break;
                 case 0x17:
@@ -87,7 +88,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                     }
                     else made = Function(number).Name is { Length: > 0 } known ? Join(count, known + "(", ",", ")") : null;
                     break;
-                case 0x23: (size, made) = (4, NameOf(book.Names, XlsRecords.U32At(rest, 0))); break;
+                case 0x23: (size, made) = (4, NameOf(XlsRecords.U32At(rest, 0), sheet)); break;
                 case 0x24 or 0x2C: (size, made) = (4, Place(XlsRecords.U16At(rest, 0), XlsRecords.U16At(rest, 2), step == 0x2C)); break;
                 case 0x25 or 0x2D: (size, made) = (8, Area(rest, step == 0x2D)); break;
                 case 0x26 or 0x27 or 0x28:
@@ -99,7 +100,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                 case 0x2A: (size, made) = (4, "#REF!"); break;
                 case 0x2B: (size, made) = (8, "#REF!"); break;
                 case 0x39: (size, made) = (6, Outside(rest)); break;
-                case 0x3A: (size, made) = (6, Sheet(rest) is { } sheet ? sheet + Place(XlsRecords.U16At(rest, 2), XlsRecords.U16At(rest, 4), false) : null); break;
+                case 0x3A: (size, made) = (6, Sheet(rest) is { } one ? one + Place(XlsRecords.U16At(rest, 2), XlsRecords.U16At(rest, 4), false) : null); break;
                 case 0x3B: (size, made) = (10, rest.Length >= 10 && Sheet(rest) is { } sheets ? sheets + Area(rest[2..], false) : null); break;
                 case 0x3C or 0x3D: (size, made) = (step == 0x3C ? 6 : 10, Sheet(rest) is { } gone ? gone + "#REF!" : null); break;
                 default: return null;
@@ -141,7 +142,12 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
 
     private static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
 
-    private static string? NameOf(List<string> names, uint number) => number >= 1 && number <= (uint)names.Count && names[(int)number - 1] is { Length: > 0 } name ? name : null;
+    /// <summary>A name of the workbook. One that belongs to another sheet stands after the name of that sheet.</summary>
+    private string? NameOf(uint number, int sheet)
+    {
+        if (number < 1 || number > (uint)book.Names.Count || book.Names[(int)number - 1] is not ({ Length: > 0 } name, var own)) return null;
+        return own == 0 || own == sheet || own > book.Sheets.Count ? name : Quoted(own - 1, own - 1) + name;
+    }
 
     private string Pop()
     {
@@ -169,7 +175,11 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
         var (source, first, last) = book.Reaches[number];
         if (source >= book.Sources.Count || !book.Sources[source].IsOwn) return null;
         if (first == 0xFFFF) return "#REF!";
-        if (first >= book.Sheets.Count || last >= book.Sheets.Count) return null;
+        return first >= book.Sheets.Count || last >= book.Sheets.Count ? null : Quoted(first, last);
+    }
+
+    private string Quoted(int first, int last)
+    {
         var name = first == last ? book.Sheets[first].Name : book.Sheets[first].Name + ":" + book.Sheets[last].Name;
         return (first == last ? IsPlain(name) : IsPlain(book.Sheets[first].Name) && IsPlain(book.Sheets[last].Name)) ? name + "!" : "'" + name.Replace("'", "''") + "'!";
     }
@@ -190,7 +200,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
         if (XlsRecords.U16At(rest, 0) is var number && number >= book.Reaches.Count || book.Reaches[number].Source is var source && source >= book.Sources.Count) return null;
         var index = XlsRecords.U32At(rest, 2);
         var from = book.Sources[source];
-        return from.IsOwn ? NameOf(book.Names, index) is { } name ? (book.Reaches[number].First < book.Sheets.Count ? Sheet(rest) : "") + name : null : from.IsAddIn ? NameOf(from.Names, index) : null;
+        return from.IsOwn ? NameOf(index, 0) : from.IsAddIn && index >= 1 && index <= (uint)from.Names.Count && from.Names[(int)index - 1] is { Length: > 0 } name ? name : null;
     }
 
     /// <summary>An array written into the formula, such as {1,2;3,4}.</summary>

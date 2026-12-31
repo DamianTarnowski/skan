@@ -77,7 +77,7 @@ internal static class Formats
     private static (DocumentFormat?, string?) Compound(ReadOnlyMemory<byte> data)
     {
         var d = data.Span;
-        bool isMail = Has("__properties_version1.0"), isWord = Has("WordDocument"), isExcel = Has("Workbook") || Has("Book"), isPowerPoint = Has("PowerPoint Document");
+        bool isMail = Has("__properties_version1.0"), isWord = Has("WordDocument"), isExcel = Has("Workbook") || Has("Book") || Has("WORKBOOK") || Has("BOOK"), isPowerPoint = Has("PowerPoint Document");
         if (!isMail && (isWord ? 1 : 0) + (isExcel ? 1 : 0) + (isPowerPoint ? 1 : 0) > 1)
         {
             // One carries another. What lies at the top is the file itself.

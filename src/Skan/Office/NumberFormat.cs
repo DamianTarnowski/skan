@@ -345,20 +345,26 @@ internal sealed class NumberFormat
         var given = 0;
         var signs = 0;
         for (var i = slash + 1; i < tokens.Count; i++)
-            if (tokens[i].Kind == Kind.Digit) signs++;
-            else if (tokens[i] is { Kind: Kind.Literal, Text: [>= '0' and <= '9' and var digit] } && given < 1000) given = given * 10 + digit - '0';
+            if (tokens[i] is { Kind: Kind.Digit, Text: "0" } && given is > 0 and < 100_000) given *= 10;
+            else if (tokens[i].Kind == Kind.Digit) signs++;
+            else if (tokens[i] is { Kind: Kind.Literal, Text: [>= '0' and <= '9' and var digit] } && given < 100_000) given = given * 10 + digit - '0';
             else break;
         var whole = Math.Floor(value);
         var rest = value - whole;
         long top = 0, bottom = 1;
-        if (given > 0) (top, bottom) = ((long)Math.Round(rest * given), given);
+        if (given > 0) (top, bottom) = ((long)Math.Round(rest * given, MidpointRounding.AwayFromZero), given);
         else
         {
-            var best = double.MaxValue;
-            for (var d = 1; d <= Math.Pow(10, Math.Clamp(signs, 1, 3)) - 1 && best > 1e-9; d++)
+            // The last step of the continued fraction that still fits. A better one may lie between two steps, but this is what Excel shows: 2.03 as 2 1/33 and not 2 2/67.
+            var most = (long)Math.Pow(10, Math.Clamp(signs, 1, 9)) - 1;
+            (top, bottom) = (0, 1);
+            long topBefore = 1, bottomBefore = 0;
+            for (var (left, steps) = (rest, 0); steps < 40 && left > 1e-12 && Math.Abs(rest - (double)top / bottom) > 1e-15; steps++)
             {
-                var n = Math.Round(rest * d);
-                if (Math.Abs(rest - n / d) is var error && error < best - 1e-12) (best, top, bottom) = (error, (long)n, d);
+                var times = Math.Floor(1 / left);
+                if (times * bottom + bottomBefore > most) break;
+                (top, bottom, topBefore, bottomBefore) = ((long)times * top + topBefore, (long)times * bottom + bottomBefore, top, bottom);
+                left = 1 / left - times;
             }
         }
         if (top == bottom) (whole, top) = (whole + 1, 0);
@@ -378,6 +384,9 @@ internal sealed class NumberFormat
         var step = tokens.Find(t => t.Kind == Kind.Fraction).Text is { } part ? Math.Pow(10, 3 - Math.Min(part.Length, 3)) : 1000;
         value = Math.CopySign(Math.Round(Math.Abs(value) * 86_400_000 / step, MidpointRounding.AwayFromZero) * step / 86_400_000, value);
         if (Moment(Math.Abs(value), since1904) is not { } date) return null;
+        // A time without a day is on the day 0 of January 1900, a Saturday.
+        var isDayZero = !since1904 && date.Year == 1899;
+        var (year, month, day, weekday) = isDayZero ? (1900, 1, 0, 6) : (date.Year, date.Month, date.Day, (int)date.DayOfWeek);
         var total = Math.Round(Math.Abs(value) * 86_400_000) / 1000;
         var half = tokens.Exists(t => t.Kind == Kind.HalfDay);
         _out.Clear();
@@ -385,9 +394,9 @@ internal sealed class NumberFormat
         foreach (var (kind, text) in tokens)
             switch (kind)
             {
-                case Kind.Year: _out.Append(text.Length > 2 || text[0] is 'e' or 'E' ? date.Year.ToString("0000", CultureInfo.InvariantCulture) : Two(date.Year % 100)); break;
-                case Kind.Month: _out.Append(text.Length switch { 1 => ListNumbers.Plain(date.Month), 2 => Two(date.Month), 3 => MonthNames[date.Month - 1][..3], 5 => MonthNames[date.Month - 1][..1], _ => MonthNames[date.Month - 1] }); break;
-                case Kind.Day: _out.Append(text.Length switch { 1 => ListNumbers.Plain(date.Day), 2 => Two(date.Day), 3 => DayNames[(int)date.DayOfWeek][..3], _ => DayNames[(int)date.DayOfWeek] }); break;
+                case Kind.Year: _out.Append(text.Length > 2 || text[0] is 'e' or 'E' ? year.ToString("0000", CultureInfo.InvariantCulture) : Two(year % 100)); break;
+                case Kind.Month: _out.Append(text.Length switch { 1 => ListNumbers.Plain(month), 2 => Two(month), 3 => MonthNames[month - 1][..3], 5 => MonthNames[month - 1][..1], _ => MonthNames[month - 1] }); break;
+                case Kind.Day: _out.Append(text.Length switch { 1 => ListNumbers.Plain(day), 2 => Two(day), 3 => DayNames[weekday][..3], _ => DayNames[weekday] }); break;
                 case Kind.Hour:
                     var hour = half ? (date.Hour + 11) % 12 + 1 : date.Hour;
                     _out.Append(text.Length == 1 ? ListNumbers.Plain(hour) : Two(hour));

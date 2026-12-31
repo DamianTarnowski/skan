@@ -45,9 +45,10 @@ internal sealed class XlsReader
     {
         var blocks = new List<Block>();
         _records.Go((int)Math.Min(sheet.Place, int.MaxValue));
-        if (sheet.Kind == 2) _context.Warn(WarningKind.LeftOut, "A chart was left out.", number);
-        else if (sheet.Kind == 6) _context.Warn(WarningKind.LeftOut, "A module of Visual Basic was left out.", number);
+        if (sheet.Kind == 6) _context.Warn(WarningKind.LeftOut, "A module of Visual Basic was left out.", number);
         else if (!_records.Next() || _records.Type != XlsBook.Begin) _context.Warn(WarningKind.Damaged, "A sheet is missing from the file.", number);
+        // The list of sheets may call a sheet of cells a chart, so the sheet has the last word.
+        else if (XlsRecords.U16At(_records.Rest, 2) == 0x20) _context.Warn(WarningKind.LeftOut, "A chart was left out.", number);
         else blocks = new Grid(this, sheet, number).Read();
         if (sheet.Hidden)
         {
@@ -137,7 +138,7 @@ internal sealed class XlsReader
                             Add(row, column++, style, new() { Number = Short(_records.U32()) });
                         }
                         break;
-                    case Formula: ReadFormula(); break;
+                    case Formula or 0x206 or 0x406: ReadFormula(); break; // the other two are of older files, and yet found in newer ones
                     case Result: if (_waiting is { IsText: true } waiting) _waiting = waiting with { Value = waiting.Value with { Text = _records.Text() } }; break;
                     case SharedFormula: Share(8, true); break;
                     case ArrayFormula: Share(12, false); break;
@@ -276,7 +277,7 @@ internal sealed class XlsReader
             _waiting = null;
             var steps = cell.Steps;
             if (steps is [1, _, _, _, _]) steps = _shared.GetValueOrDefault((XlsRecords.U16At(steps, 1), XlsRecords.U16At(steps, 3))) ?? [];
-            if (book._formulas.Text(steps, cell.After, cell.Row, cell.Column) is { } formula)
+            if (book._formulas.Text(steps, cell.After, cell.Row, cell.Column, number) is { } formula)
             {
                 _context.Characters(formula.Length);
                 cell.Value.Formula = formula;
