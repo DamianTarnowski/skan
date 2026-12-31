@@ -35,8 +35,16 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("Razem 12 345 678 zł", "12345678", "12 345 678")]
     [InlineData("Razem 12.345.678 zł", "12345678", "12.345.678")]
     [InlineData("temperature of -5 degrees", "-5", "-5")]
-    [InlineData("wynik −5,2 mln", "-5.2", "−5,2")]
-    [InlineData("wynik –5,2 mln", "-5.2", "–5,2")]
+    [InlineData("wynik −5,2 mln", "-5200000", "−5,2 mln")]
+    [InlineData("wynik –5,2 mln zł", "-5200000", "–5,2 mln")]
+    [InlineData("obrót 1,2 mln zł w roku", "1200000", "1,2 mln")]
+    [InlineData("obrót 1 250,5 tys. zł w roku", "1250500", "1 250,5 tys.")]
+    [InlineData("obrót 12 tys zł", "12000", "12 tys")]
+    [InlineData("revenue of $1.2 million in", "1200000", "1.2 million")]
+    [InlineData("revenue of $1.2bn in", "1200000000", "1.2bn")]
+    [InlineData("Umsatz von 3,45 Mrd. Euro", "3450000000", "3,45 Mrd.")]
+    [InlineData("dług 2 biliony zł", "2000000000000", "2 biliony")]
+    [InlineData("strata -$1.2 million was", "-1200000", "-$1.2 million")]
     [InlineData("saldo: -$1,234.56", "-1234.56", "-$1,234.56")]
     [InlineData("saldo: 1 234,56- PLN", "-1234.56", "1 234,56-")]
     [InlineData("saldo: PLN -20,00", "-20", "-20,00")]
@@ -57,6 +65,40 @@ public class ValueTests(ITestOutputHelper log)
         var match = Assert.Single(Text(text).LocateNumber(D(value)));
         Assert.Equal((QuoteMatchKind.Exact, printed), (match.Kind, match.Text));
         Assert.Equal([new QuoteRange(0, text.IndexOf(printed, StringComparison.Ordinal), printed.Length)], match.Ranges);
+    }
+
+    /// <summary>Who asks for 1.2 where "1.2 million" is printed has left something out, and whoever asks for one part of an amount too.</summary>
+    [Theory]
+    [InlineData("obrót 1,2 mln zł", "1.2", "1,2 mln")]
+    [InlineData("a fine of 5 million", "5", "5 million")]
+    [InlineData("kwota 1 mln 200 tys. zł", "1000000", "1 mln")]
+    [InlineData("kwota 1 mln 200 tys. zł", "200000", "200 tys.")]
+    [InlineData("kwota 5 tys. 300 zł", "300", "300")]
+    [InlineData("1,234 mln zł", "1234000", "1,234 mln")]
+    [InlineData("1,234 mln zł", "1234000000", "1,234 mln")]
+    [InlineData("1,234 mln zł", "1.234", "1,234 mln")]
+    public void A_part_of_an_amount_in_words_is_not_sure(string text, string value, string printed)
+    {
+        var match = Assert.Single(Text(text).LocateNumber(D(value)));
+        Assert.Equal((QuoteMatchKind.Uncertain, printed), (match.Kind, match.Text));
+    }
+
+    [Theory]
+    [InlineData("a film of 5 minutes", "5")]
+    [InlineData("5 m of cloth", "5")]
+    [InlineData("5 k", "5")]
+    [InlineData("5 millionaires", "5")]
+    [InlineData("5 Billion", "5")] // another number in German than in English
+    [InlineData("do 5 tysiąclecia", "5")]
+    [InlineData("9999999999999999999999 mln", "9999999999999999999999")] // more than a decimal holds
+    public void Other_words_after_a_number_change_nothing(string text, string value) => Assert.Equal(QuoteMatchKind.Exact, Assert.Single(Text(text).LocateNumber(D(value))).Kind);
+
+    [Fact]
+    public void Cells_with_a_word_for_the_noughts_have_their_full_value()
+    {
+        string[] texts = ["1,2 mln zł", "350 tys.", "(1,5 mln)", "12,5 mln", "2 osoby", "1 mln 200 tys."];
+        var table = new Table(texts.Length, 1, [.. texts.Select((t, i) => new TableCell(i, 0, t))]);
+        Assert.Equal([1200000m, 350000m, -1500000m, 12500000m, null, null], table.Values());
     }
 
     [Theory]

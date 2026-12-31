@@ -73,7 +73,7 @@ public sealed partial record Table
 
     /// <summary>
     /// The value of each of the <see cref="Cells"/>, in their order: of a sheet the number that the file holds, without the noise a double brings, and of any other table what the text says,
-    /// read as numbers are written in this table. 12% is 0.12, (5,00) alone in a cell is -5, and a currency may stand beside the number. Null where the text is not simply a number (a date,
+    /// read as numbers are written in this table. 12% is 0.12, (5,00) alone in a cell is -5, 1.2 million is 1200000, and a currency may stand beside the number. Null where the text is not simply a number (a date,
     /// a time, "12 kg", the number of an account), and where it can be read in two ways: "1,234" when no other number tells.
     /// </summary>
     /// <param name="otherwise">How to read the numbers when the table itself does not tell: best what <see cref="Document.FindDecimalMark"/> gives.</param>

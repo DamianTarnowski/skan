@@ -110,10 +110,11 @@ public sealed partial record Document
     /// <summary>
     /// Finds where a number stands in the document, however it is written there: 1234.5 is found in "1 234,50 zł", "1.234,50", "$1,234.50" and "1'234.5", and -5 also in "(5,00)" and "5,00-".
     /// It is never found in a part of a longer number, of a date or of the number of an account, nor where the sign is another. An empty list means that the number is not there,
-    /// at least not in digits: "1.2 million" is found as 1.2.
+    /// at least not in digits. "1.2 million", "1,2 mln" and "1,2 Mrd." are found by their full value, and by 1.2 only as <see cref="QuoteMatchKind.Uncertain"/>; an amount in two parts,
+    /// "1 mln 200 tys.", is not put together.
     /// <para><see cref="QuoteMatchKind.Exact"/> says this value and no other. A percentage is found by both of its values, 12 and 0.12. <see cref="QuoteMatchKind.Normalized"/> is a cell of a sheet
     /// that holds the value and shows it rounded or in thousands. <see cref="QuoteMatchKind.Uncertain"/> can be read in two ways, and neither the table nor the rest of the document
-    /// tells in which. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign and percent mark but without a currency.</para>
+    /// tells in which. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign, its percent mark and a word such as "million", but without a currency.</para>
     /// </summary>
     /// <param name="value">The number.</param>
     /// <param name="maxMatches">Most places to give of each <see cref="QuoteMatchKind"/>.</param>

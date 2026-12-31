@@ -21,6 +21,10 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
     public Sign Sign { get; init; }
     /// <summary>100 for a percentage, 1000 for ‰, otherwise 1.</summary>
     public short Of { get; init; } = 1;
+    /// <summary>The noughts that a word after it stands for: 6 for "1.2 million", otherwise 0.</summary>
+    public byte Noughts { get; init; }
+    /// <summary>How many characters after <see cref="End"/> that word takes, with the space before it.</summary>
+    public byte Word { get; init; }
     /// <summary>Whether something else than the marks makes the number doubtful, such as the end of a line in its middle.</summary>
     public bool IsLoose { get; init; }
     /// <summary>Whether nothing but the number and its currency stands in the text.</summary>
@@ -44,16 +48,19 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
     public PrintedNumber In(DecimalMark mark) => Doubt == 0 || mark == DecimalMark.Unknown ? this
         : (Doubt == ',') == (mark == DecimalMark.Comma) ? this with { Value = Other, Doubt = '\0', LastDigit = -3 } : this with { Doubt = '\0' };
 
-    /// <summary>The value with its sign and as a part of one when it is a percentage; null when there is any doubt.</summary>
-    public decimal? Settled => Doubt != 0 || IsLoose || Sign == Sign.Unsure ? null : (Sign == Sign.Minus ? -Value : Value) / Of;
+    /// <summary>The value with its sign, as a part of one when it is a percentage and in full when it is "1.2 million"; null when there is any doubt.</summary>
+    public decimal? Settled => Doubt != 0 || IsLoose || Sign == Sign.Unsure ? null : (Sign == Sign.Minus ? -Value : Value) * Power / Of;
+
+    private decimal Power => Noughts switch { 3 => 1_000m, 6 => 1_000_000m, 9 => 1_000_000_000m, 12 => 1_000_000_000_000m, _ => 1m };
 
     /// <summary>Whether it says this value: 0 when not, 1 when it surely does, 2 when it may.</summary>
     public int Says(decimal value)
     {
         var size = Math.Abs(value);
         if (value != 0 && Sign is not Sign.Unsure && (value < 0 ? Sign == Sign.Plus : Sign == Sign.Minus)) return 0;
-        var other = Doubt != 0 && Is(Other, size);
-        if (!other && !Is(Value, size)) return 0;
+        var other = Doubt != 0 && Is(Other * Power, size);
+        // "1.2 million" says 1,200,000. Who looks for 1.2 is shown it too, but not as what was meant.
+        if (!other && !Is(Value * Power, size)) return Noughts != 0 && (Is(Value, size) || Doubt != 0 && Is(Other, size)) ? 2 : 0;
         return Doubt != 0 && Value != 0 || IsLoose || value != 0 && (Sign == Sign.Unsure || Sign == Sign.PlusInBrackets && value < 0) ? 2 : 1;
     }
 

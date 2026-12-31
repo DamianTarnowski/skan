@@ -23,8 +23,25 @@ internal sealed class NumberReader
         "MXN", "ILS", "AED", "SAR", "THB", "IDR", "MYR", "PHP", "VND", "XDR", "TL", "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "SFr", "Ft", "lei", "Rs", "euro", "Euro", "EURO", "eur", "Eur", "pln", "usd");
 
     private static readonly FrozenSet<string> Units = FrozenSet.Create(StringComparer.Ordinal,
-        "kg", "dag", "mg", "km", "cm", "mm", "ml", "ha", "min", "sek", "szt", "tys", "mln", "mld", "bn", "GB", "MB", "TB", "KB", "kB", "kW", "MW", "GW", "kWh", "MWh", "GWh", "kWp", "Hz", "kHz", "MHz", "GHz",
+        "kg", "dag", "mg", "km", "cm", "mm", "ml", "ha", "min", "sek", "szt", "tys", "mln", "mld", "bn", "Mio", "Mrd", "Tsd", "GB", "MB", "TB", "KB", "kB", "kW", "MW", "GW", "kWh", "MWh", "GWh", "kWp", "Hz", "kHz", "MHz", "GHz",
         "kV", "mA", "Wh", "Ah", "mAh", "Nm", "kN", "kPa", "MPa", "hPa", "px", "pt", "dpi", "osób", "os", "dni", "pcs", "kcal", "kJ", "MJ", "GJ", "lm");
+
+    /// <summary>
+    /// Words that stand for noughts, and how many. Only those that mean the same in every language that writes them so: "Billion" with a capital is a thousand times more in German than in
+    /// English, and "m" and "k" are metres and names of articles.
+    /// </summary>
+    private static readonly FrozenDictionary<string, byte> Scales = new Dictionary<string, byte>(StringComparer.Ordinal)
+    {
+        ["tys"] = 3, ["TYS"] = 3, ["tysiąc"] = 3, ["tysiące"] = 3, ["tysiąca"] = 3, ["tysięcy"] = 3, ["thousand"] = 3, ["Thousand"] = 3, ["Tsd"] = 3, ["Tausend"] = 3, ["tausend"] = 3, ["tisíc"] = 3,
+        ["mln"] = 6, ["MLN"] = 6, ["milion"] = 6, ["miliony"] = 6, ["miliona"] = 6, ["milionów"] = 6, ["million"] = 6, ["millions"] = 6, ["Million"] = 6, ["Millionen"] = 6, ["Mio"] = 6, ["mio"] = 6,
+        ["mld"] = 9, ["MLD"] = 9, ["miliard"] = 9, ["miliardy"] = 9, ["miliarda"] = 9, ["miliardów"] = 9, ["bn"] = 9, ["billion"] = 9, ["billions"] = 9, ["Mrd"] = 9, ["mrd"] = 9, ["Milliarde"] = 9, ["Milliarden"] = 9, ["milliard"] = 9, ["milliards"] = 9,
+        ["bilion"] = 12, ["biliony"] = 12, ["biliona"] = 12, ["bilionów"] = 12, ["Billionen"] = 12, ["trillion"] = 12, ["trillions"] = 12,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private const int LongestScale = 10;
+
+    /// <summary>More would not fit into a decimal together with the noughts.</summary>
+    private const decimal MostScaled = 1_000_000_000_000_000m;
 
     private static readonly FrozenSet<string> Identifiers = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
         "NIP", "REGON", "PESEL", "KRS", "BDO", "IBAN", "NRB", "BIC", "SWIFT", "tel", "telefon", "phone", "fax", "faks", "mobile", "kom", "konto", "konta", "rachunek", "rachunku", "account", "ISBN", "ISSN", "EAN", "VAT", "IČO", "DIČ", "USt", "SIREN", "SIRET", "NIF", "CIF");
@@ -210,8 +227,41 @@ internal sealed class NumberReader
         if (!IsAfterPoint(text, start) && !Value(text[start..end], isSpaced, out number)) return end;
         var (from, to) = (start, end);
         if (!Before(text, ref from, ref number, ref isLoose) || !After(text, ref to, ref number, ref isLoose)) return end;
+        if (number is { Of: 1, Value: < MostScaled } && Scale(text, to, out var word) is var noughts and > 0)
+        {
+            // Of "1 mln 200 tys." neither part is the amount.
+            var next = to + word;
+            isLoose |= next + 1 < text.Length && IsSpace(text[next]) && char.IsAsciiDigit(text[next + 1]) || IsAfterScale(text, from);
+            number = number with { Noughts = noughts, Word = word };
+        }
+        else isLoose |= IsAfterScale(text, from);
         Around(text, start, end, from, to, number with { IsLoose = isLoose });
         return Math.Max(end, to);
+    }
+
+    /// <summary>The noughts of the word that follows, and what it takes with the space before it and the dot of a short form.</summary>
+    private static byte Scale(ReadOnlySpan<char> text, int at, out byte length)
+    {
+        length = 0;
+        var start = at < text.Length && IsSpace(text[at]) ? at + 1 : at;
+        var end = start;
+        while (end < text.Length && end - start <= LongestScale && char.IsLetter(text[end])) end++;
+        if (end == start || !Scales.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text[start..end], out var noughts)) return 0;
+        if (IsDigit(text, end)) return 0;
+        if (end < text.Length && text[end] == '.' && text[start..end] is "tys" or "TYS" or "Tsd" or "Mio" or "mio" or "Mrd" or "mrd") end++;
+        length = (byte)(end - at);
+        return noughts;
+    }
+
+    /// <summary>Whether such a word with a number of its own stands right before: the 200 of "1 mln 200 tys.".</summary>
+    private static bool IsAfterScale(ReadOnlySpan<char> text, int at)
+    {
+        if (at < 4 || !IsSpace(text[at - 1])) return false;
+        var end = text[at - 2] == '.' ? at - 2 : at - 1;
+        var start = end;
+        while (start > 0 && end - start <= LongestScale && char.IsLetter(text[start - 1])) start--;
+        if (start == end || !Scales.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(text[start..end])) return false;
+        return IsDigit(text, start - 1) || start > 1 && IsSpace(text[start - 1]) && char.IsAsciiDigit(text[start - 2]);
     }
 
     /// <summary>Whether the digits from here on follow a point that begins a number: .5</summary>
@@ -342,6 +392,7 @@ internal sealed class NumberReader
             left = money;
             if (said is null && (said = SignBefore(text, ref left)) is not null) from = left; // -$5
         }
+        right += number.Word;
         near = right < text.Length && IsSpace(text[right]) ? right + 1 : right;
         if (CurrencyAfter(text, near) is var after && after > near) right = after;
         var isAmount = text[start..end].ContainsAnyExceptInRange('0', '9');
@@ -356,6 +407,7 @@ internal sealed class NumberReader
             {
                 said = isAlone || isAmount ? Sign.Minus : Sign.Unsure;
                 to = ++right;
+                number = number with { Word = 0 }; // it lies within now
             }
         }
         var hasUnit = number.Of != 1 || right - left > to - from;
@@ -371,7 +423,7 @@ internal sealed class NumberReader
             var isAlone = left <= _first && right >= _last;
             // Alone in a cell it is a loss, but (12) may be the number of a column or of a note.
             if (said is null) said = !isAlone ? Sign.PlusInBrackets : _isCell && (isAmount || hasMoney) ? Sign.Minus : Sign.Unsure;
-            if (isAlone) (from, to) = (left, right);
+            if (isAlone) (from, to, number) = (left, right, number with { Word = 0 });
             if (isAlone && _isCell) number = number with { InBrackets = true };
         }
         var isAll = left <= _first && right >= _last;

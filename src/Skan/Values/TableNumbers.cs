@@ -52,7 +52,7 @@ internal struct TableHabit()
         else _habit.Add(number);
         if (number.IsAll && number.Doubt == ',') known.Commas++;
         else if (number.IsAll && number.Doubt == '.') known.Points++;
-        else if (!number.IsAll || number.Proves != DecimalMark.Unknown) { }
+        else if (!number.IsAll || number.Proves != DecimalMark.Unknown || number.Noughts != 0) { }
         else if (number.Value is >= 100 and < 1000) known.Small++;
         else if (number.Value is >= 1000 and not (>= 1900 and < 2100) && number.End - number.Start < 9 && number.Value == Math.Truncate(number.Value)) known.Large++;
         _columns[column] = known;

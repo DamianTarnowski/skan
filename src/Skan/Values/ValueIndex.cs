@@ -93,7 +93,7 @@ internal sealed class ValueIndex
         {
             var says = number.Says(value);
             if (says == 0 && number.Behind != value) continue;
-            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End);
+            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End + number.Word);
         }
         return found.Matches;
     }
