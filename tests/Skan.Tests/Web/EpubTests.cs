@@ -91,6 +91,52 @@ public class EpubTests
     }
 
     [Fact]
+    public void What_a_book_uses_again_is_paid_for_again()
+    {
+        static string Many(string piece, int count) => string.Concat(Enumerable.Repeat(piece, count));
+        var one = Item("a", "a.html");
+        var deep = Many("a/", 30_000);
+        var letters = string.Concat(Enumerable.Range(0, 900_000).Select(i => $".{i:x},")) + "b{color:red}";
+        (string Name, byte[] Book)[] books =
+        [
+            // A picture made of nothing but the starts of its parts.
+            ("one picture a hundred thousand times", With(Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page(Many("<img src=\"p.jpg\"/>", 100_000)))), "OPS/p.jpg", [0xFF, 0xD8, 0xFF, 0xE1, 0, 4], [.. Enumerable.Repeat((byte[])[0, 0, 0xFF, 0xE1, 0, 4], 1_000).SelectMany(p => p)], 1_000)),
+            ("a bomb", With(Book(Package(one, "<itemref idref=\"a\"/>")), "OPS/a.html", [], [.. Enumerable.Repeat((byte)' ', 1_000_000)], 600)),
+            ("sheets named in a hundred ways", Book(Package(string.Concat(Enumerable.Range(0, 100).Select(i => Item("a" + i, i + ".html"))), string.Concat(Enumerable.Range(0, 100).Select(i => $"<itemref idref=\"a{i}\"/>"))),
+                [("OPS/s.css", letters), .. Enumerable.Range(0, 100).Select(i => ($"OPS/{i}.html", Page("<p>x</p>", $"<link rel=\"stylesheet\" href=\"s.css\"/><link rel=\"stylesheet\" href=\"{i}.css\"/>")))])),
+            ("a long folder before every part", Zip(("mimetype", "application/epub+zip"), ("META-INF/container.xml", Container.Replace("OPS/", deep)), (deep + "book.opf", Package(string.Concat(Enumerable.Range(0, 30_000).Select(i => Item("a" + i, i + ".html"))), "")))),
+        ];
+        foreach (var (name, book) in books)
+        {
+            var clock = Stopwatch.StartNew();
+            var result = Document.Read(book, new() { PictureData = true });
+            TestContext.Current.SendDiagnosticMessage($"{name}: {clock.ElapsedMilliseconds} ms, {result}");
+            Assert.True(clock.Elapsed < Patience.Seconds(30), $"{name} took {clock.Elapsed}");
+            Assert.True(result is ReadResult.Done { Document.Blocks.Count: 100_000 } or ReadResult.Rejected { Reason: ReadRejection.TooLarge }, $"{name}: {result}");
+        }
+
+        // A part so large that it is written in pieces, for the test must not need the memory itself.
+        static byte[] With(byte[] book, string name, byte[] start, byte[] piece, int count)
+        {
+            var parts = new System.IO.Compression.ZipArchive(new MemoryStream(book));
+            var stream = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, true))
+            {
+                foreach (var entry in parts.Entries)
+                {
+                    using var from = entry.Open();
+                    using var to = zip.CreateEntry(entry.FullName).Open();
+                    from.CopyTo(to);
+                }
+                using var part = zip.CreateEntry(name).Open();
+                part.Write(start);
+                for (var i = 0; i < count; i++) part.Write(piece);
+            }
+            return stream.ToArray();
+        }
+    }
+
+    [Fact]
     public void Hostile_books_end_quickly()
     {
         static string Many(string piece, int count) => string.Concat(Enumerable.Repeat(piece, count));
@@ -106,7 +152,6 @@ public class EpubTests
             ("a sheet for every page", Book(Package(string.Concat(Enumerable.Range(0, 1_000).Select(i => Item("a" + i, i + ".html"))), string.Concat(Enumerable.Range(0, 1_000).Select(i => $"<itemref idref=\"a{i}\"/>"))),
                 [("OPS/s.css", Many("p.a b{color:red}", 100_000)), .. Enumerable.Range(0, 1_000).Select(i => ($"OPS/{i}.html", Page("<p>x</p>", "<link rel=\"stylesheet\" href=\"s.css\"/>")))])),
             ("many sheets on a page", Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page("<p>x</p>", Many("<link rel=\"stylesheet\" href=\"s.css\"/>", 100_000))), ("OPS/s.css", Many("p{color:red}", 10_000)))),
-            ("a bomb", Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", new string(' ', 600_000_000)))),
             ("deep notes", Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page(Many("<aside epub:type=\"footnote\">x", 1_000_000))))),
             ("notes in notes", Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page(Many(Many("<aside epub:type=\"footnote\">x", 400) + Many("</aside>", 400), 1_000))))),
             ("many authors", Book(Package(one, "<itemref idref=\"a\"/>", Many("<dc:creator>a</dc:creator><dc:subject>b</dc:subject>", 1_000_000)), page)),

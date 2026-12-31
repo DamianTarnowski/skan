@@ -291,12 +291,17 @@ internal sealed class HtmlStyleSheet
 {
     private static readonly string[] Telling = ["display", "visib", "opacity", "font", "color", "background", "indent", "position", "overflow", "clip", "white-space", "decoration", "vertical-align", "list-style", "transform", "margin", "filter"];
 
+    private const int MostRules = 1_000_000;
+
     private readonly Dictionary<string, List<string>> _rules = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>>.AlternateLookup<ReadOnlySpan<char>> _find;
 
     public HtmlStyleSheet() => _find = _rules.GetAlternateLookup<ReadOnlySpan<char>>();
 
     public bool IsEmpty => _rules.Count == 0;
+
+    /// <summary>How many selectors have a rule that is kept.</summary>
+    public int Count { get; private set; }
 
     /// <summary>Whether rules that were not understood, or are elsewhere, may colour what is behind the text.</summary>
     public bool Incomplete { get; set; }
@@ -372,6 +377,9 @@ internal sealed class HtmlStyleSheet
             var key = string.Concat(element.ToString().ToLowerInvariant(), selector[element.Length..]);
             if (!_rules.TryGetValue(key, out var rules)) _rules.Add(key, rules = []);
             rules.Add(kept);
+            // A selector of two letters takes a hundred times as much memory as in the file.
+            context.Work(16);
+            if (++Count > MostRules) throw new ReadStopped(ReadRejection.TooLarge, $"The styles of a page have more than {MostRules} rules.");
         }
     }
 

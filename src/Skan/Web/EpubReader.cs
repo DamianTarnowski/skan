@@ -21,7 +21,7 @@ internal sealed class EpubReader
     private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _locked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HtmlStyleSheet> _styles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, byte[]?> _pictures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Picture?> _pictures = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = [];
     private readonly HashSet<string> _fallbacks = new(StringComparer.OrdinalIgnoreCase);
     private DocumentInfo _info = new();
@@ -70,11 +70,12 @@ internal sealed class EpubReader
     private static string Folder(string path) => path[..(path.LastIndexOf('/') + 1)];
 
     /// <summary>Path of a part by the address another one gives, without the place in it; null when it leads out of the book.</summary>
-    private static string? PathOf(string folder, string address)
+    private string? PathOf(string folder, string address)
     {
         address = address.Trim();
         if (address.IndexOf('#') is >= 0 and var place) address = address[..place];
         if (address.Length is 0 or > 4096 || address.IndexOf(':') is >= 0 and var colon && address.AsSpan(0, colon).IndexOfAny("/.") < 0) return null;
+        _context.Work(4L * (folder.Length + address.Length)); // the folder is written once and stands before every address
         return Package.Resolve(folder, address);
     }
 
@@ -117,7 +118,11 @@ internal sealed class EpubReader
                 case "metadata": About(xml, []); break;
                 case "manifest":
                     for (var inner = xml.Enter(); xml.Next(inner);)
-                        if (xml.Name == "item" && xml["id"] is { } id && xml["href"] is { } address && PathOf(folder, address) is { } path) _items.TryAdd(id, new(path, xml["media-type"] ?? "", xml["properties"], xml["fallback"]));
+                        if (xml.Name == "item" && xml["id"] is { } id && xml["href"] is { } address && PathOf(folder, address) is { } path)
+                        {
+                            _context.Held(2L * path.Length + 100);
+                            _items.TryAdd(id, new(path, xml["media-type"] ?? "", xml["properties"], xml["fallback"]));
+                        }
                     break;
                 case "spine":
                     _contents = xml["toc"];
@@ -264,8 +269,9 @@ internal sealed class EpubReader
             _context.Work(1 + bytes.Length / 4);
             sheet.Read(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), _context);
         }
-        if (!own) _styles[key] = sheet;
-        return sheet;
+        if (own) return sheet;
+        _context.Held(200L * sheet.Count + 2L * key.Length); // kept to the end, and pages may name the same sheets in a thousand ways
+        return _styles[key] = sheet;
     }
 
     private Picture Picture(Picture picture, string path)
@@ -276,9 +282,12 @@ internal sealed class EpubReader
             _context.Warn(WarningKind.LeftOut, "Pictures of the book are encrypted and were left out.");
             return picture;
         }
-        if (!_pictures.TryGetValue(path, out var bytes)) _pictures[path] = bytes = _package.Bytes(path);
-        if (bytes is null) return picture;
-        var (type, width, height) = Embedded.Kind(bytes);
-        return picture with { Data = bytes, ContentType = type ?? Embedded.OfExtension(path), PixelWidth = width ?? picture.PixelWidth, PixelHeight = height ?? picture.PixelHeight };
+        if (!_pictures.TryGetValue(path, out var known))
+        {
+            // Looked at once: to find its size a program may have to go through all of it, and a book may show it a million times.
+            if (_package.Bytes(path) is { } bytes && Embedded.Kind(bytes) is var (type, width, height)) known = new() { Data = bytes, ContentType = type ?? Embedded.OfExtension(path), PixelWidth = width, PixelHeight = height };
+            _pictures[path] = known;
+        }
+        return known is null ? picture : picture with { Data = known.Data, ContentType = known.ContentType, PixelWidth = known.PixelWidth ?? picture.PixelWidth, PixelHeight = known.PixelHeight ?? picture.PixelHeight };
     }
 }
