@@ -33,6 +33,37 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
         public bool Used { get; set; }
         /// <summary>Edges and merges of as many cells as the last row had.</summary>
         public (IReadOnlyList<int> Edges, IReadOnlyList<int> Merged)? Fitted { get; set; }
+
+        public bool Same(Row other) => Header == other.Header && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Edges).SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(other.Edges))
+            && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(Merged).SequenceEqual(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(other.Merged));
+    }
+
+    /// <summary>The row that is being defined, and the last one that was used. Word defines every row anew, mostly in the same words, and then they are one.</summary>
+    private sealed class Rows
+    {
+        public Row Now { get; private set; } = new();
+        private Row? _last, _spare;
+
+        public void Start()
+        {
+            Now = _spare ?? new();
+            _spare = null;
+        }
+
+        public Row Use()
+        {
+            if (_last is { } last && !ReferenceEquals(Now, last) && Now.Same(last))
+            {
+                _spare = Now;
+                (_spare.Header, _spare.Next) = (false, 0);
+                _spare.Edges.Clear();
+                _spare.Edges.Add(0);
+                _spare.Merged.Clear();
+                Now = last;
+            }
+            Now.Used = true;
+            return _last = Now;
+        }
     }
 
     private sealed class Table
@@ -48,7 +79,7 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
     private readonly StringBuilder _unseen = new();
     private readonly List<Table> _tables = [];
     private HiddenReason _reason;
-    private Row _row = new(), _inner = new(); // of the outermost table, and of those inside it
+    private readonly Rows _row = new(), _inner = new(); // of the outermost table, and of those inside it
     private string? _mark;
     private bool _marked;
 
@@ -113,14 +144,15 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
 
     public void StartRow(bool inner)
     {
-        if (inner) _inner = new(); else _row = new();
+        (inner ? _inner : _row).Start();
     }
 
     /// <summary>The definition a word is about. One that rows were already made of is not changed under them.</summary>
     private Row Defined(bool inner)
     {
-        ref var row = ref inner ? ref _inner : ref _row;
-        return row.Used ? row = new() : row;
+        var rows = inner ? _inner : _row;
+        if (rows.Now.Used) rows.Start();
+        return rows.Now;
     }
 
     public void LeftEdge(bool inner, int place) => Defined(inner).Edges[0] = place;
@@ -213,8 +245,7 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
         var table = _tables[^1];
         if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
         if (table.Cells.Count == 0) return;
-        var row = inner ? _inner : _row;
-        row.Used = true;
+        var row = (inner ? _inner : _row).Use();
         table.Rows.Add(Fitted(table.Cells, row));
         table.Cells = [];
     }

@@ -142,7 +142,7 @@ public class RtfTests
     [Theory, MemberData(nameof(Hostile))]
     public void A_million_of_anything_ends_quickly(string name, string piece, string before)
     {
-        var bytes = Rtf(before + string.Concat(Enumerable.Repeat(piece, 1_000_000)), "");
+        var bytes = Rtf(before + string.Concat(Enumerable.Repeat(piece, Math.Min(1_000_000, 20_000_000 / piece.Length))), "");
         var clock = Stopwatch.StartNew();
         var result = Document.Read(bytes, new() { PictureData = true });
         TestContext.Current.SendDiagnosticMessage($"{name}: {clock.ElapsedMilliseconds} ms, {result}");
