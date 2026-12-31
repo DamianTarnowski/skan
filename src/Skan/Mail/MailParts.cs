@@ -251,10 +251,10 @@ internal sealed class MailParts
         for (var i = from; i < to; i++)
         {
             _context.Work();
-            if (End(_signed, i) is > 0 and var end)
+            if (End(_signed, i) is > 0 and var end && (i == from || End(_signed, i - 1) != end))
             {
                 end = Math.Min(end, to);
-                if (IsSignature(i, end))
+                if (IsSignature(i, end, to))
                 {
                     _roles.AsSpan(i, end - i).Fill(BlockRole.Signature);
                     if (i > from && Text(i - 1) is "--") _roles[i - 1] = BlockRole.Signature;
@@ -269,9 +269,9 @@ internal sealed class MailParts
     }
 
     /// <summary>Whether a box for the signature holds one. Some people go on writing in it, or paste a whole mail with its box into another.</summary>
-    private bool IsSignature(int from, int to)
+    private bool IsSignature(int from, int to, int stretch)
     {
-        if (from == 0 || !Fits(from, to, 25, 2_000)) return false;
+        if (from == 0 || !Fits(from, to, 15, 1_200) || to < stretch && !Fits(to, stretch, 10, 2_000)) return false;
         if (Text(from) is "--" or "—" && ++from == to) return false;
         var first = Text(from);
         return first.IsEmpty || first.Length <= 60 && first[^1] is not (':' or '?');
