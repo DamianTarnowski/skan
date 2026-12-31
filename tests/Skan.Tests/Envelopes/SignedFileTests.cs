@@ -70,6 +70,32 @@ public class SignedFileTests
     }
 
     [Fact]
+    public void Nobody_is_named_when_the_certificate_is_not_clear()
+    {
+        using var office = Authority(); // its certificate gives no number of its key
+        var good = Cms(Contract, true, [Person()], byKey: true, others: [office]);
+        Assert.Equal("Anna Żółć", Open(good).Signatures[0].ClaimedSigner);
+        // The number of the key that signed is taken out, and must not match the certificate that has none.
+        var none = HostileEnvelopeTests.Message([4, 0], office.RawData, HostileEnvelopeTests.Signer([0x80, 0], []));
+        Assert.Null(Open(none).Signatures[0].ClaimedSigner);
+        // Two certificates of different people under one number of one office.
+        var twice = Cms(Contract, true, [Issued(office, "CN=Jan Dębowy", 1)], others: [Issued(office, "CN=Ewa Klonowa", 1)]);
+        Assert.Equal((null, "Centrum Zaufania Dąb"), (Open(twice).Signatures[0].ClaimedSigner, Open(twice).Signatures[0].ClaimedIssuer));
+    }
+
+    [Fact]
+    public void Elements_with_odd_heads_end_where_they_say()
+    {
+        // An element without a kind whose length is written long, before the certificates, is no end of what holds it.
+        byte[] identifier = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07];
+        byte[] data = [0x30, 0x80, .. identifier, 2, 0xA0, 0x80, 0x30, 0x80, 2, 1, 1, 0x31, 0, 0, 0x81, 0, 0x30, 0x80, .. identifier, 1, 0xA0, 0x80, 4, 5, .. "Umowa"u8, 0, 0, 0, 0, 0x31, 0, 0, 0, 0, 0, 0, 0];
+        Assert.Equal("Umowa", Encoding.UTF8.GetString(Open(data, "a.txt.p7m").Attachments[0].Data.Span));
+        var context = new Skan.Reading.ReadContext(new(), new(), default);
+        Assert.Null(new Skan.Envelopes.Ber(new byte[] { 0x1F, 0x81, 0x82, 0x83, 0x84, 0x85, 0x01, 0x02, 0x41, 0x42 }, context).At(0, 10));
+        Assert.Equal(6, new Skan.Envelopes.Ber(new byte[] { 0x1F, 0x81, 0x02, 0x02, 0x41, 0x42 }, context).At(0, 6)?.End);
+    }
+
+    [Fact]
     public void A_signature_without_the_document_says_so()
     {
         var document = Open(Cms(Contract, false, [Person()]), "umowa.pdf.p7s");
@@ -128,6 +154,74 @@ public class SignedFileTests
         Assert.Single(document.Attachments);
         Assert.Empty(document.Signatures);
         Assert.Equal(WarningKind.Damaged, Assert.Single(document.Warnings).Kind);
+    }
+
+    [Fact]
+    public void Two_files_of_one_name_are_told_apart()
+    {
+        var document = Strict.Read(OfficeFiles.Zip(("mimetype", Type), ("signed/umowa.pdf", "Umowa"), ("other/umowa.pdf", "Plan"), ("UMOWA (2).pdf", "x"), Xades("", "other/umowa.pdf")));
+        Assert.Equal(3, document.Attachments.Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        var signed = Assert.Single(document.Attachments, a => a.Name == Assert.Single(document.Signatures).Files.Single());
+        Assert.Equal("Plan", Encoding.UTF8.GetString(signed.Data.Span));
+    }
+
+    private const string Manifest = "<ASiCManifest xmlns=\"http://uri.etsi.org/02918/v1.2.1#\"><SigReference URI=\"META-INF/signature.p7s\"/><DataObjectReference URI=\"a.txt\"/></ASiCManifest>";
+
+    [Theory]
+    [InlineData("a.txt", "signature.p7s", null, null, true)]
+    [InlineData("a.txt", "signature.p7s", "application/vnd.etsi.asic-s+zip", null, true)]
+    [InlineData("a.txt", "signature.p7s", Type, Manifest, true)]
+    [InlineData("a.txt", "signature.p7s", Type, null, false)] // this kind of container has to have a list
+    [InlineData("a.txt", "signature.p7s", null, "<ASiCManifest><SigRef", false)] // the list is damaged
+    [InlineData("b/a.txt", "signature.p7s", null, null, false)]
+    [InlineData("a.txt", "signature-extra.p7s", null, null, false)]
+    public void What_a_signature_without_a_list_covers_is_not_guessed(string file, string signature, string? type, string? list, bool isKnown)
+    {
+        var parts = new List<(string, string)> { (file, "Umowa"), ($"META-INF/{signature}", Pem(Cms("Umowa"u8.ToArray(), false, [Person()]))) };
+        if (type is not null) parts.Insert(0, ("mimetype", type));
+        if (list is not null) parts.Add(("META-INF/ASiCManifest001.xml", list));
+        var document = Strict.Read(OfficeFiles.Zip([.. parts]));
+        var claim = Assert.Single(document.Signatures);
+        Assert.Equal((isKnown ? SignatureCoverage.WholeFile : SignatureCoverage.Unknown, isKnown ? 1 : 0), (claim.Coverage, claim.Files.Count));
+        Assert.Equal(list?.Contains("SigRef\"", StringComparison.Ordinal) != false || isKnown, document.Warnings.Count == 0);
+    }
+
+    [Fact]
+    public void Two_lists_for_one_signature_make_neither_true()
+    {
+        var p7s = Pem(Cms("Umowa"u8.ToArray(), false, [Person()]));
+        var document = Strict.Read(OfficeFiles.Zip(("mimetype", Type), ("a.txt", "Umowa"), ("META-INF/ASiCManifest0.xml", Manifest), ("META-INF/ASiCManifest1.xml", Manifest.Replace("a.txt", "b.txt", StringComparison.Ordinal)), ("META-INF/signature.p7s", p7s)));
+        Assert.Equal(SignatureCoverage.Unknown, Assert.Single(document.Signatures).Coverage);
+        Assert.Contains("Several lists", Assert.Single(document.Warnings).Message);
+    }
+
+    [Fact]
+    public void A_signature_that_holds_what_it_is_over_covers_no_file_beside_it()
+    {
+        var document = Strict.Read(OfficeFiles.Zip(("a.txt", "Umowa"), ("META-INF/signature.p7s", Pem(Cms("Plan"u8.ToArray(), true, [Person()])))));
+        Assert.Equal(SignatureCoverage.Unknown, Assert.Single(document.Signatures).Coverage);
+    }
+
+    [Theory]
+    [InlineData("<ds:Reference URI='#P'/>", "<ds:Object><ds:Manifest><ds:Reference URI='a.txt'/></ds:Manifest></ds:Object>", SignatureCoverage.Unknown)] // nobody signed that list
+    [InlineData("<ds:Reference URI='a.txt#part'/>", "", SignatureCoverage.Unknown)]
+    [InlineData("<ds:Reference URI='a.txt'><ds:Transforms><ds:Transform Algorithm='http://www.w3.org/TR/1999/REC-xpath-19991116'/></ds:Transforms></ds:Reference>", "", SignatureCoverage.Unknown)] // it may be over one word
+    [InlineData("<ds:Reference URI='a.txt'><ds:Transforms><ds:Transform Algorithm='http://www.w3.org/2001/10/xml-exc-c14n#'/></ds:Transforms></ds:Reference>", "", SignatureCoverage.WholeFile)]
+    public void Only_what_was_signed_counts_as_covered(string references, string objects, SignatureCoverage coverage)
+    {
+        var document = Strict.Read(OfficeFiles.Zip(("mimetype", Type), ("a.txt", "Umowa"), ("META-INF/signatures.xml", Signature(Person(), references, objects))));
+        Assert.Equal(coverage, Assert.Single(document.Signatures).Coverage);
+    }
+
+    [Theory]
+    [InlineData("-----BEGIN ")]
+    [InlineData("-----BEGIN CMS")]
+    [InlineData("-----BEGIN PKCS7\nMIIB")]
+    public void A_first_line_without_an_end_is_damage(string text)
+    {
+        var document = Strict.Read(OfficeFiles.Zip(("a.txt", "Umowa"), ("META-INF/signature.p7s", text)));
+        Assert.Empty(document.Signatures);
+        Assert.Contains("could not be read", Assert.Single(document.Warnings).Message);
     }
 
     // ---- mail ----

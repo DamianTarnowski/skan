@@ -9,8 +9,14 @@ namespace Skan.Envelopes;
 internal enum CmsKind { None, Signed, Encrypted, Other }
 
 /// <summary>A signed message of CMS (RFC 5652), which PKCS #7 was before (RFC 2315): what was signed, when it lies inside, and what the signatures say. Nothing is checked.</summary>
-internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
+/// <param name="Content">What was signed, when it lies inside and was asked for.</param>
+/// <param name="HoldsContent">Whether something lies inside, so that the signatures are over that and not over another file. A timestamp is always over another.</param>
+/// <param name="Signatures">What they say. The coverage is known only of those that are over another signature.</param>
+internal sealed record Cms(byte[]? Content, bool HoldsContent, List<SignatureClaim> Signatures)
 {
+    /// <summary>The signatures with what those cover that are over the content, and not over the signature of somebody else.</summary>
+    public List<SignatureClaim> Over(SignatureCoverage coverage) => Signatures.ConvertAll(s => s.Coverage == SignatureCoverage.Unknown ? s with { Coverage = coverage } : s);
+
     public const string Encrypted = "The file is encrypted for its recipient; open it with the program that has the key, and save what is inside.";
 
     private const int MostCertificates = 256, MostSignatures = 256, MostAttributes = 200;
@@ -63,7 +69,8 @@ internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
         if (text.StartsWith("-----BEGIN "u8))
         {
             text = text[11..];
-            text = text[(text.IndexOf("-----"u8) + 5)..];
+            if (text.IndexOf("-----"u8) is not (>= 0 and var line)) return default;
+            text = text[(line + 5)..];
             if (text.IndexOf("-----END"u8) is >= 0 and var end) text = text[..end];
         }
         context.Unpacked(text.Length);
@@ -87,7 +94,13 @@ internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
             if (signed is null) { if (part.Tag == BerItem.Sequence) signed = part; continue; } // the version and the names of the sums come before it
             if (part.Tag == BerItem.Set) signers = part;
             if (part.Tag != BerItem.First) continue;
-            foreach (var item in ber.Inside(part).Take(MostCertificates)) if (Certificate.Read(ber, item) is { } certificate) certificates.Add(certificate);
+            foreach (var item in ber.Inside(part))
+            {
+                if (certificates.Count == MostCertificates) break; // of all such parts together
+                if (Certificate.Read(ber, item) is not { } certificate) continue;
+                context.Held(certificate.Size);
+                certificates.Add(certificate);
+            }
         }
         if (signed is null) return null;
         var isTimestamp = ber.Is(ber.Child(signed, BerItem.Identifier), TimestampInfo);
@@ -103,9 +116,9 @@ internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
             foreach (var attribute in ber.Inside(ber.Inside(signer).LastOrDefault(p => p.Tag == BerItem.Second)).Take(MostAttributes))
                 if (ber.Is(ber.Child(attribute, BerItem.Identifier), [.. Attributes, 6])) // somebody signed the signature of another
                     foreach (var second in ber.Inside(ber.Child(attribute, BerItem.Set)))
-                        if (claims.Count < MostSignatures && Claim(ber, second, certificates, context) is { } countersigned) claims.Add(countersigned);
+                        if (claims.Count < MostSignatures && Claim(ber, second, certificates, context) is { } countersigned) claims.Add(countersigned with { Coverage = SignatureCoverage.PartOfFile });
         }
-        return new(withContent && !isTimestamp && content is { } wanted ? ber.Octets(wanted) : null, claims);
+        return new(withContent && !isTimestamp && content is { } wanted ? ber.Octets(wanted) : null, !isTimestamp && holder is not null, claims);
     }
 
     private static SignatureClaim? Claim(Ber ber, BerItem signer, List<Certificate> certificates, ReadContext context)
@@ -116,11 +129,11 @@ internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
         Certificate? own = null;
         string? issuer = null;
         context.Held(400);
-        context.Work(1 + certificates.Count * (1 + (parts[1].End - parts[1].Start) / 16));
-        if (parts[1].Tag == BerItem.First) own = certificates.Find(c => ber.Contents(parts[1]).SequenceEqual(c.Key));
+        context.Work(1 + certificates.Count * (1L + (parts[1].End - parts[1].Start) / 16));
+        if (parts[1].Tag == BerItem.First) own = Only(certificates.FindAll(c => c.Key is { Length: > 0 } key && ber.Contents(parts[1]).SequenceEqual(key)));
         else if (ber.Inside(parts[1]).Take(2).ToArray() is [var by, var number])
         {
-            own = certificates.Find(c => ber.Contents(number).SequenceEqual(c.Number) && ber.Whole(by).SequenceEqual(c.IssuedBy));
+            own = Only(certificates.FindAll(c => c.Number.Length > 0 && ber.Contents(number).SequenceEqual(c.Number) && ber.Whole(by).SequenceEqual(c.IssuedBy)));
             var (name, office) = Certificate.Owner(ber, by);
             issuer = name ?? office;
         }
@@ -130,6 +143,10 @@ internal sealed record Cms(byte[]? Content, List<SignatureClaim> Signatures)
                 if (ber.Is(ber.Child(attribute, BerItem.Identifier), [.. Attributes, 5])) date = Certificate.Time(ber, ber.Inside(ber.Child(attribute, BerItem.Set)).Select(t => (BerItem?)t).FirstOrDefault());
         return new(SignatureKind.Cms) { ClaimedSigner = own?.Name, ClaimedOrganization = own?.Organization, ClaimedIssuer = own?.Issuer ?? issuer, ClaimedDate = date };
     }
+
+    /// <summary>The first of them, when all name the same owner; null when they do not, because then nobody can tell without checking who it was.</summary>
+    private static Certificate? Only(List<Certificate> found) =>
+        found is [var first, ..] && found.TrueForAll(f => f.Subject.AsSpan().SequenceEqual(first.Subject) && f.IssuedBy.AsSpan().SequenceEqual(first.IssuedBy)) ? first : null;
 
     /// <summary>The time in a timestamp (RFC 3161).</summary>
     private static DateTimeOffset? Stated(BerItem? content, Ber ber, ReadContext context)

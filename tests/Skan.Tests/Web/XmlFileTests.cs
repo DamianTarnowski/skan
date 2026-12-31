@@ -188,6 +188,34 @@ public class XmlFileTests
         Assert.Equal(new(SignatureKind.Xml) { ClaimedSigner = "Ewa Klonowa", ClaimedOrganization = "Urząd Miasta", ClaimedIssuer = "Centrum Zaufania Dąb", ClaimedDate = new DateTimeOffset(2026, 5, 4, 12, 20, 30, TimeSpan.FromHours(2)) }, Assert.Single(document.Signatures));
     }
 
+    private static string Entry(System.Security.Cryptography.X509Certificates.X509Certificate2 one, string prefix = "ds:") => $"<{prefix}X509Certificate>{Convert.ToBase64String(one.RawData)}</{prefix}X509Certificate>";
+
+    [Fact]
+    public void An_office_or_somebody_else_is_never_named_as_the_signer()
+    {
+        using var office = SignedFiles.Authority();
+        using var other = SignedFiles.Authority();
+        var (signer, third) = (SignedFiles.Issued(office, "CN=Ewa Klonowa", 3), SignedFiles.Issued(other, "CN=Jan Dębowy", 4));
+        string? Name(string info, string objects = "") => Read($"<a xmlns:ds='http://www.w3.org/2000/09/xmldsig#'><ds:Signature><ds:SignedInfo/>{info}{objects}</ds:Signature></a>").Signatures.Single().ClaimedSigner;
+        string Info(params string[] all) => $"<ds:KeyInfo><ds:X509Data>{string.Concat(all)}</ds:X509Data></ds:KeyInfo>";
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(other), Entry(office), Entry(signer))));
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(signer), Entry(signer)))); // twice the same
+        Assert.Null(Name(Info(Entry(office)))); // the one of the signer was left out
+        Assert.Null(Name(Info(Entry(signer), Entry(third)))); // one of two, and nothing says which
+        Assert.Null(Name(Info("<ds:X509Certificate>AAAA</ds:X509Certificate>", Entry(third))));
+        Assert.Null(Name("", $"<ds:Object><ds:X509Certificate/>{Entry(third)}</ds:Object>"));
+        Assert.Null(Name(Info($"<x xmlns='u'>{Entry(third, "")}</x>")));
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(signer)), $"<ds:Object><ds:KeyInfo>{Entry(third)}</ds:KeyInfo></ds:Object>"));
+    }
+
+    [Fact]
+    public void Only_the_signature_itself_says_when_it_was_made()
+    {
+        const string fake = "<ds:Object><note xmlns='http://uri.etsi.org/01903/v1.3.2#'><SigningTime/>2000-01-01T00:00:00Z<SigningTime>2001-01-01T00:00:00Z</SigningTime></note></ds:Object>";
+        Assert.Equal(2026, Read($"<a>{SignedFiles.Signature(SignedFiles.Person(), objects: fake)}</a>").Signatures.Single().ClaimedDate?.Year);
+        Assert.Null(Read($"<a>{SignedFiles.Signature(SignedFiles.Person(), objects: fake, time: null)}</a>").Signatures.Single().ClaimedDate);
+    }
+
     [Fact]
     public void Somebody_may_sign_the_signature_of_another()
     {

@@ -4,9 +4,15 @@ using Skan.Reading;
 
 namespace Skan.Envelopes;
 
-/// <summary>The few things a certificate (RFC 5280) says about its owner that people ask for. The number of a person that many of them hold as well is left alone.</summary>
-internal sealed record Certificate(string? Name, string? Organization, string? Issuer, byte[] Subject, byte[] IssuedBy, byte[] Number, byte[]? Key)
+/// <summary>The few things a certificate (RFC 5280) says about its owner that people ask for. The number of a person that many of them hold as well is left alone. <c>IsOffice</c>: it says that its owner vouches for others, which that of a person does not.</summary>
+internal sealed record Certificate(string? Name, string? Organization, string? Issuer, byte[] Subject, byte[] IssuedBy, byte[] Number, byte[]? Key, bool IsOffice)
 {
+    /// <summary>Whether both are the certificate of one owner: an office gives each number once.</summary>
+    public bool IsSame(Certificate other) => Number.AsSpan().SequenceEqual(other.Number) && IssuedBy.AsSpan().SequenceEqual(other.IssuedBy) && Subject.AsSpan().SequenceEqual(other.Subject);
+
+    /// <summary>About how many bytes it takes.</summary>
+    public int Size => 200 + Subject.Length + IssuedBy.Length + Number.Length + (Key?.Length ?? 0);
+
     private const int Largest = 1 << 16, LongestName = 300, MostEntries = 200;
 
     public static Certificate? Read(ReadOnlyMemory<byte> data, ReadContext context)
@@ -24,12 +30,14 @@ internal sealed record Certificate(string? Name, string? Organization, string? I
         var (name, organization) = Owner(ber, fields[4]);
         var (issuer, office) = Owner(ber, fields[2]);
         byte[]? key = null;
+        var isOffice = false;
         foreach (var extension in ber.Inside(ber.Child(fields.FirstOrDefault(f => f.Tag == BerItem.Fourth), BerItem.Sequence)).Take(MostEntries))
         {
-            if (!ber.Is(ber.Child(extension, BerItem.Identifier), [0x55, 0x1D, 0x0E]) || ber.Child(extension, BerItem.Octets) is not { HoldsOthers: false } packed) continue;
-            if (ber.At(packed.From, packed.To) is { Tag: BerItem.Octets } identifier) key = ber.Contents(identifier).ToArray();
+            if (ber.Child(extension, BerItem.Identifier) is not { } kind || ber.Contents(kind) is not [0x55, 0x1D, var number] || ber.Child(extension, BerItem.Octets) is not { HoldsOthers: false } packed) continue;
+            if (number == 14 && ber.At(packed.From, packed.To) is { Tag: BerItem.Octets } identifier) key = ber.Contents(identifier).ToArray();
+            if (number == 19) isOffice |= ber.Child(ber.At(packed.From, packed.To), BerItem.Boolean) is { } yes && ber.Contents(yes) is not ([] or [0]);
         }
-        return new(name ?? organization, organization, issuer ?? office, ber.Whole(fields[4]).ToArray(), ber.Whole(fields[2]).ToArray(), ber.Contents(fields[0]).ToArray(), key);
+        return new(name ?? organization, organization, issuer ?? office, ber.Whole(fields[4]).ToArray(), ber.Whole(fields[2]).ToArray(), ber.Contents(fields[0]).ToArray(), key, isOffice);
     }
 
     /// <summary>The name and the organisation in a distinguished name (X.501), in which the narrowest comes last.</summary>

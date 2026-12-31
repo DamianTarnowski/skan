@@ -55,6 +55,7 @@ internal sealed class PageSplit
 
         var hidden = _document.Hidden.ToLookup(h => h.Page);
         var warnings = _document.Warnings.ToLookup(w => w.Page);
+        var signatures = _document.Signatures.ToLookup(s => s.Page);
         var changes = new Dictionary<Sheet, List<Change>>();
         var comments = new Dictionary<Sheet, List<Comment>>();
         if (_document.Changes.Count + _document.Comments.Count > 0) Remarks(changes, comments);
@@ -62,7 +63,7 @@ internal sealed class PageSplit
         [
             .. _sheets.Select(s => _document with
             {
-                Blocks = [.. s.Pieces.Select(p => p.Block)], Pages = [s.Page], Hidden = [.. hidden[s.Page.Number]], Warnings = [.. warnings[s.Page.Number]], Attachments = [],
+                Blocks = [.. s.Pieces.Select(p => p.Block)], Pages = [s.Page], Hidden = [.. hidden[s.Page.Number]], Warnings = [.. warnings[s.Page.Number]], Attachments = [], Signatures = [.. signatures[s.Page.Number]],
                 Changes = changes.GetValueOrDefault(s) ?? [], Comments = comments.GetValueOrDefault(s) ?? [],
             }),
         ];

@@ -11,7 +11,7 @@ namespace Skan.Envelopes;
 /// <param name="End">Where the next element begins.</param>
 internal readonly record struct BerItem(int Tag, bool HoldsOthers, int Start, int From, int To, int End)
 {
-    public const int Integer = 2, Octets = 4, Identifier = 6, Sequence = 16, Set = 17, First = 0x80, Second = 0x81, Fourth = 0x83;
+    public const int Boolean = 1, Integer = 2, Octets = 4, Identifier = 6, Sequence = 16, Set = 17, First = 0x80, Second = 0x81, Fourth = 0x83;
 }
 
 /// <summary>
@@ -32,7 +32,7 @@ internal sealed class Ber(ReadOnlyMemory<byte> data, ReadContext context)
     public BerItem? At(int at, int end)
     {
         context.Work();
-        if (Head(at, end) is not var (tag, holds, from, length) || tag == 0 && length == 0) return null;
+        if (Head(at, end) is not var (tag, holds, from, length) || IsEnd(at, end)) return null;
         if (length >= 0) return new(tag, holds, at, from, from + length, from + length);
         if (!_ends.TryGetValue(from, out var to)) to = Close(from, end);
         return to < 0 || to + 2 > end ? null : new(tag, holds, at, from, to, to + 2);
@@ -76,6 +76,9 @@ internal sealed class Ber(ReadOnlyMemory<byte> data, ReadContext context)
         return bytes[..length];
     }
 
+    /// <summary>Whether two zeros stand there, which end an element that did not say how long it is. Other ways to write an element without a kind and without contents are no such end.</summary>
+    private bool IsEnd(int at, int end) => at + 2 <= end && data.Span[at] == 0 && data.Span[at + 1] == 0;
+
     /// <summary>The tag and the length, which is -1 when the element goes on until two zeros.</summary>
     private (int Tag, bool Holds, int From, int Length)? Head(int at, int end)
     {
@@ -88,7 +91,7 @@ internal sealed class Ber(ReadOnlyMemory<byte> data, ReadContext context)
             tag = -1;
             var last = Math.Min(end, at + 5);
             while (at < last && d[at] >= 0x80) at++;
-            if (++at >= end) return null;
+            if (at == last || ++at >= end) return null;
         }
         long length = d[at++];
         if (length == 0x80) return holds ? (tag, holds, at, -1) : null;
@@ -106,10 +109,10 @@ internal sealed class Ber(ReadOnlyMemory<byte> data, ReadContext context)
     private int Close(int from, int end)
     {
         var open = new Stack<int>([from]);
-        for (var at = from; Head(at, end) is var (tag, _, inside, length);)
+        for (var at = from; Head(at, end) is var (_, _, inside, length);)
         {
             context.Work();
-            if (tag == 0 && length == 0)
+            if (IsEnd(at, end))
             {
                 _ends[open.Pop()] = at;
                 at = inside;

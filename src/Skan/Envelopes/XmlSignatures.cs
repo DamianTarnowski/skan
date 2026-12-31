@@ -17,9 +17,17 @@ internal sealed class XmlSignatures(ReadContext context)
     {
         public int Depth { get; } = depth;
         public List<string> Certificates { get; } = [];
+        public bool HasMore { get; set; } // certificates that were not kept
+        public string? Part { get; set; } // which of the parts of the signature itself is open
+        public bool HasInfo { get; set; }
+        public int Known { get; set; } // how many of the elements around the time are open, from the outermost on
+        public bool IsFile { get; set; } // whether the last reference is over a whole file outside
         public string? Time { get; set; }
         public List<string> Files { get; } = [];
     }
+
+    /// <summary>The elements in which XAdES keeps the time (ETSI EN 319 132-1, 5.2.1), from the outermost on. What was signed may hold other elements of these names.</summary>
+    private static readonly string[] Around = ["Object", "QualifyingProperties", "SignedProperties", "SignedSignatureProperties"];
 
     private readonly List<One> _all = [];
     private readonly Stack<One> _open = [];
@@ -46,20 +54,7 @@ internal sealed class XmlSignatures(ReadContext context)
                 }
                 else if (_open.TryPeek(out var within))
                 {
-                    if (xml.LocalName == "Reference" && xml.NamespaceURI == Space)
-                    {
-                        // Without a name it is the file itself, and with a "#" a part of it.
-                        if (xml.GetAttribute("URI") is { Length: > 0 } target && target[0] != '#')
-                        {
-                            context.Held(60 + target.Length * 2L);
-                            within.Files.Add(Package.Resolve("", target));
-                        }
-                    }
-                    else if (xml.LocalName is "X509Certificate" && within.Certificates.Count < MostCertificates || xml.LocalName is "SigningTime" && within.Time is null)
-                    {
-                        _wanted = xml.LocalName;
-                        _value.Clear();
-                    }
+                    Enter(xml, within);
                 }
                 break;
             case XmlNodeType.Text or XmlNodeType.CDATA when _wanted is not null:
@@ -71,11 +66,49 @@ internal sealed class XmlSignatures(ReadContext context)
                     context.Held(_value.Length * 2L);
                     if (_wanted == "SigningTime") ended.Time = _value.ToString(); else ended.Certificates.Add(_value.ToString());
                 }
+                else if (_wanted == "X509Certificate" && _value.Length > 0) ended.HasMore = true;
                 _wanted = null;
                 if (xml.Depth == ended.Depth) _open.Pop();
                 break;
         }
     }
+
+    /// <summary>Takes an element of a signature. Only at its own place does it speak for the signature: the same names may stand in what was signed, or in a list that nobody signed.</summary>
+    private void Enter(XmlReader xml, One one)
+    {
+        var (level, name, isOwn) = (xml.Depth - one.Depth, xml.LocalName, xml.NamespaceURI == Space);
+        if (level <= Around.Length)
+            one.Known = !xml.IsEmptyElement && one.Known >= level - 1 && name == Around[level - 1] && (level == 1 ? isOwn : IsXades(xml)) ? level : Math.Min(one.Known, level - 1);
+        if (level == 1)
+        {
+            one.Part = isOwn && !(name == "SignedInfo" && one.HasInfo) ? name : null; // a signature has one of them
+            one.HasInfo |= one.Part == "SignedInfo";
+        }
+        else if (level == 2 && one.Part == "SignedInfo" && isOwn && name == "Reference")
+        {
+            // Without a name it is the file itself, and with a "#" a part of it.
+            var target = xml.GetAttribute("URI") ?? "";
+            one.IsFile = target.Length > 0 && !target.Contains('#');
+            if (!one.IsFile) return;
+            context.Held(60 + target.Length * 2L);
+            one.Files.Add(Package.Resolve("", target));
+        }
+        else if (level == 4 && one is { Part: "SignedInfo", IsFile: true } && isOwn && name == "Transform")
+        {
+            // Another way to write the same XML changes nothing; anything else may pick a part of the file.
+            if (xml.GetAttribute("Algorithm") is { } way && (way.Contains("xml-c14n", StringComparison.Ordinal) || way.Contains("xml-exc-c14n", StringComparison.Ordinal))) return;
+            one.IsFile = false;
+            one.Files.RemoveAt(one.Files.Count - 1);
+        }
+        else if (!xml.IsEmptyElement && (one.Part == "KeyInfo" && isOwn && name == "X509Certificate" || level == 5 && one is { Known: 4, Time: null } && name == "SigningTime" && IsXades(xml)))
+        {
+            if (name == "X509Certificate" && one.Certificates.Count == MostCertificates) { one.HasMore = true; return; }
+            _wanted = name;
+            _value.Clear();
+        }
+    }
+
+    private static bool IsXades(XmlReader xml) => xml.NamespaceURI.StartsWith("http://uri.etsi.org/01903/", StringComparison.Ordinal);
 
     /// <summary>What all of them say, in the order in which they begin, and the files outside of the XML that each names.</summary>
     public List<(SignatureClaim Claim, List<string> Files)> Claims()
@@ -84,9 +117,13 @@ internal sealed class XmlSignatures(ReadContext context)
         foreach (var one in _all)
         {
             var certificates = new List<Certificate>();
-            foreach (var text in one.Certificates) if (Certificate.Read(MimeText.FromBase64(Encoding.UTF8.GetBytes(text)), context) is { } certificate) certificates.Add(certificate);
-            // Those of the offices that vouch for the signer may come along. The one of the signer has vouched for nobody.
-            var own = certificates.Find(c => !certificates.Exists(o => o != c && o.IssuedBy.AsSpan().SequenceEqual(c.Subject))) ?? certificates.FirstOrDefault();
+            var isWhole = !one.HasMore;
+            foreach (var text in one.Certificates)
+                if (Certificate.Read(MimeText.FromBase64(Encoding.UTF8.GetBytes(text)), context) is not { } certificate) isWhole = false;
+                else if (!certificates.Exists(certificate.IsSame)) certificates.Add(certificate);
+            if (!isWhole) context.Warn(WarningKind.Damaged, "Not all certificates of a signature could be read, so it is not known who is said to have signed.");
+            // Those of the offices that vouch for the signer may come along, and nothing says which one is whose. The one of the signer vouches for nobody; when that leaves none or several, no name is better than a wrong one.
+            var own = isWhole && certificates.FindAll(c => !c.IsOffice && !certificates.Exists(o => o != c && o.IssuedBy.AsSpan().SequenceEqual(c.Subject))) is [var signer] ? signer : null;
             claims.Add((new(SignatureKind.Xml) { ClaimedSigner = own?.Name, ClaimedOrganization = own?.Organization, ClaimedIssuer = own?.Issuer, ClaimedDate = Package.Date(one.Time?.Trim()) }, one.Files));
         }
         return claims;

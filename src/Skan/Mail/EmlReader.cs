@@ -245,7 +245,7 @@ internal sealed class EmlParts(ReadContext context)
     private void Claim(Cms? message)
     {
         if (message is null) SignedReader.Unreadable(context);
-        else _signatures.AddRange(message.Signatures.Select(s => s with { Coverage = SignatureCoverage.PartOfFile }));
+        else _signatures.AddRange(message.Over(SignatureCoverage.PartOfFile));
     }
 
     private void Attach(MimeHeaders headers, string type, Dictionary<string, string> parameters, string disposition, string? name, ReadOnlyMemory<byte> body)

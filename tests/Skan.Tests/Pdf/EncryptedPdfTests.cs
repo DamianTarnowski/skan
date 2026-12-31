@@ -17,7 +17,7 @@ public class EncryptedPdfTests
 
     public static TheoryData<string> Names => [.. Files.Keys];
 
-    private static byte[] File(string name)
+    internal static byte[] File(string name)
     {
         var to = new MemoryStream();
         using (var zip = new GZipStream(new MemoryStream(Convert.FromBase64String(Files[name])), CompressionMode.Decompress)) zip.CopyTo(to);

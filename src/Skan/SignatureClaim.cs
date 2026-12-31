@@ -16,7 +16,7 @@ public enum SignatureKind
 /// <summary>What a signature says it was made over, going by places and names alone. The contents are not compared with it.</summary>
 public enum SignatureCoverage
 {
-    /// <summary>The file does not say it in a way that can be told without checking the signature, as in XML, or says something that makes no sense.</summary>
+    /// <summary>The file does not say it in a way that can be told without checking the signature, as in most XML, or says something that makes no sense. Never take it for "the whole file".</summary>
     Unknown,
     /// <summary>The whole file, or all files in the container.</summary>
     WholeFile,
@@ -24,7 +24,7 @@ public enum SignatureCoverage
     /// The file as it was before something was added to its end. That may be another signature, or data for checking this one, which is usual; it may also be other text than the one that was signed.
     /// </summary>
     EarlierVersion,
-    /// <summary>Only a part: some of the files of a container, or the text of a mail without its subject, sender and date.</summary>
+    /// <summary>Only a part: some of the files of a container, the text of a mail without its subject, sender and date, or no more than the signature of somebody else.</summary>
     PartOfFile,
 }
 
@@ -35,7 +35,8 @@ public enum SignatureCoverage
 /// <param name="Kind">How the signature is written.</param>
 public sealed record SignatureClaim(SignatureKind Kind)
 {
-    /// <summary>Who is said to have signed: the name in the certificate that comes with the signature or, when there is none in it, the name a PDF gives. Null when the file names nobody.</summary>
+    /// <summary>Who is said to have signed: the name in the certificate that comes with the signature or, when there is none in it, the name a PDF gives. Null when the file names nobody, or does not
+    /// say clearly which of several certificates is meant.</summary>
     public string? ClaimedSigner { get; init; }
 
     /// <summary>The organisation in the same certificate.</summary>
