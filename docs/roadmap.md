@@ -85,11 +85,11 @@ PdfPig, PDFium, OfficeIMO.Pdf and Skan on 150 PDFs of up to 60 pages, drawn at r
 
 | | Median | Mean | Files below 0.9 | Time, median | Time, slowest tenth |
 |---|---|---|---|---|---|
-| PDFium | 0.9976 | 0.9527 | 9.3% | 14.3 ms | 108 ms |
-| **Skan**, with headers and hidden text | 0.9980 | 0.9395 | 12.0% | 8.4 ms | 104 ms |
-| OfficeIMO.Pdf 4.1 | 0.9955 | 0.9358 | 14.7% | 5.0 ms | 48 ms |
-| **Skan**, as it comes | 0.9909 | 0.9351 | 12.7% | 7.2 ms | 90 ms |
-| PdfPig 0.1.16 | 0.9961 | 0.9289 | 14.0% | 14.7 ms | 133 ms |
+| PDFium | 0.9976 | 0.9527 | 9.3% | 10.0 ms | 70 ms |
+| **Skan**, with headers and hidden text | 0.9993 | 0.9423 | 11.3% | 6.9 ms | 75 ms |
+| OfficeIMO.Pdf 4.1 | 0.9955 | 0.9358 | 14.7% | 3.3 ms | 31 ms |
+| **Skan**, as it comes | 0.9911 | 0.9364 | 12.7% | 6.7 ms | 76 ms |
+| PdfPig 0.1.16 | 0.9961 | 0.9289 | 14.0% | 12.7 ms | 115 ms |
 
 ### Scans
 

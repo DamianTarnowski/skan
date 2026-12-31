@@ -53,11 +53,11 @@ internal readonly record struct ContentMark(int Number, bool IsArtifact, string?
 internal readonly record struct DrawnLink(Bounds Bounds, string Address);
 
 /// <summary>Everything a page draws that matters for its text.</summary>
-internal sealed class PageDrawing(double width, double height)
+internal sealed class PageDrawing(double width, double height, List<Glyph>? glyphs = null)
 {
     public double Width { get; } = width;
     public double Height { get; } = height;
-    public List<Glyph> Glyphs { get; } = [];
+    public List<Glyph> Glyphs { get; } = glyphs ?? [];
     public List<Rule> Rules { get; } = [];
     public List<Fill> Fills { get; } = [];
     public List<DrawnPicture> Pictures { get; } = [];

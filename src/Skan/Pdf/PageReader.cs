@@ -9,6 +9,10 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     private const int MostSaved = 512, MostForms = 24, MostMarks = 1 << 18, MostRules = 60_000, MostFills = 20_000, MostPictures = 20_000, MostPoints = 1 << 18, MostAnnotations = 20_000;
     private const int SmallForm = 1 << 16, FormsKept = 1 << 24;
     private const int MostGlyphs = 2_000_000;
+
+    /// <summary>Room for glyphs that one page may leave to the next, so that one very full page does not hold its memory to the end.</summary>
+    private const int MostKept = 1 << 15;
+
     private const int Unknown = -1;
     private static readonly string Unread = new('\uFFFD', 1); // stands for a letter that the font does not explain, until the mark around it does
 
@@ -52,12 +56,15 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     private readonly record struct Open(byte[]? ActualText, int From, int Before, bool IsHidden);
     private readonly Stack<Open> _marks = [];
 
+    /// <summary>What the page draws. It holds until the next page is read, which takes over its list of glyphs: that is by far the largest thing of a page.</summary>
     public PageDrawing Read(PdfPage page, int number)
     {
         _number = number;
         var (left, bottom, right, top) = (page.Box[0], page.Box[1], page.Box[2], page.Box[3]);
         var isTurned = page.Turns % 2 == 1;
-        _page = isTurned ? new(top - bottom, right - left) : new(right - left, top - bottom);
+        var glyphs = _page.Glyphs.Capacity <= MostKept ? _page.Glyphs : [];
+        glyphs.Clear();
+        _page = isTurned ? new(top - bottom, right - left, glyphs) : new(right - left, top - bottom, glyphs);
         // From the units of the page, which grow upwards, to those of a reader, which grow downwards from the corner seen as the upper left one.
         var start = page.Turns switch
         {
