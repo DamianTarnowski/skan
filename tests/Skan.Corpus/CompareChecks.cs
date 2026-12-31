@@ -13,7 +13,12 @@ using Skan;
 /// </summary>
 internal static class CompareChecks
 {
-    private sealed record Planted(string What, string Before, string After, int Block);
+    private sealed record Planted(string What, string Before, string After, int Block)
+    {
+        /// <summary>The block in the changed document; of a removed one the next.</summary>
+        public int New { get; init; }
+    }
+
 
     private sealed class Sum { public int Planted, Found, Exact, Flagged, Missed; }
 
@@ -90,7 +95,7 @@ internal static class CompareChecks
 
     private static string Letters(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC).Where(char.IsLetterOrDigit));
 
-    public static void Plant(string[] files, string output, string part)
+    public static void Plant(string[] files, string output, string part, bool isCross, int every)
     {
         Directory.CreateDirectory(output);
         using var notes = part == "aside" ? null : new StreamWriter(Path.Combine(output, "planted.tsv"), false, new UTF8Encoding(false));
@@ -100,15 +105,19 @@ internal static class CompareChecks
         foreach (var file in files.Where(f => IsOf(part, f)))
         {
             if (Read(file) is not { } document || document.Blocks.Count < 3) continue;
+            // cross: the page of the act is the older version, and the PDF with changes put into it the newer one.
+            var older = document;
+            if (isCross && (Page(Path.ChangeExtension(file, ".html")) is not { } page || (older = page).Blocks.Count < 3 || DocumentComparison.Compare(page, document).Likeness < 0.9)) continue;
+            var made = isCross ? new HashSet<string>(DocumentComparison.Compare(older, document).Differences.Select(Key)) : [];
             documents++;
             if (DocumentComparison.Compare(document, document).Differences.Count > 0) self++;
             for (var seed = 1; seed <= 5; seed++)
             {
                 var random = new Random(seed * 1000 + 7);
-                var (changed, planted) = Change(document, random);
+                var (changed, planted) = Change(document, random, every);
                 if (planted.Count == 0) continue;
                 var clock = Stopwatch.StartNew();
-                var comparison = DocumentComparison.Compare(document, changed);
+                var comparison = DocumentComparison.Compare(older, changed);
                 time += clock.Elapsed.TotalMilliseconds;
                 differences += comparison.Differences.Count;
                 var used = new HashSet<Difference>(ReferenceEqualityComparer.Instance);
@@ -116,8 +125,8 @@ internal static class CompareChecks
                 {
                     if (!sums.TryGetValue(one.What, out var sum)) sums[one.What] = sum = new();
                     sum.Planted++;
-                    var hits = comparison.Differences.Where(d => !used.Contains(d) && Holds(d, one)).ToList();
-                    if (hits.Count == 0) { sum.Missed++; notes?.WriteLine($"missed\t{one.What}\t{Path.GetFileName(file)}\t{seed}\t{Flat(one.Before)}\t{Flat(one.After)}\t{(document.Blocks[one.Block] is TextBlock t ? Flat(t.Text) : "")}"); continue; }
+                    var hits = comparison.Differences.Where(d => !used.Contains(d) && Holds(d, one, isCross)).ToList();
+                    if (hits.Count == 0) { sum.Missed++; notes?.WriteLine($"missed\t{one.What}\t{Path.GetFileName(file)}\t{seed}\t{Flat(one.Before)}\t{Flat(one.After)}\t{(document.Blocks[one.Block] is TextBlock t ? Flat(t.Text) : "")}\t{string.Join(" ## ", comparison.Differences.Where(d => d.After.Ranges.Any(r => r.Block == one.New || r.Block == one.New - 1)).Select(d => $"{d.Kind}: {Flat(d.Before.Text)} => {Flat(d.After.Text)}"))}"); continue; }
                     sum.Found++;
                     var best = hits.FirstOrDefault(h => IsExactly(h.Before.Text, one.Before) && IsExactly(h.After.Text, one.After));
                     if (best is not null) sum.Exact++;
@@ -125,7 +134,7 @@ internal static class CompareChecks
                     if ((best ?? hits[0]).NumbersDiffer) sum.Flagged++;
                     used.Add(best ?? hits[0]);
                 }
-                foreach (var d in comparison.Differences.Where(d => !used.Contains(d)))
+                foreach (var d in comparison.Differences.Where(d => !used.Contains(d) && !made.Contains(Key(d))))
                 {
                     extra++;
                     if (d.NumbersDiffer) extraNumbers++;
@@ -144,10 +153,21 @@ internal static class CompareChecks
     /// <summary>A whole paragraph comes with the number in front of it.</summary>
     private static bool IsExactly(string text, string wanted) => Bare(text) is var bare && Bare(wanted) is var all && (bare == all || all.Length > 40 && bare.Length - all.Length is > 0 and < 8 && bare.EndsWith(all, StringComparison.Ordinal));
 
-    private static bool Holds(Difference difference, Planted planted)
+    private static string Key(Difference d) => $"{d.Kind} {d.Before.Text}\n{d.After.Text}";
+
+    private static bool Holds(Difference difference, Planted planted, bool isCross)
     {
         var (before, after) = (Bare(difference.Before.Text), Bare(difference.After.Text));
-        if (planted.What != "new" && difference.Before.Ranges.All(r => r.Block != planted.Block)) return false; // in its own place, and not in one like it
+        if (isCross && planted.What is not ("new" or "paragraph" or "moved") && difference.After.Ranges.All(r => r.Block != planted.New)) return false;
+        if (!isCross && planted.What != "new" && difference.Before.Ranges.All(r => r.Block != planted.Block)) return false; // in its own place, and not in one like it
+        if (isCross)
+        {
+            // The two files write dashes and quotation marks in their own ways.
+            (before, after) = (Letters(before), Letters(after));
+            if (planted.What == "moved") return difference.Kind == DifferenceKind.Moved && (before.Contains(Letters(planted.Before), StringComparison.Ordinal) || Letters(planted.Before).Contains(before, StringComparison.Ordinal));
+            if (planted.What == "paragraph") return difference.Kind == DifferenceKind.Removed && before.Contains(Letters(planted.Before), StringComparison.Ordinal);
+            planted = planted with { Before = Letters(planted.Before), After = Letters(planted.After) };
+        }
         if (planted.What == "moved") return difference.Kind == DifferenceKind.Moved && (before.Contains(Bare(planted.Before), StringComparison.Ordinal) || Bare(planted.Before).Contains(before, StringComparison.Ordinal));
         return before.Contains(Bare(planted.Before), StringComparison.Ordinal) && after.Contains(Bare(planted.After), StringComparison.Ordinal) && (planted.Before.Length == 0 || before.Length > 0) && (planted.After.Length == 0 || after.Length > 0)
             // One word is found when it is given with a few around it, not when the whole paragraph is.
@@ -157,7 +177,7 @@ internal static class CompareChecks
     private static readonly string[] Words = ["lawenda", "kasztan", "parasol", "wiadukt", "latarnia"], Sentences = ["Strony wyłączają odpowiedzialność za opóźnienie przesyłek kurierskich.", "Kaucja przepada na rzecz drugiej strony po upływie 21 dni.", "Zdania tego nie było w poprzedniej wersji dokumentu."];
 
     /// <summary>Makes about one change for every twenty blocks, each in a block of its own.</summary>
-    private static (Document, List<Planted>) Change(Document document, Random random)
+    private static (Document, List<Planted>) Change(Document document, Random random, int every)
     {
         var blocks = document.Blocks.ToList();
         var planted = new List<Planted>();
@@ -167,7 +187,7 @@ internal static class CompareChecks
         var gone = new HashSet<int>();
         var put = new Dictionary<int, Block>();
         var kinds = new[] { "word", "number", "date", "not", "sentence", "paragraph", "new", "moved", "row", "cell" };
-        for (int n = 0, k = random.Next(kinds.Length); n < plain.Count && planted.Count < Math.Max(2, blocks.Count / 20); n++, k++)
+        for (int n = 0, k = random.Next(kinds.Length); n < plain.Count && planted.Count < Math.Max(2, blocks.Count / every); n++, k++)
         {
             var i = plain[n];
             if (touched.Contains(i - 1) || touched.Contains(i) || touched.Contains(i + 1)) continue;
@@ -246,6 +266,7 @@ internal static class CompareChecks
         var result = new List<Block>();
         for (var i = 0; i < blocks.Count; i++)
         {
+            for (var p = 0; p < planted.Count; p++) if (planted[p].Block == i) planted[p] = planted[p] with { New = result.Count };
             if (!gone.Contains(i)) result.Add(blocks[i]);
             if (put.TryGetValue(i, out var block)) result.Add(block);
         }

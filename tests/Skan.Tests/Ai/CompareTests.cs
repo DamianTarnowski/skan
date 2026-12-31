@@ -27,6 +27,7 @@ public class CompareTests
     [InlineData("we re-sign the lease", "we resign the lease", "~re-sign|resign")]
     [InlineData("strony nie zależne od siebie", "strony niezależne od siebie", "~nie zależne|niezależne")]
     [InlineData("w Umowie", "w umowie", "~Umowie|umowie")]
+    [InlineData("3. Najemca płaci.", "Punkt 4. Najemca płaci.", "~3|Punkt 4!")]
     [InlineData("pkt 1 2 umowy", "pkt 12 umowy", "~1 2|12!")]
     public void A_changed_word_is_given_alone_and_a_number_whole(string older, string newer, params string[] expected) => Assert.Equal(expected, Short(Compare(older, newer)));
 
@@ -45,6 +46,8 @@ public class CompareTests
     [InlineData("1. Najemca płaci.\n2. Najemca sprząta.", "Najemca płaci.\nNajemca sprząta.")]
     [InlineData("- Najemca płaci.", "• Najemca płaci.")]
     [InlineData("a) Najemca płaci.", "1) Najemca płaci.")]
+    [InlineData("„3. Najemca płaci.", "4. Najemca płaci.")]
+    [InlineData("Art. 5.¹) Najemca płaci.", "Art. 5¹). Najemca płaci.")]
     public void Another_way_to_write_it_is_no_difference(string older, string newer)
     {
         Assert.Empty(Compare(older, newer).Differences);
@@ -96,6 +99,31 @@ public class CompareTests
         newer.RemoveAt(2);
         newer.Add(Lease[2].Replace("2 500", "2 900"));
         Assert.Equal([$">{Lease[2]}|{newer[^1]}", "~2 500|2 900!"], Short(DocumentComparison.Compare(Text(Lease), Text([.. newer]))));
+    }
+
+    [Fact]
+    public void Short_paragraphs_move_with_the_long_one_between_them()
+    {
+        string[] fines = ["§ 7", "Kary umowne", "Najemca zapłaci karę umowną za każdy dzień opóźnienia w zwrocie lokalu.", "Do zapłaty."];
+        var comparison = DocumentComparison.Compare(Text([.. Lease[..2], .. fines, .. Lease[2..]]), Text([.. Lease, .. fines]));
+        var moved = Assert.Single(comparison.Differences);
+        Assert.Equal((DifferenceKind.Moved, string.Join('\n', fines), string.Join('\n', fines)), (moved.Kind, moved.Before.Text, moved.After.Text));
+    }
+
+    [Fact]
+    public void A_word_cut_by_the_end_of_a_page_is_no_difference()
+    {
+        var pdf = Text("Czynności weryfikacji kan", "dydata prowadzi komisja rekrutacyjna szkoły.") with { Format = DocumentFormat.Pdf };
+        Assert.Empty(DocumentComparison.Compare(pdf, Text("Czynności weryfikacji kandydata prowadzi komisja rekrutacyjna szkoły.")).Differences);
+    }
+
+    [Fact]
+    public void A_note_after_the_paragraph_is_the_same_as_one_at_the_foot()
+    {
+        const string Note = "Zmiany ustawy ogłoszono w dzienniku z roku 2024 pod pozycją 17.";
+        Assert.Empty(DocumentComparison.Compare(Text(Lease[0], Note, Lease[1]), Doc(new Paragraph(Lease[0]), new Paragraph(Lease[1]), new Paragraph("¹) " + Note) { Role = BlockRole.Footnote })).Differences);
+        var changed = DocumentComparison.Compare(Doc(new Paragraph(Note) { Role = BlockRole.Footnote }), Doc(new Paragraph(Note.Replace("17", "18")) { Role = BlockRole.Footnote }));
+        Assert.Equal(["~17|18!"], Short(changed));
     }
 
     [Fact]

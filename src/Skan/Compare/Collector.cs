@@ -28,15 +28,46 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
         }
     }
 
-    private void AddAll(WordList a, WordList b, IReadOnlyList<Edit> edits)
+    private void AddAll(WordList a, WordList b, IReadOnlyList<Edit> all)
     {
+        // Some formats give a quotation mark or a semicolon a paragraph of its own. It is no news beside a paragraph that is gone or new itself.
+        var edits = new List<Edit>(all.Count);
+        foreach (var edit in all)
+            if (edits.Count > 0 && edits[^1] is var last && last.A1 == edit.A0 && last.B1 == edit.B0 && (last.B0 == last.B1 && edit.B0 == edit.B1 && IsBare(a, last.A0, last.A1, edit.A0, edit.A1)
+                || last.A0 == last.A1 && edit.A0 == edit.A1 && IsBare(b, last.B0, last.B1, edit.B0, edit.B1))) edits[^1] = new(last.A0, edit.A1, last.B0, edit.B1);
+            else edits.Add(edit);
         for (var i = 0; i < edits.Count; i++)
         {
             // A word that the end of a page cuts in one of the documents gives two edits, one for each paragraph, which only together say the same.
             if (!options.Exact && i + 1 < edits.Count && edits[i] is var edit && edits[i + 1] is var next && edit.A1 == next.A0 && edit.B1 == next.B0
                 && IsSame(a, edit.A0, next.A1, b, edit.B0, next.B1)) i++;
+            else if (!options.Exact && i + 1 < edits.Count && IsPointPastNote(a, b, edits[i], edits[i + 1])) i++;
             else Add(a, b, edits[i]);
         }
+    }
+
+    /// <summary>Whether one of two stretches has nothing in it but a few signs.</summary>
+    private static bool IsBare(WordList list, int from, int to, int nextFrom, int nextTo)
+    {
+        return Signs(from, to) || Signs(nextFrom, nextTo);
+
+        bool Signs(int start, int end)
+        {
+            if (end - start > 4) return false;
+            for (var i = start; i < end; i++) if (list.Names.Weight(list.Words[i].Id) > 0) return false;
+            return true;
+        }
+    }
+
+    /// <summary>"Art. 5.¹)" and "Art. 5¹).": on which side of the sign of a note the point stands is up to the typesetter.</summary>
+    private static bool IsPointPastNote(WordList a, WordList b, Edit edit, Edit next)
+    {
+        if (edit.A1 - edit.A0 + edit.B1 - edit.B0 != 1 || next.A1 - next.A0 + next.B1 - next.B0 != 1 || edit.A0 == edit.A1 == (next.A0 == next.A1)) return false;
+        if (next.A0 - edit.A1 is not (> 0 and <= 3) || SignOf(edit) != SignOf(next) || a.Names.Key(SignOf(edit)) is not ("." or "," or ";")) return false;
+        for (var i = edit.A1; i < next.A0; i++) if (a.Names.Key(a.Words[i].Id) is not (['^', ..] or ")" or "*")) return false;
+        return true;
+
+        int SignOf(Edit e) => e.A0 < e.A1 ? a.Words[e.A0].Id : b.Words[e.B0].Id;
     }
 
     private void Add(WordList a, WordList b, Edit edit)
@@ -45,11 +76,15 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
         if (!options.Exact)
         {
             var (hadA, hadB) = (a0, b0);
-            while (a0 < a1 && a.Words[a0].IsLabel) a0++;
-            while (b0 < b1 && b.Words[b0].IsLabel) b0++;
+            // A number that only one of the documents has in front of the paragraph, and the other in its text, is compared as text.
+            if (a0 == a1 || b0 == b1 || a.Words[a0].IsLabel == b.Words[b0].IsLabel)
+            {
+                while (a0 < a1 && a.Words[a0].IsLabel) a0++;
+                while (b0 < b1 && b.Words[b0].IsLabel) b0++;
+                while (a1 > a0 && a.Words[a1 - 1].IsLabel) a1--;
+                while (b1 > b0 && b.Words[b1 - 1].IsLabel) b1--;
+            }
             if (a0 > hadA && b0 > hadB) Renumbered++;
-            while (a1 > a0 && a.Words[a1 - 1].IsLabel) a1--;
-            while (b1 > b0 && b.Words[b1 - 1].IsLabel) b1--;
             if (IsSame(a, a0, a1, b, b0, b1)) return;
             // The number of a paragraph that is gone or new belongs to it.
             if (b0 == b1 && b0 == hadB) a0 = hadA;

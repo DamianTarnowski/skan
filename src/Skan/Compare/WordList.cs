@@ -121,6 +121,7 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             var at = first + count;
             if (at >= _words.Count) break;
             if (Is(at, "-") || Is(at, "·") || Is(at, "*") || _words[at] is { End: var bullet } && names.Key(_words[at].Id) is [>= '\u2022' and <= '\u2BFF'] && EndsWord(bullet)) { count++; continue; }
+            if (labels == 0 && Is(at, "\"")) at++; // „3. in an act that changes another
             var hasSign = Is(at, "§");
             if (hasSign) at++;
             var isOpen = Is(at, "(");

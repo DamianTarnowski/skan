@@ -26,7 +26,7 @@ if (mode == "ai")
 if (mode is "compare" or "same" or "two")
 {
     var part = Value("--part", "work");
-    if (mode == "compare") CompareChecks.Plant(files, output, part); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
+    if (mode == "compare") CompareChecks.Plant(files, output, part, args.Contains("--cross"), int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
     return;
 }
 if (mode is "values" or "locate")
