@@ -10,9 +10,8 @@ public class DocTests
     private readonly record struct Run(int End, params byte[] Properties);
 
     /// <summary>Builds the smallest Word 97 file: the text as letters of two bytes, one page of properties for letters and one for paragraphs, and three styles.</summary>
-    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, int comments = 0, params (int Part, byte[] Bytes)[] more)
+    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, int comments = 0, int start = 1024, params (int Part, byte[] Bytes)[] more)
     {
-        const int start = 1024;
         var word = new byte[Math.Max(8192, start + text.Length * 2 + 1536) / 512 * 512 + 1024];
         Encoding.Unicode.GetBytes(text, word.AsSpan(start));
         int letterPage = word.Length / 512 - 2, paragraphPage = word.Length / 512 - 1;
@@ -20,7 +19,7 @@ public class DocTests
         Page(paragraphPage, paragraphs ?? [new(text.Length, 0, 0)], 13);
 
         var table = new List<byte>();
-        var parts = new (int At, int Length)[93];
+        var parts = new (int At, int Length)[start > 1024 ? 113 : 93]; // the header reaches as far as the text begins
         Part(1, [18, 0, 3, 0, 10, 0, .. new byte[14], .. Style(0), .. Style(1), .. Style(2)]);
         Part(12, [.. I32(start), .. I32(start + text.Length * 2), .. I32(letterPage)]);
         Part(13, [.. I32(start), .. I32(start + text.Length * 2), .. I32(paragraphPage)]);
@@ -165,6 +164,14 @@ public class DocTests
         Assert.Equal(new DateTimeOffset(2026, 5, 4, 10, 30, 0, TimeSpan.Zero), document.Changes[0].Date);
         var comment = Assert.Single(document.Comments);
         Assert.Equal(("why?", "Anna Nowak", " days"), (comment.Text, comment.Author, document.TextOf(comment)));
+
+        // Newer files also say when, and which comment an answer belongs to.
+        document = Read(Doc("text\u0005\u0005\rwhy?\rso!\r", [new(4), new(6, 0x55, 0x08, 1), new(16)], comments: 9, start: 2048, more:
+        [
+            (4, [.. I32(4), .. I32(5), .. I32(7), .. new byte[60]]), (5, [.. I32(0), .. I32(5), .. I32(9), .. I32(9)]),
+            (112, [.. put[^4..], .. new byte[14], .. put[^4..], 0, 0, .. I32(1), .. I32(-1), .. I32(0)]),
+        ]));
+        Assert.Equal([("why?", 2026, null), ("so!", 2026, 0)], document.Comments.Select(c => (c.Text, c.Date!.Value.Year, c.ReplyTo)));
 
         static byte[] Name(string name) => [(byte)name.Length, 0, .. Encoding.Unicode.GetBytes(name)];
     }

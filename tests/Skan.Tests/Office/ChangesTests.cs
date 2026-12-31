@@ -22,7 +22,7 @@ public class ChangesTests
     }
 
     /// <summary>What was put in must stand where it is said to, and JSON must keep everything.</summary>
-    private static void Same(Document document)
+    internal static void Same(Document document, bool warned = false)
     {
         foreach (var change in document.Changes)
         {
@@ -37,7 +37,7 @@ public class ChangesTests
         Assert.Equal(document.Changes, again.Changes);
         Assert.Equal(document.Comments.Select(c => c with { Blocks = [] }), again.Comments.Select(c => c with { Blocks = [] }));
         Assert.Equal(document.ToMarkdown(new() { Changes = true }), again.ToMarkdown(new() { Changes = true }));
-        Assert.DoesNotContain(document.Warnings, w => w.Message.Contains("deleted"));
+        if (!warned) Assert.DoesNotContain(document.Warnings, w => w.Message.Contains("deleted"));
     }
 
     [Fact]
@@ -255,6 +255,51 @@ public class ChangesTests
     }
 
     [Fact]
+    public void Whatever_is_mixed_up_the_places_are_right()
+    {
+        string[] pieces = [Run("a "), Run("b"), Ins("c"), Ins("d ", Jan), Del("e"), Del(" f", Jan), From(0), To(0), Here(0), From(1), To(1), Here(1), Run(" "), "<w:r><w:br/></w:r>", "<w:r><w:tab/></w:r>", Run("h", "<w:rPr><w:vanish/></w:rPr>"), Ins("\U0001F600"),
+            "</w:p><w:p>", "</w:p><w:p><w:pPr><w:rPr><w:del w:author=\"Anna Nowak\"/></w:rPr></w:pPr>", "</w:p><w:p><w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr>", $"</w:p><w:tbl><w:tr><w:trPr><w:del {Anna}/></w:trPr><w:tc><w:p><w:r><w:t>gone</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p>",
+            "</w:p><w:tbl><w:tr><w:tc><w:p>", "</w:p></w:tc></w:tr></w:tbl><w:p>", "</w:p></w:tc><w:tc><w:p>", "</w:p></w:tc></w:tr><w:tr><w:tc><w:p>"];
+        for (var seed = 0; seed < 4_000; seed++)
+        {
+            var random = new Random(seed);
+            var (body, depth) = (new System.Text.StringBuilder("<w:p>"), 0);
+            for (var i = random.Next(2, 40); i > 0; i--)
+            {
+                var piece = pieces[random.Next(pieces.Length)];
+                if (piece == pieces[^4]) { if (depth == 3) continue; depth++; }
+                else if (piece == pieces[^3]) { if (depth == 0) continue; depth--; }
+                else if ((piece == pieces[^2] || piece == pieces[^1]) && depth == 0) continue;
+                body.Append(piece);
+            }
+            for (; depth > 0; depth--) body.Append(pieces[^3]);
+            Same(Read(Commented(body + "</w:p>", Comment(0, "x", Anna) + Comment(1, "y", Jan))));
+        }
+    }
+
+    [Fact]
+    public void Damage_anywhere_leaves_the_places_right()
+    {
+        var word = Par(Run("Rent ") + Del("10") + Ins("20") + From(0) + Run(" EUR") + To(0) + Here(0)) + "<w:tbl>" + Row(Cell(Par(Del("7"))) + Cell(P("8"))) + Row(Cell(P("c")), $"<w:del {Anna}/>") + "</w:tbl>";
+        var open = "<text:tracked-changes>" + string.Format(Region, "c1", "deletion", "<text:p>30 days</text:p>") + string.Format(Region, "c2", "insertion", "") + "</text:tracked-changes><text:p>Pay in <text:change text:change-id=\"c1\"/>"
+            + "<text:change-start text:change-id=\"c2\"/>60 days</text:p><text:p>or<office:annotation office:name=\"n1\"><text:p>Sure?</text:p></office:annotation> never<office:annotation-end office:name=\"n1\"/><text:change-end text:change-id=\"c2\"/>.</text:p>";
+        var rich = System.Text.Encoding.ASCII.GetBytes(Rich);
+        for (var seed = 0; seed < 3_000; seed++)
+        {
+            Try(Commented(Hurt(word, seed), Hurt(Comment(0, "x", Anna) + Comment(1, "y", Jan), seed + 1)));
+            Try(Odt(Hurt(open, seed)));
+            Try(Damage.Do(rich, seed));
+        }
+
+        static string Hurt(string xml, int seed) => System.Text.Encoding.Latin1.GetString(Damage.Do(System.Text.Encoding.Latin1.GetBytes(xml), seed)).Replace('\0', ' ');
+
+        static void Try(byte[] file)
+        {
+            if (Document.Read(file) is ReadResult.Done { Document: var document }) Same(document, true);
+        }
+    }
+
+    [Fact]
     public void Text_that_was_put_in_and_hidden_is_hidden()
     {
         var document = Read(Docx(Par($"<w:ins {Anna}>{Run("seen")}{Run("secret", "<w:rPr><w:vanish/></w:rPr>")}{Run(" too")}</w:ins>")));
@@ -280,14 +325,16 @@ public class ChangesTests
         Assert.Equal([("Sure?", "Jan Lis", true, "yes"), ("Here.", null, false, "")], document.Comments.Select(c => (c.Text, c.Author, c.IsResolved, document.TextOf(c))));
     }
 
+    private const string When = "132457118"; // 2026-05-04 10:30, packed
+
+    private const string Rich = @"{\rtf1\ansi{\*\revtbl {Unknown;}{Anna Nowak;}{Jan Lis;}}Pay in {\deleted\revauthdel1\revdttmdel" + When + @" 30}{\deleted\revauthdel1\revdttmdel" + When + @"  days}{\revised\revauth2\revdttm" + When + @" 60 days}."
+            + @"\par {\deleted\revauthdel1 gone\par also gone\par }next{\*\atrfstart 7} words{\*\atrfend 7}{\*\atnid AN}{\*\atnauthor Anna Nowak}\chatn{\*\annotation{\*\atnref 7}{\*\atndate " + When + @"}\pard\plain why?}{\mvf\mvauth2 off}{\mvt\mvauth2 on}\par"
+            + @"\trowd\cellx1000\cellx2000\intbl a\cell {\deleted\revauthdel1 b}\cell\row\pard end\par}";
+
     [Fact]
     public void Rich_text_keeps_authors_in_a_table()
     {
-        // 2026-05-04 10:30, packed
-        const int when = 30 | 10 << 6 | 4 << 11 | 5 << 16 | 126 << 20;
-        var document = Read(System.Text.Encoding.ASCII.GetBytes(@"{\rtf1\ansi{\*\revtbl {Unknown;}{Anna Nowak;}{Jan Lis;}}Pay in {\deleted\revauthdel1\revdttmdel" + when + @" 30}{\deleted\revauthdel1\revdttmdel" + when + @"  days}{\revised\revauth2\revdttm" + when + @" 60 days}."
-            + @"\par {\deleted\revauthdel1 gone\par also gone\par }next{\*\atrfstart 7} words{\*\atrfend 7}{\*\atnid AN}{\*\atnauthor Anna Nowak}\chatn{\*\annotation{\*\atnref 7}{\*\atndate " + when + @"}\pard\plain why?}{\mvf\mvauth2 off}{\mvt\mvauth2 on}\par"
-            + @"\trowd\cellx1000\cellx2000\intbl a\cell {\deleted\revauthdel1 b}\cell\row\pard end\par}"));
+        var document = Read(System.Text.Encoding.ASCII.GetBytes(Rich));
         Assert.Equal(["Pay in 60 days.", "next wordson", "", "end", "why?"], document.Blocks.Select(b => (b as TextBlock)?.Text ?? ""));
         Assert.Equal([(ChangeKind.Deleted, "30 days", 0, 7, null, null), (ChangeKind.Inserted, "60 days", 0, 7, null, null), (ChangeKind.Deleted, "gone\nalso gone", 1, 0, null, null), (ChangeKind.MovedFrom, "off", 1, 10, null, null),
             (ChangeKind.MovedTo, "on", 1, 10, null, null), (ChangeKind.Deleted, "b", 2, 0, 0, 1)], Seen(document));
