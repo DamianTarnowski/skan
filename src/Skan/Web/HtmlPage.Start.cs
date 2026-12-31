@@ -55,7 +55,7 @@ internal sealed partial class HtmlPage
             return;
         }
 
-        var element = new Element { Tag = tag, Look = parent.Look, Link = parent.Link, Muted = parent.Muted, Menu = parent.Menu, Name = tag == HtmlTag.Other ? Hash(token.Span) : 0 };
+        var element = new Element { Tag = tag, Look = parent.Look, Link = parent.Link, Muted = parent.Muted, Menu = parent.Menu, Name = tag == HtmlTag.Other ? Hash(token.Span) : 0, Math = Part(token.Span, tag, parent.Math) };
         var traits = HtmlTags.Traits(tag);
         var box = Look(token, ref element, parent.Look.Size);
         element.Block = traits.HasFlag(HtmlTraits.Block) || box.Block;
@@ -66,6 +66,7 @@ internal sealed partial class HtmlPage
             else if (reason != HiddenReason.SameColour && (_counts[(int)HtmlTag.Nav] > 0 || tag == HtmlTag.Ul && _counts[(int)HtmlTag.Li] > 0)) element.Menu = true;
             else element.Muted = reason;
         }
+        if (element.Math == MathPart.Note) element.Muted ??= HiddenReason.Marked;
         if (tag == HtmlTag.Body) element.Look.Invisible = false;
         var muted = element.Muted is not null && !_keep;
 
@@ -81,9 +82,10 @@ internal sealed partial class HtmlPage
             element.Note = _blocks.Count + 1;
         }
         if (!muted) Enter(token, tag, ref element, box);
+        if (!muted && element.Math != MathPart.None) StartPart(token, ref _open[_count - 1], ref element);
         _counts[(int)tag]++;
         _open[_count++] = element;
-        if (empty || drawing && token.SelfClosing) Pop();
+        if (empty || (drawing || element.Math != MathPart.None) && token.SelfClosing) Pop();
     }
 
     /// <summary>

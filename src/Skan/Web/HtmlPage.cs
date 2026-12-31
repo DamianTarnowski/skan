@@ -43,6 +43,10 @@ internal sealed partial class HtmlPage
         public string? Link;
         public bool Menu, Block, Dead, Leads;
         public int Note;
+        public MathPart Math;
+        public bool Stands, Over, Closes; // a part of a formula that needs brackets unless it is one word; one that is drawn over a letter; one that a bracket was opened for
+        public string? Between, After; // what stands between the parts of this one, and what closes it
+        public int Parts, From, Inner, Taken;
         public State Before;
     }
 
@@ -130,6 +134,15 @@ internal sealed partial class HtmlPage
             text = _decoded.AsSpan(0, HtmlEntities.Decode(text, _decoded));
         }
         ref var top = ref _open[_count - 1];
+        if (top.Math != MathPart.None)
+        {
+            // White space in formulas is for those who write them, and some signs are only heard.
+            if (top.Math != MathPart.Words) text = text.Trim(" \t\r\n\f\u2062\u2063\u2064");
+            if (text is "\u2061") text = " ";
+            if (text.IsEmpty) return;
+            if (top.Over && top.Muted is null) text = Over(text, ref top);
+            if (_index == _text.Length && char.IsLetterOrDigit(text[0]) && top.Muted is null) _text.Space(); // x^2 y, not x^2y
+        }
         var reason = top.Muted ?? top.Look.Hidden;
         if (top.Menu && reason is null && !((_counts[(int)HtmlTag.A] > 0 || _counts[(int)HtmlTag.Button] > 0) && text.Length <= LongestMenuEntry)) reason = HiddenReason.Marked;
         if (reason is { } why)
@@ -322,6 +335,7 @@ internal sealed partial class HtmlPage
         if (element.Dead) return;
         _counts[(int)element.Tag]--;
         if (element.Muted is not null && !_keep) return;
+        if (element.Math != MathPart.None) EndPart(element);
         switch (element.Tag)
         {
             case HtmlTag.Pre:

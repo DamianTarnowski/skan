@@ -274,6 +274,35 @@ public class HtmlTests
         Assert.Equal("SECRET", Assert.Single(document.Hidden).Text);
     }
 
+    [Theory]
+    [InlineData("<mfrac><mn>1</mn><mn>2</mn></mfrac>", "1/2")]
+    [InlineData("<mfrac>\n <mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow>\n <mrow><mi>c</mi><mo>+</mo><mi>d</mi></mrow>\n</mfrac>", "(a+b)/(c+d)")]
+    [InlineData("<msup><mi>x</mi><mrow><mn>2</mn></mrow></msup><mi>y</mi><mo>=</mo><msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>", "x^2 y=(a+b)^2")]
+    [InlineData("<munderover><mo>&sum;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover> <msub><mi>a</mi><mi>i</mi></msub>", "\u2211_(i=1)^n a_i")]
+    [InlineData("<msqrt><mi>a</mi><mo>+</mo><mn>1</mn></msqrt><mo>+</mo><msqrt><mn>2</mn></msqrt><mo>+</mo><mroot><mi>x</mi><mrow><mn>3</mn></mrow></mroot><mo>+</mo><mroot><mi>x</mi><mn>3</mn></mroot>", "\u221A(a+1)+\u221A2+x^(1/3)+x^(1/3)")]
+    [InlineData("<mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable>", "1, 2; 3, 4")]
+    [InlineData("<mtable><mtr><mtd><mi>x</mi></mtd><mtd><mo>=</mo><mn>1</mn></mtd><mtd></mtd><mtd/></mtr><mtr><mtd></mtd><mtd><mo>=</mo><mi>y</mi></mtd></mtr><mtr><mtd></mtd><mtd></mtd></mtr></mtable>", "x, =1; , =y")]
+    [InlineData("<mi>f</mi><mfenced><mi>x</mi><mi>y</mi></mfenced><mo>=</mo><mi>sin</mi><mo>&#x2061;</mo><mi>x</mi><mo>&InvisibleTimes;</mo><mi>y</mi><mspace width='1em'/><mtext>if </mtext><mi>x</mi>", "f(x, y)=sin xy if x")]
+    [InlineData("<mfenced open='&#x2016;' close='&#x2016;'><mi>v</mi></mfenced><mo>+</mo><msup><mfenced open='[' close=']' separators=''><mi>A</mi><mi>B</mi></mfenced><mn>2</mn></msup>", "\u2016v\u2016+([AB])^2")]
+    [InlineData("<mover><mrow><mi>x</mi></mrow><mo>&#xAF;</mo></mover><mo>=</mo><mover><mi>A</mi><mi>T</mi></mover><mo>+</mo><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>&#xAF;</mo></mover>", "x\u0304=A^T+(a+b)\u00AF")]
+    public void Formulas_are_written_as_people_type_them(string formula, string expected)
+    {
+        Assert.Equal($"So {expected} holds.", Read($"<p>So <math>{formula}</math> holds.</p>").ToText().Trim());
+        Assert.Equal($"**So {expected} holds.**", Markdown($"<p><b>So <math>{formula}</math> holds.</b></p>").Replace("\\", ""));
+    }
+
+    [Fact]
+    public void The_same_formula_in_another_language_is_not_read_twice()
+    {
+        var document = Read("<p>So <math><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding='application/x-tex'>\\frac{1}{2}</annotation></semantics></math> holds.</p>");
+        Assert.Equal("So 1/2 holds.", document.ToText().Trim());
+        Assert.Equal("\\frac{1}{2}", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void A_formula_left_open_does_not_swallow_the_page() =>
+        Assert.Equal("open 1\n\nnext **a** *b* c", Markdown("<p>open <math><mfrac><mn>1</mn> <p>next <b>a</b> <i>b</i> c</p>"));
+
     [Fact]
     public void Moving_what_tables_hold_is_paid_for()
     {

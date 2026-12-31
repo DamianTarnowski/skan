@@ -168,7 +168,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats has 11.6
 
 - Letters in pictures are not recognised, and tables that are pictures are not found.
 - Tables without lines whose cells hold several lines each may be cut wrongly, and so may tables with grey columns and lines under some of the cells only. Tables in a cell of another table become text of that cell.
-- Formulas in PDF come out as a row of letters. Equations of Word come out as text.
+- Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures. A paragraph that runs over the page is one block on the page where it starts; `Locate` and `Chunks` know the pages of its parts, the block does not say where it was cut.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
 - Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, and Office files with a password: refused with a sentence that says so. PDFs with a password are read when you give it.

@@ -16,8 +16,54 @@ internal sealed class InlineText
     public int Length => _length;
     public bool IsEmpty => _length == 0;
 
+    /// <summary>How many times the text was taken: places in it are good until the next time.</summary>
+    public int Taken { get; private set; }
+
     /// <summary>A space, unless there is one already or the text has not begun.</summary>
     public void Space() => _space = true;
+
+    public bool EndsWithLetter => _length > 0 && char.IsLetter(_text[_length - 1]);
+
+    /// <summary>What comes next stands right behind the text.</summary>
+    public void NoSpace() => _space = false;
+
+    /// <summary>Takes back what came after a place.</summary>
+    public void Cut(int length)
+    {
+        if (length >= _length) return;
+        (_length, _space) = (length, false);
+        while (_spans.Count > 0 && _spans[^1].Start >= length) _spans.RemoveAt(_spans.Count - 1);
+        if (_spans.Count > 0 && _spans[^1] is var last && last.Start + last.Length > length) _spans[^1] = last with { Length = length - last.Start };
+    }
+
+    /// <summary>Puts brackets around the text from a place on, unless it is one word or has them. Gives back how much text there was.</summary>
+    public int Bracket(int from)
+    {
+        while (from < _length && _text[from] == ' ') from++;
+        var length = _length - from;
+        int depth = 0, inside = 0;
+        var isWord = true;
+        for (var i = from; i < _length; i++)
+        {
+            var c = _text[i];
+            isWord &= char.IsLetterOrDigit(c) || c is '.' or ',' or '\'' or '∞';
+            if (c == '(') depth++; else if (c == ')') depth--;
+            if (depth > 0) inside++;
+        }
+        if (isWord || depth == 0 && _text[from] == '(' && inside == length - 1) return length;
+        Room(2);
+        _text.AsSpan(from, length).CopyTo(_text.AsSpan(from + 1));
+        _text[from] = '(';
+        _text[from + length + 1] = ')';
+        _length += 2;
+        for (var i = _spans.Count - 1; i >= 0 && _spans[i].Start + _spans[i].Length > from; i--)
+        {
+            var span = _spans[i];
+            var isLast = span.Start + span.Length == from + length;
+            _spans[i] = span.Start > from ? span with { Start = span.Start + 1, Length = span.Length + (isLast ? 1 : 0) } : span with { Length = span.Length + (isLast ? 2 : 1) };
+        }
+        return length;
+    }
 
     /// <summary>Ends the line. Two ends in a row are given back as true: people part paragraphs this way.</summary>
     public bool Line()
@@ -102,6 +148,7 @@ internal sealed class InlineText
         }
         var result = text.IsEmpty ? "" : text.ToString();
         (_length, _space) = (0, false);
+        Taken++;
         if (_text.Length > 1 << 16) _text = new char[256]; // one long text must not make the next million short ones expensive
         return (result, spans);
     }

@@ -6,6 +6,7 @@ First package.
 
 - PDF: the order of reading in columns, headings, lists, tables with and without lines, notes, page headers and footers, links, forms, tags, bookmarks, pictures, attached files, files with a password, damaged files.
 - Word, Excel and PowerPoint, the older `.doc` and `.xls`, OpenDocument texts, spreadsheets and presentations, RTF, EPUB.
+- Formulas of Word, web pages and books in one line, as people type them: `(a+b)/2`.
 - Mail as `.eml` and `.msg` with attachments and mails inside mails, HTML, CSV, Markdown, text.
 - Paragraphs, tables and words with their page and rectangle. Text that people would not see is set apart, with the reason.
 - Output as Markdown, text and JSON, and JSON back into a document.

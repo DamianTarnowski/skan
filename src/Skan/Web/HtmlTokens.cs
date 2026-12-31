@@ -5,7 +5,7 @@ namespace Skan.Web;
 internal enum HtmlAttribute : byte
 {
     Other, Align, Alt, AriaLevel, Background, Bgcolor, Charset, Class, Color, Colspan, Content, Height, Hidden, Href, HttpEquiv, Id, Lang, Media, Name, Open, Property, Rel, Role, Rowspan, Size, Src, Srcdoc, Start, Style, Text,
-    Type, Value, Width, EpubType, XlinkHref,
+    Type, Value, Width, Close, Separators, EpubType, XlinkHref,
 }
 
 internal enum HtmlToken : byte { End, Text, Open, Close }
@@ -227,7 +227,7 @@ internal sealed class HtmlTokens(string html, ReadContext context, bool xml = fa
         {
             "id" => HtmlAttribute.Id, "alt" => HtmlAttribute.Alt, "src" => HtmlAttribute.Src, "rel" => HtmlAttribute.Rel, "href" => HtmlAttribute.Href, "lang" => HtmlAttribute.Lang, "name" => HtmlAttribute.Name,
             "open" => HtmlAttribute.Open, "role" => HtmlAttribute.Role, "size" => HtmlAttribute.Size, "text" => HtmlAttribute.Text, "type" => HtmlAttribute.Type, "align" => HtmlAttribute.Align, "media" => HtmlAttribute.Media,
-            "class" => HtmlAttribute.Class, "color" => HtmlAttribute.Color, "start" => HtmlAttribute.Start, "style" => HtmlAttribute.Style, "value" => HtmlAttribute.Value, "width" => HtmlAttribute.Width,
+            "class" => HtmlAttribute.Class, "color" => HtmlAttribute.Color, "start" => HtmlAttribute.Start, "style" => HtmlAttribute.Style, "value" => HtmlAttribute.Value, "width" => HtmlAttribute.Width, "close" => HtmlAttribute.Close, "separators" => HtmlAttribute.Separators,
             "height" => HtmlAttribute.Height, "hidden" => HtmlAttribute.Hidden, "srcdoc" => HtmlAttribute.Srcdoc, "bgcolor" => HtmlAttribute.Bgcolor, "charset" => HtmlAttribute.Charset,
             "colspan" => HtmlAttribute.Colspan, "content" => HtmlAttribute.Content, "rowspan" => HtmlAttribute.Rowspan, "property" => HtmlAttribute.Property, "aria-level" => HtmlAttribute.AriaLevel,
             "background" => HtmlAttribute.Background, "http-equiv" => HtmlAttribute.HttpEquiv, "epub:type" => HtmlAttribute.EpubType, "xlink:href" => HtmlAttribute.XlinkHref,
