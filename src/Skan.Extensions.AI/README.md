@@ -25,6 +25,8 @@ DocumentTools.For(new Dictionary<string, Document> { ["contract.pdf"] = contract
 |---|---|
 | `read_document` | The text as Markdown, in parts, with marks where pages start. |
 | `find_quote` | Whether a sentence really stands in the document, and on which page. |
+| `search_document` | The passages of a long document in which the words of a question stand, each with its page and the address of its provision. |
+| `read_provision` | A provision of a law or a contract by its address ("art. 7 ust. 2 pkt 3", "§ 5", "Section 4.2(b)"), or the outline of all of them. |
 | `find_values` | Whether amounts, percentages and dates stand there, however they are printed, with the words around them. |
 | `read_tables` | The rows of a table as records with the names of their columns. |
 | `list_changes` | Tracked changes and comments: who, when, what. |
