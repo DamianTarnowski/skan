@@ -502,9 +502,19 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         context.Work(1 + mark.ActualText.Length / 16);
         var text = PdfText.Decode(mark.ActualText).Trim('\u200B', '\uFEFF', '\0');
         context.Characters(text.Length);
-        int characters = 0, drawn = 0;
-        foreach (var _ in text.EnumerateRunes()) characters++;
+        int characters = 0, silent = 0, drawn = 0;
+        foreach (var c in text.EnumerateRunes())
+        {
+            characters++;
+            if (IsSilent(c)) silent++;
+        }
         foreach (ref readonly var g in glyphs) drawn += g.Text.Length;
+        if (silent > 0 && characters != glyphs.Length)
+        {
+            // Nothing is drawn for them.
+            text = string.Concat(text.EnumerateRunes().Where(static c => !IsSilent(c)));
+            characters -= silent;
+        }
         if (characters > 4 * drawn + 16)
         {
             // A word or two may be written out where an abbreviation or a sign is drawn, but not a story.
@@ -526,7 +536,6 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             _page.Glyphs.RemoveRange(mark.From + kept, i - kept);
             return;
         }
-        if (text.EnumerateRunes().Any(IsSilent)) text = string.Concat(text.EnumerateRunes().Where(static r => !IsSilent(r)));
         var (first, last) = (glyphs[0], glyphs[^1]);
         _page.Glyphs.RemoveRange(mark.From, glyphs.Length);
         if (text.Length == 0) return;

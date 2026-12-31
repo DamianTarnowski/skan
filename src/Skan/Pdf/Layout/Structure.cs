@@ -142,8 +142,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 {
                     var isStart = line.Words.Count > 1 && line.Words[0] is { Script: TextStyle.Superscript, Text: var number } && (char.IsAsciiDigit(number[0]) || number[0] == '*');
                     if (isStart) start = line;
-                    // A second line may be as short as "p. 1." and must not be taken for the number of the page, which seldom stands so near and under the note's beginning.
-                    var goesOn = before is not null && Math.Abs(line.Size - before.Size) < 0.5 && line.Base - before.Base is > 0 and var step && step < 1.35 * line.Size && line.Left > start!.Left - 2 && line.Left < start.Left + 3 * line.Size;
+                    // A second line may be as short as "p. 1." and must not be taken for the number of the page, which is digits alone or stands elsewhere.
+                    var goesOn = before is not null && Math.Abs(line.Size - before.Size) < 0.5 && line.Base - before.Base is > 0 and var step && step < 1.35 * line.Size && Math.Abs(line.Left - start!.Left) < 5 * line.Size && line.Text.AsSpan().ContainsAnyExceptInRange('0', '9');
                     before = isStart || goesOn ? line : null;
                     if (before is not null) notes.Add(line);
                 }
@@ -293,7 +293,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var isShort = p.Right < right - 3 * _body;
         var isUnderTitle = p.Left > line.Left + 3 * _body; // the end of a sentence never stands in the middle
         if (Lists.Mark(line.Text, out _) > 0 || Lists.IsArticle(line.Text) && (isShort || isUnderTitle || Ends(p) || line.Words[0].IsBold && !p.Words[^1].IsBold || p.IsWhollyBold && !line.IsWhollyBold)) return true;
-        if (Lists.IsPart(line.Text) && line.Left > first + 3 * _body && (isShort || Ends(p))) return true; // "Chapter 4" in the middle, in the letters of the text
+        if (Lists.IsPart(line.Text) && line.Left > Math.Max(first, p.Left) + 3 * _body && (isShort || Ends(p))) return true; // "Chapter 4" in the middle, in the letters of the text
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.

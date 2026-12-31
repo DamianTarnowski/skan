@@ -243,7 +243,7 @@ internal sealed class PageLayout(ReadContext context)
             var (a, b) = (above[i], under[i]);
             if (Math.Abs(a.Left - b.Left) > 2 && Math.Abs(a.Right - b.Right) > 2 && Math.Abs(a.Left + a.Right - b.Left - b.Right) > 4) return false;
             if (!char.IsLetter(a.Text[0])) return false;
-            if (char.IsAsciiDigit(b.Text[0])) numbers++;
+            if (char.IsAsciiDigit(b.Text[0]) || b.Text.Length > 1 && char.IsAsciiDigit(b.Text[1]) && !char.IsLetter(b.Text[0])) numbers++; // "$5", "-5"
         }
         return numbers * 2 > above.Count;
     }

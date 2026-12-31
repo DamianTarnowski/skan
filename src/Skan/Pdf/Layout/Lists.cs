@@ -40,7 +40,7 @@ internal static class Lists
         while (at < text.Length && at - from < 14 && (char.IsAsciiLetterLower(text[at]) || char.IsAsciiDigit(text[at]) || text[at] is '[' or ']')) at++;
         if (at >= text.Length || text[at++] != '.') return false;
         // The number of a note may stand right behind the full stop: "Art. 210.⁸⁵⁾ ".
-        for (from = at; at < text.Length && at - from < 3 && char.IsAsciiDigit(text[at]);) at++;
+        for (from = at; at < text.Length && at - from < 4 && char.IsAsciiDigit(text[at]);) at++;
         if (at > from && (at >= text.Length || text[at++] != ')')) return false;
         return at < text.Length && text[at] == ' ';
     }

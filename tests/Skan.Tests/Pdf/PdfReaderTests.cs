@@ -586,6 +586,10 @@ public class PdfReaderTests
         var document = Strict.Read(OnePage(Lines(51, 700, 12, Prose) + At(51, 73, "11)", 6) + At(62, 70, "The changes were announced in the journal L 251 of 2016, p. 1, and in L 74 of 2017,", 9) + At(62, 59.5, "p. 1.", 9) + At(290, 30, "12")));
         Assert.EndsWith("L 74 of 2017, p. 1.", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.Footnote)).Text);
         Assert.Equal("12", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.PageFooter)).Text);
+        // The first line of the note further in, and the number of the page right under it.
+        document = Strict.Read(OnePage(Lines(51, 700, 12, Prose) + At(75, 63, "11)", 6) + At(86, 60, "The changes were announced in the journal L 251 of 2016, p. 1, and in L 74 of 2017,", 9) + At(51, 49.5, "p. 1.", 9) + At(51, 39, "12", 9)));
+        Assert.EndsWith("L 74 of 2017, p. 1.", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.Footnote)).Text);
+        Assert.Equal("12", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.PageFooter)).Text);
     }
 
     [Fact]
@@ -603,6 +607,7 @@ public class PdfReaderTests
         var table = Assert.Single(Strict.Read(OnePage(Row(730, "Code", "Net price 2026", "Net price 2024", "Net price 2025") + Row(710, "KLT", "42.50 PLN", "63.00 EUR", "71.20 USD"))).Blocks.OfType<Table>());
         Assert.Equal((2, 4), (table.RowCount, table.ColumnCount));
         Assert.Equal(["Code", "Net price 2026", "Net price 2024", "Net price 2025", "KLT", "42.50 PLN", "63.00 EUR", "71.20 USD"], table.Cells.Select(c => c.Text));
+        Assert.Single(Strict.Read(OnePage(Row(730, "Subtotal", "Discount", "Tax", "Total") + Row(710, "$100.00", "-$10.00", "$18.00", "$108.00"))).Blocks.OfType<Table>());
         // Names under names say nothing about titles and values.
         Assert.Empty(Strict.Read(OnePage(Row(730, "Anna Kowal", "Jan Nowak", "Ewa Lis", "Piotr Zima") + Row(710, "chair", "member", "member", "secretary"))).Blocks.OfType<Table>());
     }
@@ -613,6 +618,7 @@ public class PdfReaderTests
         // InDesign writes U+0007 where the lines below are to begin.
         string Said(string text, string drawn, double x) => $"/Span<</ActualText<{text}>>> BDC " + At(x, 700, drawn) + "EMC ";
         Assert.Equal("a) The office", Strict.Read(OnePage(At(72, 700, "a) ") + Said("0754", "xT", 84) + At(84 + Width("xT", 10), 700, "he office"))).ToText().Trim());
+        Assert.Equal("a) The office", Strict.Read(OnePage(At(72, 700, "a) ") + Said("0754686520", "The ", 84) + At(84 + Width("The ", 10), 700, "office"))).ToText().Trim());
         Assert.Equal("a) The office", Strict.Read(OnePage(At(72, 700, "a) ") + Said("075468", "T", 84) + At(84 + Width("T", 10), 700, "e office"))).ToText().Trim());
     }
 
