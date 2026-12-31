@@ -267,13 +267,13 @@ public class ProvisionTests
     public void Chunks_say_which_provisions_they_hold()
     {
         static int Words(string text) => text.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Length;
-        static string Many(int count) => "Nie " + string.Join(' ', Enumerable.Repeat("słowo", count - 1)) + ".";
+        static string Many(int count) => "Słowo nie " + string.Join(' ', Enumerable.Repeat("słowo", count - 2)) + ".";
         var document = Lines($"Art. 1. {Many(12)}\nArt. 2. {Many(18)}\nArt. 3. 1. {Many(20)}\n[2.] {Many(25)}\n[3.] {Many(20)}\nArt. 4. {Many(5)}");
         var options = new ChunkOptions { MaxTokens = 40, MinTokens = 5, CountTokens = Words };
         var chunks = document.Chunks(options);
         Assert.Equal([("art. 1", "art. 2"), ("art. 3 ust. 1", "art. 3 ust. 1"), ("art. 3 ust. 2", "art. 3 ust. 2"), ("art. 3 ust. 3", "art. 4")], chunks.Select(c => (c.Address, c.LastAddress)));
         var told = document.Chunks(options with { IncludeAddress = true });
-        Assert.Contains(told, c => c.Text.StartsWith("art. 3 ust. 2\n\n2. Nie słowo"));
+        Assert.Contains(told, c => c.Text.StartsWith("art. 3 ust. 2\n\n2. Słowo nie"));
         Assert.All(told, c => Assert.StartsWith(c.Address!, c.Text));
         Assert.All(told, c => Assert.InRange(c.Tokens, 1, 40));
         Assert.All(told, c => Assert.True(c.Repeated > 0));
@@ -326,13 +326,17 @@ public class ProvisionTests
         var memory = GC.GetAllocatedBytesForCurrentThread();
         var document = Doc(Slow(kind, 300_000));
         var tree = document.Provisions();
+        var deepest = 0;
+        var isRight = true;
         foreach (var unit in tree.All)
         {
             var depth = 0;
             for (var above = unit; above is not null; above = above.Parent) depth++;
-            Assert.InRange(depth, 1, 20);
-            Assert.True(unit.LastBlock > unit.FirstBlock || unit.LastBlock == unit.FirstBlock && unit.End >= unit.Start, unit.Address);
+            deepest = Math.Max(deepest, depth);
+            isRight &= unit.LastBlock > unit.FirstBlock || unit.LastBlock == unit.FirstBlock && unit.End >= unit.Start;
         }
+        Assert.InRange(deepest, 0, 20);
+        Assert.True(isRight);
         Assert.True(tree.Find("art. 1").Count <= tree.Count);
         Assert.NotEmpty(tree.ToJson());
         Assert.True(clock.Elapsed < Patience.Seconds(12), $"{kind}: {clock.Elapsed}");
@@ -356,17 +360,17 @@ public class ProvisionTests
         {
             "points" => [.. Start(), .. Enumerable.Range(1, 10 * many / 3).Select(i => new ListItem("x;") { Marker = i + ")" })],
             "restarts" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new ListItem(i % 2 == 0 ? "x:" : "y") { Marker = i % 3 == 0 ? "1." : i % 3 == 1 ? "1)" : "a)" })],
-            "articles" => [.. Enumerable.Range(1, many).Select(i => new Paragraph($"Art. {i}. x"))],
-            "same" => [.. Enumerable.Range(1, many).Select(_ => new Paragraph("Art. 1. x"))],
+            "articles" => [.. Enumerable.Range(1, many).Select(i => new Paragraph($"Art. {i}. X."))],
+            "same" => [.. Enumerable.Range(1, many).Select(_ => new Paragraph("Art. 1. X."))],
             "nested" => [.. Start(), .. Enumerable.Range(0, many / 3).Select(i => new ListItem("x:") { Marker = (i % 4) switch { 0 => "1.", 1 => "1)", 2 => "a)", _ => "(1)" } })],
             "dotted" => [new Paragraph(string.Join('.', Enumerable.Repeat("1", 1_000_000)) + " x"), .. Enumerable.Range(1, many).Select(i => new Paragraph($"1.{i}. The tenant shall pay the rent and the landlord shall take it."))],
             "long" => [.. Start(), new Paragraph(new string('1', 5_000_000)), new Paragraph("Art. " + new string('I', 5_000_000)), new Paragraph(new string(' ', 5_000_000) + "Art. 3. x")],
             "quotes" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph("„Art. 5. „§ 1. x:"))],
             "inside" => [.. Start(), new Paragraph(string.Concat(Enumerable.Range(1, many).Select(i => $"x; {i})1) ")))],
             "brackets" => [.. Start(), new Paragraph(string.Concat(Enumerable.Repeat(": „", 1_000_000))), new Paragraph(new string('„', 3_000_000)), new Paragraph(string.Concat(Enumerable.Repeat(")1)", 1_000_000)))],
-            "contents" => [.. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? "Spis treści" : $"Art. {i}. x"))],
+            "contents" => [.. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? "Spis treści" : $"Art. {i}. X."))],
             "annexes" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? $"Załącznik nr {i}" : "x"))],
-            "chapters" => [.. Start(), .. Enumerable.Range(0, many).SelectMany(i => (Block[])[new Heading($"Rozdział {i}", 1), new Paragraph($"Art. {i + 3}. x")])],
+            "chapters" => [.. Start(), .. Enumerable.Range(0, many).SelectMany(i => (Block[])[new Heading($"Rozdział {i}", 1), new Paragraph($"Art. {i + 3}. X.")])],
             _ => [.. Start(), new Paragraph(new string('x', many) + string.Concat(Enumerable.Repeat(": „", 1000))) { Spans = [.. Enumerable.Range(0, many).Select(i => new TextSpan(i, 1, i % 2 == 0 ? TextStyle.Superscript : TextStyle.Bold))] }],
         };
     }
