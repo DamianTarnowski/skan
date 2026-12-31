@@ -48,7 +48,11 @@ internal sealed class XlsxReader
                 if (xml.Name == "workbookPr") _since1904 = xml.Is("date1904");
                 else if (xml.Name == "sheets")
                     for (var inner = xml.Enter(); xml.Next(inner);)
-                        if (xml.Name == "sheet") sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
+                        if (xml.Name == "sheet")
+                        {
+                            _context.Held(100);
+                            sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
+                        }
         }
         _context.Pages(sheets.Count);
         using (var xml = _package.Xml(PathOf("styles"))) _styles = XlsxStyles.Read(xml, _context);
@@ -238,9 +242,16 @@ internal sealed class XlsxReader
                                 if (SheetCells.Area(xml["ref"]) is { } area && xml.Prefixed("id") is { } id && relations.TryGetValue(id, out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
                             break;
                         case "headerFooter":
+                            // Those of the first page and of even ones are only printed when the sheet says so, and often say the same.
+                            bool first = xml.Is("differentFirst"), even = xml.Is("differentOddEven");
                             for (var inner = xml.Enter(); xml.Next(inner);)
-                                if (xml.Name is "oddHeader" or "oddFooter" && xml.Value() is { } code && SheetCells.Printed(code) is { Length: > 0 } text)
-                                    around.Add(new Paragraph(text) { Page = number, Role = xml.Name == "oddHeader" ? BlockRole.PageHeader : BlockRole.PageFooter });
+                            {
+                                var name = xml.Name;
+                                if (!(name is "oddHeader" or "oddFooter" || first && name is "firstHeader" or "firstFooter" || even && name is "evenHeader" or "evenFooter")) continue;
+                                if (xml.Value() is not { } code || SheetCells.Printed(code) is not { Length: > 0 } text) continue;
+                                var role = name.EndsWith("Header", StringComparison.Ordinal) ? BlockRole.PageHeader : BlockRole.PageFooter;
+                                if (around.Count < 6 && !around.Exists(b => b.Role == role && ((Paragraph)b).Text == text)) around.Add(new Paragraph(text) { Page = number, Role = role });
+                            }
                             break;
                     }
             }
@@ -282,8 +293,14 @@ internal sealed class XlsxReader
                     if (xml.Name != "c") continue;
                     var (reference, style, type) = xml.Three("r", "s", "t");
                     var (ownRow, ownColumn) = reference is null ? default : SheetCells.Place(reference);
-                    column = ownColumn > 0 ? ownColumn : column + 1;
-                    if (column > SheetCells.LastColumn) continue;
+                    // An address outside of every sheet must not put its text into the cell beside the last one.
+                    var isOutside = ownColumn == 0 && reference is not null && reference.AsSpan().TrimStart('$') is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ..];
+                    if (!isOutside) column = ownColumn > 0 ? ownColumn : column + 1;
+                    if (isOutside || column > SheetCells.LastColumn)
+                    {
+                        _context.Warn(WarningKind.LeftOut, "Cells to the right of the last column that a sheet can have were left out.", number);
+                        continue;
+                    }
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
                     Cell(xml, ownRow > 0 ? ownRow : row, column, style, type);
                 }
@@ -313,7 +330,7 @@ internal sealed class XlsxReader
                                 else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                                 break;
                             case "str" or "inlineStr" or "e":
-                                text = written.ToString();
+                                text = written.Trim().ToString(); // as those that are shared
                                 if (text.Contains("_x", StringComparison.Ordinal)) text = Unescaped(text);
                                 break;
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
@@ -342,7 +359,7 @@ internal sealed class XlsxReader
                 // Functions newer than the format are written with a mark that Excel does not show.
                 if (formula.Contains("_xl", StringComparison.Ordinal)) formula = formula.Replace("_xlfn.", "").Replace("_xlws.", "").Replace("_xlpm.", "");
                 _context.Characters(formula.Length);
-                if (type == "shared" && group is not null) _shared.TryAdd(group, (formula, row, column));
+                if (type == "shared" && group is not null) _shared[group] = (formula, row, column); // some programs use a number again further down
             }
             else if (type == "shared" && group is not null && _shared.TryGetValue(group, out var first))
             {

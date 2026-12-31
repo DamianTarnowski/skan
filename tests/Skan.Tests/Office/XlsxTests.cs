@@ -164,5 +164,30 @@ public class XlsxTests
     [InlineData("0;-0;\"none\"", 0, "none")]
     [InlineData("\"Q\"0", 3, "Q3")]
     [InlineData("0,,\"M\"", 12000000, "12M")]
+    // The last day of the calendar, which contracts without an end have, and the first ones, when Excel counts a 29 February that never was.
+    [InlineData("yyyy-mm-dd", 2958465, "9999-12-31")]
+    [InlineData("yyyy-mm-dd hh:mm", 2958465.999, "9999-12-31 23:58")]
+    [InlineData("yyyy-mm-dd", 2958466, "2958466")]
+    [InlineData("ddd d mmm yyyy", 1, "Sun 1 Jan 1900")]
+    [InlineData("ddd yyyy-mm-dd", 59, "Tue 1900-02-28")]
+    [InlineData("ddd yyyy-mm-dd", 60, "Wed 1900-02-29")]
+    [InlineData("ddd yyyy-mm-dd", 61, "Thu 1900-03-01")]
+    [InlineData("yyyy-mm-dd", 45417.999999, "2024-05-05")]
+    [InlineData("yyyy-mm-dd", 45417.99999999999, "2024-05-06")]
+    [InlineData("h:mm:ss", 0.9999999, "0:00:00")]
+    // Fractions: without a place for whole numbers, with something around them, and larger than eleven digits.
+    [InlineData("?/?", 1.5, "3/2")]
+    [InlineData("?/?", 0, "0/1")]
+    [InlineData("0/10", 0.5, "5/10")]
+    [InlineData("# ?/?\" cal\"", 2.25, "2 1/4 cal")]
+    [InlineData("\"ca. \"# ?/8\\\"", -1.5, "-ca. 1 4/8\"")]
+    [InlineData("# ?/?", 123456789012, "123456789012")]
+    // Digits after the fifteenth are zeros, and a mantissa that is rounded up to ten becomes one.
+    [InlineData("0", 1.23456789012345678e29, "123456789012346000000000000000")]
+    [InlineData("0.0%", 1.23456789012345678e27, "123456789012346000000000000000.0%")]
+    [InlineData("0.00E+00", 9.995, "1.00E+01")]
+    [InlineData("#.##", 1, "1.")]
+    [InlineData("0.", 12, "12.")]
+    [InlineData("#.##", 0.5, ".5")]
     public void Numbers_look_as_their_format_says(string code, double value, string text) => Assert.Equal(text, new Skan.Office.NumberFormat(code).Text(value, false));
 }

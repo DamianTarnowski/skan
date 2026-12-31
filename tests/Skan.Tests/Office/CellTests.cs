@@ -65,6 +65,41 @@ public class CellTests
     public void Addresses_in_a_shared_formula_move_and_names_do_not(string formula, int rows, int columns, string moved) => Assert.Equal(moved, Skan.Office.XlsxFormula.Move(formula, rows, columns));
 
     [Fact]
+    public void A_date_without_a_year_is_not_filled_up_from_today() =>
+        Assert.Equal(["2025-03-15", "03-15", "12:30", "1.5"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c t=\"d\"><v>2025-03-15</v></c><c t=\"d\"><v>03-15</v></c><c t=\"d\" s=\"1\"><v>12:30</v></c><c t=\"d\"><v>1.5</v></c></row></sheetData>"],
+            ("xl/styles.xml", "<styleSheet><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"20\"/></cellXfs></styleSheet>")))));
+
+    [Fact]
+    public void A_cell_outside_of_every_sheet_does_not_move_beside_the_last_one()
+    {
+        var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"ZZZ1\"><v>2</v></c><c r=\"C1\"><v>3</v></c><c><v>4</v></c><c r=\"$E$1\"><v>5</v></c></row></sheetData>"]));
+        Assert.Equal([("A1", "1"), ("C1", "3"), ("D1", "4"), ("E1", "5")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
+    [Fact]
+    public void The_number_of_a_shared_formula_may_be_used_again()
+    {
+        string Shared(string address, string formula) => $"<c r=\"{address}\"><f t=\"shared\" si=\"0\"{(formula.Length > 0 ? $" ref=\"{address}:Z9\"" : "")}>{formula}</f><v>1</v></c>";
+        var file = Xlsx([$"<sheetData><row r=\"1\">{Shared("C1", "A1+1")}</row><row r=\"2\">{Shared("C2", "")}</row><row r=\"3\">{Shared("C3", "B3*2")}</row><row r=\"4\">{Shared("C4", "")}</row></sheetData>"]);
+        Assert.Equal(["=A1+1", "=A2+1", "=B3*2", "=B4*2"], Read(file).Blocks.OfType<Table>().Single().Cells.Select(c => c.Formula));
+    }
+
+    [Fact]
+    public void Headers_of_the_first_page_and_of_even_ones_are_read_when_they_are_printed()
+    {
+        string[] Printed(string attributes) => [.. Read(Xlsx([Cells(("A1", 1.0)) + $"<headerFooter {attributes}><oddHeader>&amp;CReport</oddHeader><oddFooter>&amp;P</oddFooter><evenHeader>Report</evenHeader><evenFooter>even</evenFooter><firstHeader>&amp;LSecret &amp;8draft</firstHeader></headerFooter>"]))
+            .Blocks.OfType<Paragraph>().Select(p => p.Role + " " + p.Text)];
+        Assert.Equal(["PageHeader Report"], Printed(""));
+        Assert.Equal(["PageHeader Report", "PageHeader Secret draft"], Printed("differentFirst=\"1\""));
+        Assert.Equal(["PageHeader Report", "PageFooter even"], Printed("differentOddEven=\"1\""));
+    }
+
+    [Fact]
+    public void Spaces_make_no_cell() =>
+        Assert.Equal(["x"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c t=\"str\"><v> </v></c><c t=\"inlineStr\"><is><t xml:space=\"preserve\">  </t></is></c><c t=\"str\"><v> x </v></c></row></sheetData>"]))));
+
+    [Fact]
     public void Signs_written_as_numbers_are_read_in_one_go()
     {
         Assert.Equal(["a\nb_x000D_c_xZZZZ_d_x"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings("a_x000A_b_x005F_x000D_c_xZZZZ_d_x"))))));
