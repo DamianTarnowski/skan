@@ -19,11 +19,12 @@ TOOL = ("DotnetToolSettings.xml", "Skan.dll", "Skan.pdb", "Skan.xml", "Skan.Tool
 WANTED = {
     "Skan": COMMON | {f"lib/{net}/Skan.{kind}" for net in NETS for kind in ("dll", "xml")},
     "Skan.DataIngestion": COMMON | {f"lib/{net}/Skan.DataIngestion.{kind}" for net in NETS for kind in ("dll", "xml")},
+    "Skan.Extensions.AI": COMMON | {f"lib/{net}/Skan.Extensions.AI.{kind}" for net in NETS for kind in ("dll", "xml")},
     "Skan.Tool": COMMON | {".mcp/server.json"} | {f"tools/{net}/any/{file}" for net in NETS for file in TOOL},
 }
 # What each may depend on. Skan itself depends on nothing, and the tool carries what it needs.
-DEPENDENCIES = {"Skan": set(), "Skan.DataIngestion": {"Skan", "Microsoft.Extensions.DataIngestion.Abstractions"}, "Skan.Tool": set()}
-READMES = {"Skan": "README.md", "Skan.DataIngestion": "src/Skan.DataIngestion/README.md", "Skan.Tool": "src/Skan.Tool/README.md"}
+DEPENDENCIES = {"Skan": set(), "Skan.DataIngestion": {"Skan", "Microsoft.Extensions.DataIngestion.Abstractions"}, "Skan.Extensions.AI": {"Skan", "Microsoft.Extensions.AI.Abstractions"}, "Skan.Tool": set()}
+READMES = {"Skan": "README.md", "Skan.DataIngestion": "src/Skan.DataIngestion/README.md", "Skan.Extensions.AI": "src/Skan.Extensions.AI/README.md", "Skan.Tool": "src/Skan.Tool/README.md"}
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "icon.png": "src/Skan/icon.png", ".mcp/server.json": "src/Skan.Tool/.mcp/server.json"}
 LARGEST = 3_000_000  # bytes; more means that something came in by mistake
 

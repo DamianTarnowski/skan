@@ -14,7 +14,7 @@ internal static class ReadCommand
             FirstPage = arguments.FirstPage,
             LastPage = arguments.LastPage,
             Password = arguments.PasswordGiven,
-            Words = arguments.Shape is Shape.Json or Shape.Matches or Shape.Chunks,
+            Words = arguments.Shape is Shape.Json or Shape.Matches or Shape.Values or Shape.Chunks,
         };
         try
         {
@@ -45,7 +45,7 @@ internal static class ReadCommand
 
     private static int Write(Document document, Arguments arguments, Output output)
     {
-        var markdown = new MarkdownOptions { PageMarkers = arguments.PageMarkers, MailMarkers = arguments.MailMarkers, QuotedMails = !arguments.NoQuoted, Signatures = !arguments.NoSignatures };
+        var markdown = new MarkdownOptions { PageMarkers = arguments.PageMarkers, MailMarkers = arguments.MailMarkers, QuotedMails = !arguments.NoQuoted, Signatures = !arguments.NoSignatures, Changes = arguments.Changes };
         switch (arguments.Shape)
         {
             case Shape.Text: output.Write(document.ToText(quotedMails: !arguments.NoQuoted, signatures: !arguments.NoSignatures)); break;
@@ -64,6 +64,19 @@ internal static class ReadCommand
                 output.Say(document.Hidden.Count > 0 && new Document { Format = document.Format, Blocks = [.. document.Hidden.Select(h => new Paragraph(h.Text))] }.Locate(arguments.Quote!, new() { IgnoreCase = arguments.IgnoreCase }).Count > 0
                     ? "The quotation is only in text that people would not see. See --hidden." : "The quotation is not in the document.");
                 return Commands.NotFound;
+            case Shape.Values:
+                if (Checks.Find(document, arguments.Quote!) is not { } places)
+                {
+                    output.Say(Checks.HowToWrite);
+                    return Commands.WrongUse;
+                }
+                foreach (var place in places) output.Write(arguments.AsJson ? Json.Line(w => Json.Write(w, place)) + "\n" : Described(place));
+                if (places.Count > 0) break;
+                output.Say("The value is not in the document.");
+                return Commands.NotFound;
+            case Shape.Records:
+                foreach (var (index, table) in document.Blocks.OfType<Table>().Index()) output.Write(Json.Line(w => Checks.Rows(w, document, table, index + 1)) + "\n");
+                break;
             default: output.Write(document.ToMarkdown(markdown)); break;
         }
         return Commands.Good;

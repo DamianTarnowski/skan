@@ -2,7 +2,7 @@
 
 > A .NET 10+ library in plain C#, without dependencies, that reads documents from strangers (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail, text) and gives back text with its structure and its place on the page, for programs and language models. A bad file is an answer and not an exception. Apache-2.0.
 
-Packages: `Skan` (the library), `Skan.Tool` (command `skan` and an MCP server, `skan mcp`), `Skan.DataIngestion` (reader for Microsoft.Extensions.DataIngestion).
+Packages: `Skan` (the library), `Skan.Tool` (command `skan` and an MCP server, `skan mcp`), `Skan.DataIngestion` (reader for Microsoft.Extensions.DataIngestion), `Skan.Extensions.AI` (`DocumentTools.For(document)`: tools for a model with Microsoft.Extensions.AI to read, cite, check values, read tables and see tracked changes).
 
 The main calls: `Document.ReadFileAsync(path)`, `Document.ReadAsync(stream)` and `Document.Read(bytes)` give `ReadResult.Done` with a `Document` or `ReadResult.Rejected` with a reason. A `Document` has `ToMarkdown()`, `ToText()`, `ToJson()`, `Chunks()` for search indexes and `Locate(quote)`, which finds a quotation with its page and rectangles. `LocateNumber(decimal)` and `LocateDate(DateOnly)` do the same for a value, however it is printed. A `Table` has `Values(document.FindDecimalMark())`, a `decimal?` for each cell, `Records(...)`, its rows with the names of the columns, and `ToRecordsJson(...)`. Skan does no OCR: `page.NeedsOcr` tells which pages are only a scan, and `PdfPages.Take(bytes, pages)` (or `skan file.pdf --take 2,5-7 -o new.pdf`) makes a small PDF of them. The MCP server shows such pages to a model that can see with its tool `view_scanned_pages`.
 

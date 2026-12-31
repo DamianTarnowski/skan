@@ -153,6 +153,9 @@ skan report.pdf --pages 1-5              Markdown of some pages
 skan report.pdf --json                   everything, with places
 skan report.pdf --chunks --max-tokens 400
 skan report.pdf --find "net income"      page and rectangles; ends with 1 when it is not there
+skan invoice.pdf --find-value 1234.5     the same for a number or a date (2026-12-31), however it is printed
+skan report.xlsx --records               tables as records with the names of their columns, one JSON object a table
+skan contract.docx --changes             Markdown with tracked changes and comments at their places
 skan report.pdf --hidden                 text people would not see
 skan mail.eml --attachments saved        saves the files inside
 skan mail.eml --no-quoted --no-signatures  only what the sender wrote now, and what is forwarded
@@ -161,4 +164,6 @@ skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never write
 
 ## MCP server
 
-`skan mcp --root <folder>` has `read_document`, `find_quote`, `list_attachments`, `document_info` and `view_scanned_pages`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.
+`skan mcp --root <folder>` has `read_document`, `find_quote`, `find_values`, `read_tables`, `list_changes`, `list_attachments`, `document_info` and `view_scanned_pages`. Before you state amounts or dates from a document, check them all with one call of `find_values`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.
+
+The package `Skan.Extensions.AI` has the same tools for a program with Microsoft.Extensions.AI: `DocumentTools.For(document)` gives `AIFunction`s for `ChatOptions.Tools`, without paths and without files.

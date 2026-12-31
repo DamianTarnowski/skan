@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Skan.Tests.Office;
 using Skan.Tool;
 
 namespace Skan.Tests.Ai;
@@ -33,6 +34,24 @@ public class ToolTests
         var written = File.ReadAllBytes(Path.Combine(folder.Path, "out.md"));
         Assert.Equal((byte)'D', written[0]); // no byte order mark
         Assert.Contains("Trzecia", Encoding.UTF8.GetString(written));
+    }
+
+    [Fact]
+    public async Task Values_records_and_changes()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Add("a.html", "<p>Czynsz 1 234,50 zł od 5 maja 2026.</p><table><tr><th>Pozycja</th><th>2026</th></tr><tr><td>Media</td><td>980,10</td></tr></table>"u8.ToArray());
+        var found = await ToolProcess.RunAsync(folder.Path, null, "a.html", "--find-value", "1234.5");
+        Assert.Equal((0, "exact: 1 234,50\n"), (found.Code, found.Output));
+        Assert.Equal(0, (await ToolProcess.RunAsync(folder.Path, null, "a.html", "--find-value=2026-05-05", "--json")).Code);
+        Assert.Equal(1, (await ToolProcess.RunAsync(folder.Path, null, "a.html", "--find-value", "-1234.5")).Code);
+        var wrong = await ToolProcess.RunAsync(folder.Path, null, "a.html", "--find-value", "1 234,50");
+        Assert.Equal(2, wrong.Code);
+        Assert.Contains("with a point", wrong.Error);
+        Assert.Equal("""{"table":1,"rows":[{"Pozycja":"Media","2026":980.10}]}""" + "\n", (await ToolProcess.RunAsync(folder.Path, null, "a.html", "--records")).Output);
+        folder.Add("b.docx", OfficeFiles.Docx("<w:p><w:r><w:t>Tak</w:t></w:r><w:ins w:id=\"1\" w:author=\"Anna Nowak\"><w:r><w:t>, zgoda</w:t></w:r></w:ins></w:p>"));
+        Assert.Equal("Tak<ins author=\"Anna Nowak\">, zgoda</ins>\n", (await ToolProcess.RunAsync(folder.Path, null, "b.docx", "--changes")).Output);
+        Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "b.docx", "--changes", "--text")).Code);
     }
 
     [Fact]

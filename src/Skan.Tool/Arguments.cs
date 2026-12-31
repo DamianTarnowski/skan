@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Skan.Tool;
 
 /// <summary>What to write.</summary>
-internal enum Shape { Markdown, Text, Json, Chunks, Hidden, Matches }
+internal enum Shape { Markdown, Text, Json, Chunks, Hidden, Matches, Values, Records }
 
 /// <summary>The command line, understood.</summary>
 internal sealed record Arguments
@@ -17,6 +17,7 @@ internal sealed record Arguments
     public string? AttachmentsTo { get; private init; }
     public string? Quote { get; private init; }
     public bool IgnoreCase { get; private init; }
+    public bool Changes { get; private init; }
     public int MaxTokens { get; private init; } = 512;
     public int Overlap { get; private init; }
     public bool PageMarkers { get; private init; }
@@ -47,14 +48,17 @@ internal sealed record Arguments
 
         What to write
           --text                 plain text
-          --json                 the whole document with its structure and places; with --find, the places found
+          --json                 the whole document with its structure and places; with --find and --find-value, the places found
           --chunks               pieces for a search index, one JSON object in a line
           --find "<quotation>"   where a quotation stands: page, and rectangles in points from its top left corner
+          --find-value <value>   where a number (1234.56, however it is printed) or a date (2026-12-31) stands
+          --records              the rows of the tables with the names of their columns, one JSON object for each table
           --hidden               text in the file that people would not see
 
         How
           --pages 1-5            only these pages, slides or sheets (3, 3-7, 3-)
           --password <password>  for an encrypted file; or set SKAN_PASSWORD, which other users of the machine cannot see
+          --changes              with Markdown: tracked changes and comments at their places, with who and when
           --page-markers         with Markdown and --chunks: a comment where each page starts
           --mail-markers         with Markdown: a comment where quoted or forwarded mails, a signature and new text start in a mail; with --chunks: on top of each that is not new text
           --no-quoted            with Markdown, --text and --chunks: without older mails that a mail quotes; forwarded ones stay
@@ -67,7 +71,7 @@ internal sealed record Arguments
           --help, --version
 
         The output is UTF-8. Warnings go to the standard error.
-        It ends with 0 when the document was read, 1 when --find found nothing, 2 when the command was wrong or a file could not be opened, 3 when the document was refused.
+        It ends with 0 when the document was read, 1 when --find or --find-value found nothing, 2 when the command was wrong or a file could not be opened, 3 when the document was refused.
 
         """;
 
@@ -88,7 +92,7 @@ internal sealed record Arguments
             }
             string? value = null;
             if (name.StartsWith("--", StringComparison.Ordinal) && name.IndexOf('=') is var sign and > 0) (name, value) = (name[..sign], name[(sign + 1)..]);
-            if (name is "--pages" or "--password" or "--find" or "--max-tokens" or "--overlap" or "--attachments" or "--take" or "--output" or "-o")
+            if (name is "--pages" or "--password" or "--find" or "--find-value" or "--max-tokens" or "--overlap" or "--attachments" or "--take" or "--output" or "-o")
             {
                 if (value is null && ++i < args.Length) value = args[i];
                 if (string.IsNullOrEmpty(value)) return Wrong($"{name} needs a value.");
@@ -103,7 +107,10 @@ internal sealed record Arguments
                 case "--chunks" when shape is null: shape = Shape.Chunks; break;
                 case "--hidden" when shape is null: shape = Shape.Hidden; break;
                 case "--find" when shape is null: (shape, made) = (Shape.Matches, made with { Quote = value }); break;
-                case "--text" or "--chunks" or "--hidden" or "--find": return Wrong("Choose one of --text, --chunks, --find and --hidden.");
+                case "--find-value" when shape is null: (shape, made) = (Shape.Values, made with { Quote = value }); break;
+                case "--records" when shape is null: shape = Shape.Records; break;
+                case "--text" or "--chunks" or "--hidden" or "--find" or "--find-value" or "--records": return Wrong("Choose one of --text, --chunks, --records, --find, --find-value and --hidden.");
+                case "--changes": made = made with { Changes = true }; break;
                 case "--json": made = made with { AsJson = true }; break;
                 case "--ignore-case": made = made with { IgnoreCase = true }; break;
                 case "--page-markers": made = made with { PageMarkers = true }; break;
@@ -133,6 +140,7 @@ internal sealed record Arguments
             return Wrong("--take makes a PDF and does not read the text. It goes only with --password and --output.");
         if (made.Overlap > made.MaxTokens / 2) return Wrong("--overlap can be at most half of --max-tokens.");
         if (made.AsJson && shape is Shape.Text) return Wrong("Choose one of --text and --json.");
+        if (made.Changes && (shape is not null || made.AsJson)) return Wrong("--changes goes with Markdown. With --json the changes are there anyway.");
         return made with { Shape = shape ?? (made.AsJson ? Shape.Json : Shape.Markdown) };
     }
 

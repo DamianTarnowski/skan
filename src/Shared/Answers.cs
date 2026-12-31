@@ -270,8 +270,8 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     {
         if (values.Number("table") is not { } number) return ToolResult.Of(to => Checks.Tables(to, document, values.Number("first_page") ?? 1, values.Number("last_page") ?? int.MaxValue, values.Number("table_from") ?? 1));
         var count = document.Blocks.OfType<Table>().Count();
-        return number > count ? ToolResult.Problem(count == 0 ? "No table was found in this document." : $"There is no table {number}: the document has {count}.")
-            : ToolResult.Of(to => Checks.Rows(to, document, number, values.Number("first_row") ?? 1, DefaultCharacters));
+        return document.Blocks.OfType<Table>().ElementAtOrDefault(number - 1) is not { } table ? ToolResult.Problem(count == 0 ? "No table was found in this document." : $"There is no table {number}: the document has {count}.")
+            : ToolResult.Of(to => Checks.Rows(to, document, table, number, values.Number("first_row") ?? 1, DefaultCharacters, note: true));
     }
 
     private ToolResult Info(Document document) => ToolResult.Of(to =>

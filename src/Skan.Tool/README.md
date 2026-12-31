@@ -12,6 +12,9 @@ skan report.pdf --pages 1-5                   # only some pages
 skan report.pdf --json                        # structure and places, see docs/json.md in the repository
 skan report.pdf --chunks                      # pieces for a search index, one JSON object in a line
 skan report.pdf --find "net income"           # the page and the rectangles of a quotation
+skan invoice.pdf --find-value 1234.5          # the same for an amount or a date, however it is printed
+skan report.xlsx --records                    # tables as records with the names of their columns, as JSON
+skan contract.docx --changes                  # tracked changes and comments at their places, with who and when
 skan report.pdf --hidden                      # text people would not see
 skan mail.eml --attachments saved             # saves the files inside under safe names
 skan mail.eml --no-quoted --no-signatures     # without the older mails it quotes and the signature
@@ -20,7 +23,7 @@ skan report.pdf --take 2,5-7 -o pages.pdf     # these pages as a new, small PDF
 cat report.pdf | skan -                       # from the standard input
 ```
 
-The output is UTF-8, warnings go to the standard error. It ends with 0 when the document was read, 1 when `--find` found nothing, 2 when the command was wrong, 3 when the document was refused. `--take` and `--attachments` never write over a file that exists; `-o` with a text does, as `>` would.
+The output is UTF-8, warnings go to the standard error. It ends with 0 when the document was read, 1 when `--find` or `--find-value` found nothing, 2 when the command was wrong, 3 when the document was refused. `--take` and `--attachments` never write over a file that exists; `-o` with a text does, as `>` would.
 
 ## MCP server
 
@@ -34,6 +37,9 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 |---|---|
 | `read_document` | The text as Markdown with page marks, in parts of a chosen size, for all pages or some; in a mail with marks for what is quoted, forwarded or a signature, or only the new text |
 | `find_quote` | Whether a quotation really stands in the document, on which page and where on it |
+| `find_values` | Whether amounts, percentages and dates stand in the document, however they are printed, with the words around them; many in one call, for a model to check itself before it answers |
+| `read_tables` | The tables, or the rows of one as records in which every value has the name of its column |
+| `list_changes` | Tracked changes and comments: who, when, what and where |
 | `list_attachments` | Files inside a mail or a PDF, which the other tools can open |
 | `document_info` | Format, pages, title, headings, pages that are only a scan, and text hidden from people |
 | `view_scanned_pages` | The pages of a PDF that are only pictures, as PNG or JPEG, for a model that can see |
