@@ -65,7 +65,9 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
 
     public int Part(int word) => _segments[Words[word].Segment].Part;
 
-    public WordList Read(Func<Block, bool> wanted)
+    /// <param name="wanted">Which blocks to read.</param>
+    /// <param name="shown">What to compare of a text on this page: as many characters as it has, with spaces in place of what does not count.</param>
+    public WordList Read(Func<Block, bool> wanted, Func<string, int?, string>? shown = null)
     {
         for (var i = 0; i < document.Blocks.Count; i++)
         {
@@ -74,18 +76,18 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             if (block is TextBlock text)
             {
                 _part++;
-                Add(new(i, Segment.Whole, _part, 0, QuoteIndex.TextOf(text), text is ListItem { Marker: { Length: > 0 } marker } ? marker : null));
+                Add(new(i, Segment.Whole, _part, 0, QuoteIndex.TextOf(text), text is ListItem { Marker: { Length: > 0 } marker } ? marker : null), shown, block.Page);
             }
             else if (block is Table table)
             {
                 _part++;
-                if (!string.IsNullOrWhiteSpace(table.Name)) Add(new(i, Segment.Name, _part, 0, table.Name, null));
+                if (!string.IsNullOrWhiteSpace(table.Name)) Add(new(i, Segment.Name, _part, 0, table.Name, null), shown, block.Page);
                 var row = -1;
                 for (var c = 0; c < table.Cells.Count; c++)
                 {
                     var cell = table.Cells[c];
                     if (cell.Row != row) (_part, row) = (_part + 1, cell.Row);
-                    Add(new(i, c, _part, cell.Column, QuoteIndex.Shown(cell.Text, cell.Spans), null));
+                    Add(new(i, c, _part, cell.Column, QuoteIndex.Shown(cell.Text, cell.Spans), null), shown, cell.Page ?? block.Page);
                 }
             }
         }
@@ -95,7 +97,7 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         return this;
     }
 
-    private void Add(Segment segment)
+    private void Add(Segment segment, Func<string, int?, string>? shown, int? page)
     {
         var first = _words.Count;
         var index = _segments.Count;
@@ -107,7 +109,7 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             for (var i = first; i < _words.Count; i++) _words[i] = _words[i] with { Marks = WordMarks.Label | WordMarks.Marker };
         }
         var own = _words.Count;
-        Take(segment.Text, index);
+        Take(shown is null ? segment.Text : shown(segment.Text, page), index);
         if (segment.Cell != Segment.Whole) return;
         for (int i = own, end = own + LabelLength(own, segment.Text); i < end; i++) _words[i] = _words[i] with { Marks = _words[i].Marks | WordMarks.Label };
     }
@@ -120,7 +122,7 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         {
             var at = first + count;
             if (at >= _words.Count) break;
-            if (Is(at, "-") || Is(at, "·") || Is(at, "*") || _words[at] is { End: var bullet } && names.Key(_words[at].Id) is [>= '\u2022' and <= '\u2BFF'] && EndsWord(bullet)) { count++; continue; }
+            if ((Is(at, "-") && !IsNumber(at + 1) || Is(at, "·") || Is(at, "*") || names.Key(_words[at].Id) is [var sign] && IsBullet(sign)) && EndsWord(_words[at].End)) { count++; continue; }
             if (labels == 0 && Is(at, "\"")) at++; // „3. in an act that changes another
             var hasSign = Is(at, "§");
             if (hasSign) at++;
@@ -134,6 +136,11 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         }
         return first + count < _words.Count ? count : 0;
 
+        // "– 50 EUR" may be an item of a list and may be a debt.
+        bool IsNumber(int at) => at < _words.Count && names.Key(_words[at].Id) is ([WordNames.Number, ..] or [>= '0' and <= '9', ..]);
+        // Empty boxes and rings are left out, because a full one in their place is an answer. So are signs of money and of comparison, which say something of the number after them.
+        static bool IsBullet(char c) => c is '\u2022' or '\u2023' or '\u2043' or '\u2219' or '\u25E6' or '\u25AA' or '\u25AB' or '\u25A0' or '\u25CF' or '\u25C6' or '\u25C7' or >= '\u25B6' and <= '\u25BB'
+            or >= '\u2190' and <= '\u2194' or '\u2794' or >= '\u2798' and <= '\u27AF' or >= '\u27B1' and <= '\u27BE' or '\u2756';
         bool Is(int at, string key) => at < _words.Count && names.Key(_words[at].Id) == key;
         bool EndsWord(int end) => end < text.Length && char.IsWhiteSpace(text[end]);
         bool IsCounter(ListedWord word)
@@ -159,6 +166,13 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         {
             var origin = origins[i];
             while (value < _valued.Count && _valued[value].End <= origin) value++;
+            // "word – word": the dash is not in the key, but only beside it.
+            if ((before[i] & Before.Dash) != 0 && i > 0 && IsApart(text, origins[i - 1], origin) && !(value < _valued.Count && _valued[value].Start < origin))
+            {
+                var dash = EndOf(text, origins[i - 1]);
+                while (dash < origin - 1 && char.IsWhiteSpace(text[dash])) dash++;
+                Put(exact ? text.AsSpan(dash, 1) : "-", segment, dash, dash + 1, WordMarks.None);
+            }
             if (value < _valued.Count && _valued[value] is var known && known.Start <= origin)
             {
                 Put(known.Key, segment, known.Start, known.End, WordMarks.None);
@@ -167,23 +181,21 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             }
             var limit = value < _valued.Count ? _valued[value].Start : int.MaxValue;
             var c = key[i];
-            // "word – word": the dash is not in the key, but only beside it.
-            if ((before[i] & Before.Dash) != 0 && i > 0 && IsApart(text, origins[i - 1], origin)) Put("-", segment, Dash(text, origins[i - 1] + 1), WordMarks.None);
             if (c == ' ') { i++; continue; }
             if ((before[i] & Before.Raised) != 0)
             {
                 var stop = i + 1;
                 while (stop < key.Length && (before[stop] & Before.Raised) != 0) stop++;
                 _key.Clear().Append('^').Append(key, i, stop - i);
-                Put(_key.ToString(), segment, origin, End(stop), WordMarks.None);
+                Put(exact ? text.AsSpan(origin, End(stop) - origin) : _key.ToString(), segment, origin, End(stop), WordMarks.None);
                 i = stop;
                 continue;
             }
-            if (char.IsAsciiDigit(c) && Account(key, i) is > 0 and var last)
+            if (char.IsAsciiDigit(c) && Account(key, before, origins, i, limit) is > 0 and var last)
             {
                 _key.Clear().Append(WordNames.Number);
                 for (var at = i; at < last; at++) if (char.IsAsciiDigit(key[at])) _key.Append(key[at]);
-                if (exact) _key.Append(WordNames.Written).Append(text, origin, End(last) - origin);
+                if (exact) _key.Append(WordNames.Written).Append(Raw(text.AsSpan(origin, End(last) - origin)));
                 Put(_key.ToString(), segment, origin, End(last), WordMarks.None);
                 i = last;
                 continue;
@@ -203,12 +215,12 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             }
             else if (c is '.' or '_' or '-' or '*' or '·')
             {
-                // The dots of a list of contents and of a place to fill in: how many there are says nothing.
-                while (end < key.Length && key[end] == c) end++;
+                // The dots of a list of contents, the line or the dots of a place to fill in: how many there are says nothing.
+                while (end < key.Length && key[end] == c && origins[end] < limit) end++;
                 if (end - i < LongLeader) end = i + 1;
             }
             var stopAt = End(end);
-            if (exact) Put(text.AsSpan(origin, stopAt - origin), segment, origin, stopAt, marks);
+            if (exact) Put(Raw(text.AsSpan(origin, stopAt - origin)), segment, origin, stopAt, marks);
             else if (hasDash)
             {
                 _key.Clear().Append(c);
@@ -219,18 +231,13 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
                 }
                 Put(_key.ToString(), segment, origin, stopAt, marks);
             }
-            else Put(end - i >= LongLeader && !char.IsLetterOrDigit(c) ? "...." : key.AsSpan(i, end - i), segment, origin, stopAt, marks);
+            else Put(end - i >= LongLeader && !char.IsLetterOrDigit(c) ? c == '-' ? "----" : c == '*' ? "****" : "...." : key.AsSpan(i, end - i), segment, origin, stopAt, marks);
             i = end;
 
             int End(int at) => Math.Max(origin + 1, EndOf(text, origins[at - 1]));
         }
 
         static bool IsApart(string text, int from, int to) => to - from > 1 && text.AsSpan(from + 1, to - from - 1).ContainsAny(' ', '\u00A0', '\n');
-        static (int, int) Dash(string text, int from)
-        {
-            while (from < text.Length - 1 && char.IsWhiteSpace(text[from])) from++;
-            return (from, from + 1);
-        }
     }
 
     /// <summary>The end of the character at this place with its accents. So many accents are folded in one go; those after them are characters of their own.</summary>
@@ -242,20 +249,18 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         return end;
     }
 
-    private void Put(ReadOnlySpan<char> key, int segment, (int Start, int End) at, WordMarks marks) => Put(key, segment, at.Start, at.End, marks);
-
     private void Put(ReadOnlySpan<char> key, int segment, int start, int end, WordMarks marks) => _words.Add(new(names.Of(key), segment, start, end, marks));
 
     /// <summary>The end of an account, a tax number or a telephone: nine digits or more, in groups or not. 0 when there is none. However it is grouped, it is the same.</summary>
-    private static int Account(string key, int start)
+    private static int Account(string key, Before[] before, int[] origins, int start, int limit)
     {
         int digits = 0, at = start, end = 0;
         for (var groups = 0; groups < MostGroups; groups++)
         {
             var from = at;
-            while (at < key.Length && char.IsAsciiDigit(key[at])) at++;
+            while (at < key.Length && char.IsAsciiDigit(key[at]) && origins[at] < limit && (before[at] & Before.Raised) == 0) at++;
             if (at == from) break;
-            if (at - from == 1 && groups > 0 && digits < 8 || at < key.Length && FoldedText.InWord(key[at])) return 0;
+            if (at - from == 1 && groups > 0 && digits < 8 || at < key.Length && FoldedText.InWord(key[at]) && origins[at] < limit && (before[at] & Before.Raised) == 0) return 0;
             digits += at - from;
             end = at;
             if (at >= key.Length || key[at] is not (' ' or '-')) break;
@@ -273,25 +278,30 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         foreach (var date in _values.Dates)
         {
             var written = text.AsSpan(date.Start, date.End - date.Start);
-            var key = date.CanSwap || date.ShortYear ? Tight(written) : string.Create(CultureInfo.InvariantCulture, $"{date.Year}-{date.Month}-{date.Day}");
-            if (!date.IsDigits) key += "~" + string.Concat(written.ToString().ToLowerInvariant().Where(char.IsLetter));
-            _valued.Add((date.Start, date.End, WordNames.Date + key + (exact ? WordNames.Written + written.ToString() : "")));
+            var isUnsure = date.CanSwap || date.ShortYear;
+            var key = isUnsure && date.IsDigits ? Tight(written) : string.Create(CultureInfo.InvariantCulture, $"{date.Year}-{date.Month}-{date.Day}");
+            // The name of the month in the letters all texts are compared in, or one accent written in two ways would make two dates.
+            if (!date.IsDigits) key += "~" + string.Concat(FoldedText.Of(written.ToString()).Key.ToLowerInvariant().Where(char.IsLetter));
+            _valued.Add((date.Start, date.End, WordNames.Date + (isUnsure ? WordNames.Unsure.ToString() : "") + key + (exact ? WordNames.Written + Raw(written) : "")));
         }
         var dates = _valued.Count;
         foreach (var number in _values.Numbers)
         {
             var (start, end) = (number.Start, number.End);
-            // "– 12 pieces" is an item of a list.
-            if (number.Sign == Sign.Unsure && DateReader.IsDash(text[start]) && start + 1 < end && char.IsWhiteSpace(text[start + 1]) && text.AsSpan(0, start).IsWhiteSpace())
-                do start++; while (start < end && char.IsWhiteSpace(text[start]));
+            // A dash apart from the number or brackets around it, of which nobody can say whether they are a minus, stay signs of their own beside it.
+            if (number.Sign == Sign.Unsure)
+            {
+                while (start < end && !char.IsAsciiDigit(text[start]) && !(text[start] == '.' && start + 1 < end && char.IsAsciiDigit(text[start + 1]))) start++;
+                while (end > start && !char.IsAsciiDigit(text[end - 1]) && text[end - 1] is not ('%' or '‰')) end--;
+                if (start == end) continue;
+            }
             var written = text.AsSpan(start, end - start);
             // Rows of numbers come out both as one and as many; which of them is meant cannot be known.
             if (number.IsLoose && written.ContainsAny(' ', '\u00A0', '\n')) continue;
-            var isKnown = number.Doubt == 0 && (number.Sign != Sign.Unsure || start != number.Start);
-            var key = isKnown && char.IsAsciiDigit(written[^1]) | written[^1] is '%' or '‰'
+            var key = number.Doubt == 0 && (char.IsAsciiDigit(written[^1]) || written[^1] is '%' or '‰')
                 ? (number.Sign == Sign.Minus ? "-" : "") + (number.Value / 1.0000000000000000000000000000m).ToString(CultureInfo.InvariantCulture) + (number.Of == 100 ? "%" : number.Of == 1000 ? "‰" : "")
-                : Tight(written);
-            _valued.Add((start, end, WordNames.Number + key + (exact ? WordNames.Written + written.ToString() : "")));
+                : WordNames.Unsure + Tight(written);
+            _valued.Add((start, end, WordNames.Number + key + (exact ? WordNames.Written + Raw(written) : "")));
         }
         if (dates > 0 && _valued.Count > dates || !IsInOrder()) Sort();
     }
@@ -317,6 +327,16 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             _valued[kept++] = _valued[i];
         }
         _valued.RemoveRange(kept, _valued.Count - kept);
+    }
+
+    /// <summary>As it is written, but with one space for any white space.</summary>
+    private static string Raw(ReadOnlySpan<char> written)
+    {
+        if (!written.ContainsAny(" \t\n\r\u00A0\u202F\u2009\u2007")) return written.ToString();
+        var to = new StringBuilder(written.Length);
+        foreach (var c in written)
+            if (!char.IsWhiteSpace(c)) to.Append(c); else if (to.Length > 0 && to[^1] != ' ') to.Append(' ');
+        return to.ToString();
     }
 
     private static string Tight(ReadOnlySpan<char> written)

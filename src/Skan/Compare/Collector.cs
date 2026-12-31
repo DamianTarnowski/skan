@@ -4,19 +4,35 @@ using Skan.Quotes;
 namespace Skan.Compare;
 
 /// <summary>Turns stretches of words into differences: leaves out what only looks like one, and says where the others stand.</summary>
-internal sealed class Collector(Document older, Document newer, CompareOptions options)
+internal sealed class Collector
 {
     /// <summary>A difference before its texts are made.</summary>
     private readonly record struct Found(DifferenceKind Kind, WordList Older, WordList Newer, Edit Edit, bool NumbersDiffer);
 
     private readonly List<Found> _found = [];
-    private readonly AreaFinder _olderAreas = new(older), _newerAreas = new(newer);
-    private readonly bool _isLoose = older.Format == DocumentFormat.Pdf || newer.Format == DocumentFormat.Pdf;
+    private readonly CompareOptions _options;
+    private readonly AreaFinder _olderAreas, _newerAreas;
+    private readonly SameWords _same;
+
+    public Collector(Document older, Document newer, CompareOptions options)
+    {
+        _options = options;
+        (_olderAreas, _newerAreas) = (new(older), new(newer));
+        _same = new(_olderAreas, _newerAreas);
+    }
 
     /// <summary>How many paragraphs only have another number in front of them.</summary>
     public int Renumbered { get; private set; }
 
+    private readonly HashSet<(WordList A, int PartA, WordList B, int PartB)> _renumbered = [];
+    private readonly HashSet<(WordList List, int Part)> _told = [];
+
     public int Omitted { get; private set; }
+
+    public int OmittedInNumbers { get; private set; }
+
+    /// <summary>How many differences of each kind there are, with those that are omitted.</summary>
+    public int[] Kinds { get; } = new int[4];
 
     public void Add(WordList a, WordList b, IReadOnlyList<Edit> edits, IEnumerable<Move> moves)
     {
@@ -39,9 +55,9 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
         for (var i = 0; i < edits.Count; i++)
         {
             // A word that the end of a page cuts in one of the documents gives two edits, one for each paragraph, which only together say the same.
-            if (!options.Exact && i + 1 < edits.Count && edits[i] is var edit && edits[i + 1] is var next && edit.A1 == next.A0 && edit.B1 == next.B0
-                && IsSame(a, edit.A0, next.A1, b, edit.B0, next.B1)) i++;
-            else if (!options.Exact && i + 1 < edits.Count && IsPointPastNote(a, b, edits[i], edits[i + 1])) i++;
+            if (!_options.Exact && i + 1 < edits.Count && edits[i] is var edit && edits[i + 1] is var next && edit.A1 == next.A0 && edit.B1 == next.B0
+                && _same.Are(a, edit.A0, next.A1, b, edit.B0, next.B1)) i++;
+            else if (!_options.Exact && i + 1 < edits.Count && IsPointPastNote(a, b, edits[i], edits[i + 1])) i++;
             else Add(a, b, edits[i]);
         }
     }
@@ -63,8 +79,8 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
     private static bool IsPointPastNote(WordList a, WordList b, Edit edit, Edit next)
     {
         if (edit.A1 - edit.A0 + edit.B1 - edit.B0 != 1 || next.A1 - next.A0 + next.B1 - next.B0 != 1 || edit.A0 == edit.A1 == (next.A0 == next.A1)) return false;
-        if (next.A0 - edit.A1 is not (> 0 and <= 3) || SignOf(edit) != SignOf(next) || a.Names.Key(SignOf(edit)) is not ("." or "," or ";")) return false;
-        for (var i = edit.A1; i < next.A0; i++) if (a.Names.Key(a.Words[i].Id) is not (['^', ..] or ")" or "*")) return false;
+        if (next.A0 - edit.A1 is not (> 0 and <= 3) || next.B0 - edit.B1 != next.A0 - edit.A1 || a.Words[edit.A1 - 1 + (edit.A0 == edit.A1 ? 1 : 0)].Segment != a.Words[next.A0 - 1].Segment || SignOf(edit) != SignOf(next) || a.Names.Key(SignOf(edit)) is not ("." or "," or ";")) return false;
+        for (var i = edit.A1; i < next.A0; i++) if (a.Words[i].Id != b.Words[i - edit.A1 + edit.B1].Id || a.Names.Key(a.Words[i].Id) is not (['^', ..] or ")" or "*")) return false;
         return true;
 
         int SignOf(Edit e) => e.A0 < e.A1 ? a.Words[e.A0].Id : b.Words[e.B0].Id;
@@ -73,7 +89,7 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
     private void Add(WordList a, WordList b, Edit edit)
     {
         var (a0, a1, b0, b1) = edit;
-        if (!options.Exact)
+        if (!_options.Exact)
         {
             var (hadA, hadB) = (a0, b0);
             // A number that only one of the documents has in front of the paragraph, and the other in its text, is compared as text.
@@ -84,67 +100,32 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
                 while (a1 > a0 && a.Words[a1 - 1].IsLabel) a1--;
                 while (b1 > b0 && b.Words[b1 - 1].IsLabel) b1--;
             }
-            if (a0 > hadA && b0 > hadB) Renumbered++;
-            if (IsSame(a, a0, a1, b, b0, b1)) return;
+            // The number at the start is that of this paragraph and the one at the end that of the next.
+            if (a0 > hadA && b0 > hadB) _renumbered.Add((a, a.Part(hadA), b, b.Part(hadB)));
+            if (a1 < edit.A1 && b1 < edit.B1) _renumbered.Add((a, a.Part(edit.A1 - 1), b, b.Part(edit.B1 - 1)));
+            if (_same.Are(a, a0, a1, b, b0, b1)) return;
             // The number of a paragraph that is gone or new belongs to it.
             if (b0 == b1 && b0 == hadB) a0 = hadA;
             if (a0 == a1 && a0 == hadA) b0 = hadB;
         }
         if (a0 == a1 && b0 == b1) return;
+        for (var i = a0; i < a1; i++) _told.Add((a, a.Part(i)));
+        for (var i = b0; i < b1; i++) _told.Add((b, b.Part(i)));
         var kind = a0 == a1 ? DifferenceKind.Added : b0 == b1 ? DifferenceKind.Removed : DifferenceKind.Changed;
-        _found.Add(new(kind, a, b, new(a0, a1, b0, b1), !Values(a, a0, a1).SequenceEqual(Values(b, b0, b1))));
-    }
-
-    private static IEnumerable<string> Values(WordList list, int from, int to)
-    {
-        for (var i = from; i < to; i++) if (!list.Words[i].IsLabel && list.Names.Value(list.Words[i].Id) is { } value) yield return value;
-    }
-
-    /// <summary>
-    /// Whether both say the same with other spaces or hyphens. A PDF does not write spaces down and cannot tell the hyphen of a divided word from one that belongs there, so with one of
-    /// them "to gether" is "together". Between two files that do say it, it is a change.
-    /// </summary>
-    private bool IsSame(WordList a, int a0, int a1, WordList b, int b0, int b1)
-    {
-        if (a0 == a1 && b0 == b1) return true;
-        if (a0 == a1 || b0 == b1 || (a1 - a0) > 4 * (b1 - b0) + 40 || (b1 - b0) > 4 * (a1 - a0) + 40) return false;
-        var isLoose = _isLoose;
-        for (var i = a0; i < a1 && !isLoose; i++) isLoose = (a.Words[i].Marks & WordMarks.Joined) != 0;
-        for (var i = b0; i < b1 && !isLoose; i++) isLoose = (b.Words[i].Marks & WordMarks.Joined) != 0;
-        return Written(a, a0, a1, isLoose) == Written(b, b0, b1, isLoose);
-    }
-
-    private static string Written(WordList list, int from, int to, bool isLoose)
-    {
-        var text = new StringBuilder();
-        for (var i = from; i < to; i++)
-        {
-            var key = list.Names.Key(list.Words[i].Id);
-            if (text.Length > 0 && char.IsAsciiDigit(text[^1]) && (char.IsAsciiDigit(key[0]) || key is [WordNames.Number, >= '0' and <= '9', ..]))
-            {
-                // 1 000 is 1000 and 12 345 678 is 12345678, but 1 2 is not 12.
-                if (key[0] == WordNames.Number) key = key[1..];
-                if (key.Length != 3) text.Append('_');
-            }
-            else if (text.Length > 0 && char.IsLetterOrDigit(text[^1]) && char.IsLetterOrDigit(key[0]) && !isLoose) text.Append(' ');
-            text.Append(key);
-        }
-        if (!isLoose) return text.ToString();
-        var all = text.ToString();
-        text.Clear();
-        for (var i = 0; i < all.Length; i++)
-            if (all[i] != '-' || i == 0 || i == all.Length - 1 || !char.IsLetter(all[i - 1]) || !char.IsLetter(all[i + 1])) text.Append(all[i]);
-        return text.ToString();
+        _found.Add(new(kind, a, b, new(a0, a1, b0, b1), !SameWords.Values(a, a0, a1).SequenceEqual(SameWords.Values(b, b0, b1))));
     }
 
     /// <summary>The differences in the order of the newer document.</summary>
     public IReadOnlyList<Difference> Describe()
     {
+        Renumbered = _renumbered.Count(r => !_told.Contains((r.A, r.PartA)) && !_told.Contains((r.B, r.PartB)));
+        foreach (var found in _found) Kinds[(int)found.Kind]++;
         var chosen = _found.Select((found, index) => (Found: found, Index: index)).ToList();
-        if (chosen.Count > options.MaxDifferences)
+        if (chosen.Count > _options.MaxDifferences)
         {
-            Omitted = chosen.Count - options.MaxDifferences;
-            chosen = [.. chosen.OrderByDescending(c => c.Found.NumbersDiffer).ThenBy(c => c.Index).Take(options.MaxDifferences)];
+            Omitted = chosen.Count - _options.MaxDifferences;
+            chosen = [.. chosen.OrderByDescending(c => c.Found.NumbersDiffer).ThenBy(c => c.Index).Take(_options.MaxDifferences)];
+            OmittedInNumbers = _found.Count(f => f.NumbersDiffer) - chosen.Count(c => c.Found.NumbersDiffer);
         }
         var all = new List<Difference>(chosen.Count);
         Found? last = null;
@@ -185,24 +166,27 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
         var segment = b.Words[from - 1].Segment;
         if (segment != b.Words[to - 1].Segment || next.Edit.B1 > to && b.Words[to].Segment != segment || a.Words[last.Edit.A1 - 1].Segment != a.Words[next.Edit.A0 - 1].Segment) return null;
         if (next.Edit.A1 > next.Edit.A0 && a.Words[next.Edit.A0].Segment != a.Words[next.Edit.A0 - 1].Segment) return null;
+        // Between them may be a difference that is left out, or a text that moved. It must not look as if it were in both.
+        if (next.Edit.A0 - last.Edit.A1 != to - from || to - from > 2 * _options.Context) return null;
+        for (var i = 0; i < to - from; i++) if (a.Words[last.Edit.A1 + i].Id != b.Words[from + i].Id) return null;
         // What was removed has its own spaces around it, so there the older text is taken; it is the same.
         var (list, start, end) = next.Edit.B1 == to ? (a, last.Edit.A1, next.Edit.A0) : (b, from, to);
         var text = list.Segments[list.Words[start - 1].Segment].Text;
         var (first, stop) = (list.Words[start - 1].To, list.Words[end].From);
-        return stop >= first && stop - first <= 2 * options.Context ? text[first..stop] : null;
+        return stop >= first && stop - first <= 2 * _options.Context ? text[first..stop] : null;
     }
 
     private (string Text, bool IsCut) Lead(WordList list, int at)
     {
-        if (options.Context == 0 || list.Words.Length == 0 || at >= list.Words.Length) return ("", false);
+        if (_options.Context == 0 || list.Words.Length == 0 || at >= list.Words.Length) return ("", false);
         var word = list.Words[at];
         var segment = list.Segments[word.Segment];
-        if (word.From > options.Context) return (Cut(segment.Text[(word.From - options.Context)..word.From], fromStart: true), true);
+        if (word.From > _options.Context) return (Cut(segment.Text[(word.From - _options.Context)..word.From], fromStart: true), true);
         var text = segment.Text[..word.From];
         if (segment.Marker is { } marker && !word.IsMarker) text = marker + " " + text;
         for (var i = word.Segment - 1; i >= 0 && list.Segments[i].Part == segment.Part; i--)
         {
-            if (text.Length + list.Segments[i].Text.Length > options.Context) return (text, true);
+            if (text.Length + list.Segments[i].Text.Length > _options.Context) return (text, true);
             text = list.Segments[i].Text + "\t" + text;
         }
         return (text, false);
@@ -210,14 +194,14 @@ internal sealed class Collector(Document older, Document newer, CompareOptions o
 
     private (string Text, bool IsCut) Trail(WordList list, int end)
     {
-        if (options.Context == 0 || end == 0) return ("", false);
+        if (_options.Context == 0 || end == 0) return ("", false);
         var word = list.Words[end - 1];
         var segment = list.Segments[word.Segment];
-        if (segment.Text.Length - word.To > options.Context) return (Cut(segment.Text.Substring(word.To, options.Context), fromStart: false), true);
+        if (segment.Text.Length - word.To > _options.Context) return (Cut(segment.Text.Substring(word.To, _options.Context), fromStart: false), true);
         var text = segment.Text[word.To..];
         for (var i = word.Segment + 1; i < list.Segments.Count && list.Segments[i].Part == segment.Part; i++)
         {
-            if (text.Length + list.Segments[i].Text.Length > options.Context) return (text, true);
+            if (text.Length + list.Segments[i].Text.Length > _options.Context) return (text, true);
             text += "\t" + list.Segments[i].Text;
         }
         return (text, false);

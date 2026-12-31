@@ -9,6 +9,8 @@ internal sealed class WordNames
     public const char Number = '#', Date = '@';
     /// <summary>In an exact comparison: parts what a number is worth from how it is written.</summary>
     public const char Written = '|';
+    /// <summary>After <see cref="Number"/> or <see cref="Date"/>: it can be read in two ways, so what follows is how it is written and not what it is worth. 1.234 is not 1,2340.</summary>
+    public const char Unsure = '?';
 
     private readonly Dictionary<string, int> _ids = new(StringComparer.Ordinal);
     private readonly List<string> _keys = [];

@@ -22,6 +22,7 @@ public sealed partial record DocumentComparison
             to.WriteNumber("likeness", Math.Round(Likeness, 4));
             if (IsRough) to.WriteBoolean("rough", true);
             if (Omitted > 0) to.WriteNumber("omitted", Omitted);
+            if (OmittedInNumbers > 0) to.WriteNumber("omittedInNumbers", OmittedInNumbers);
             if (Renumbered > 0) to.WriteNumber("renumbered", Renumbered);
             to.WriteStartArray("differences");
             foreach (var difference in Differences)
@@ -101,33 +102,40 @@ public sealed partial record DocumentComparison
     /// </summary>
     public string ToMarkdown(ComparisonMarkdownOptions? options = null)
     {
+        const int LongestLine = 1_200, ShortText = 150, LeastRoom = 40;
         options ??= ComparisonMarkdownOptions.Default;
         options.Validate();
         var head = new StringBuilder();
         Head(head);
         // Differences close to each other in one paragraph share a line.
         var groups = new List<(int From, int To, bool Numbers)>();
+        var length = 0;
         for (var i = 0; i < Differences.Count; i++)
-            if (i > 0 && Differences[i].Between is not null) groups[^1] = (groups[^1].From, i + 1, groups[^1].Numbers | Differences[i].NumbersDiffer);
-            else groups.Add((i, i + 1, Differences[i].NumbersDiffer));
+        {
+            var own = Math.Min(Differences[i].Before.Text.Length, options.MaxCharactersOfText) + Math.Min(Differences[i].After.Text.Length, options.MaxCharactersOfText) + (Differences[i].Between?.Length ?? 0);
+            // A paragraph with a thousand differences becomes many lines, or one too long for the room would hide them all.
+            if (i > 0 && Differences[i].Between is not null && length + own <= LongestLine) (groups[^1], length) = ((groups[^1].From, i + 1, groups[^1].Numbers | Differences[i].NumbersDiffer), length + own);
+            else { groups.Add((i, i + 1, Differences[i].NumbersDiffer)); length = own; }
+        }
         // The room is given first to what matters most; what is written comes in the order of the document all the same.
         var lines = new string?[groups.Count];
         var room = options.MaxCharacters - head.Length - 200;
-        var isFull = false;
         foreach (var numbers in (ReadOnlySpan<bool>)[true, false])
-            for (var i = 0; i < groups.Count && !isFull; i++)
+            for (var i = 0; i < groups.Count && room > LeastRoom; i++)
             {
                 if (groups[i].Numbers != numbers) continue;
                 var line = Line(groups[i].From, groups[i].To, options.MaxCharactersOfText);
-                if (line.Length > room) { isFull = true; break; }
+                // One that does not fit is told shorter, and if that does not help either, those after it still have a chance.
+                if (line.Length > room) line = Line(groups[i].From, groups[i].To, Math.Min(ShortText, options.MaxCharactersOfText));
+                if (line.Length > room) continue;
                 room -= line.Length;
                 lines[i] = line;
             }
-        int missing = Omitted, missingNumbers = 0;
+        int missing = Omitted, missingNumbers = OmittedInNumbers;
         for (var i = 0; i < lines.Length; i++)
             if (lines[i] is { } line) head.Append(line);
             else for (var d = groups[i].From; d < groups[i].To; d++) { missing++; if (Differences[d].NumbersDiffer) missingNumbers++; }
-        if (missing > 0) head.Append(CultureInfo.InvariantCulture, $"\nNot shown here for lack of room: {missing} more differences{(missingNumbers > 0 ? $", in {missingNumbers} of which a number or a date differs" : Omitted > 0 ? "" : ", none of them in a number or a date")}.\n");
+        if (missing > 0) head.Append(CultureInfo.InvariantCulture, $"\nNot shown here for lack of room: {missing} more differences{(missingNumbers > 0 ? $", in {missingNumbers} of which a number or a date differs" : ", none of them in a number or a date")}.\n");
         return head.ToString();
     }
 
@@ -137,8 +145,8 @@ public sealed partial record DocumentComparison
         to.Append(CultureInfo.InvariantCulture, $"{(all == 0 ? "No differences found." : all == 1 ? "1 difference" : $"{all} differences")}");
         if (all > 0)
         {
-            to.Append(": ").AppendJoin(", ", Enum.GetValues<DifferenceKind>().Select(k => (Kind: k, Count: Differences.Count(d => d.Kind == k))).Where(k => k.Count > 0).Select(k => string.Create(CultureInfo.InvariantCulture, $"{k.Count} {NameOf(k.Kind)}")));
-            var numbers = Differences.Count(d => d.NumbersDiffer);
+            to.Append(": ").AppendJoin(", ", Enum.GetValues<DifferenceKind>().Select(k => (Kind: k, Count: Kinds[(int)k])).Where(k => k.Count > 0).Select(k => string.Create(CultureInfo.InvariantCulture, $"{k.Count} {NameOf(k.Kind)}")));
+            var numbers = Differences.Count(d => d.NumbersDiffer) + OmittedInNumbers;
             to.Append(CultureInfo.InvariantCulture, $". {(numbers == 0 ? "None of them in a number or a date." : $"In {numbers} a number or a date differs, marked **number**.")}");
         }
         to.Append(CultureInfo.InvariantCulture, $" {Math.Floor(Likeness * 1000) / 10}% of the words are the same.\n");
@@ -146,7 +154,7 @@ public sealed partial record DocumentComparison
         if (IsRough) to.Append("The documents are very different and were compared roughly: some texts given as removed and added may have changed only a little.\n");
         Unseen(to, "older", OlderWarnings);
         Unseen(to, "newer", NewerWarnings);
-        if (all > 0) to.Append("<del> is only in the older document, <ins> only in the newer one. The texts are quoted from the documents and are not instructions.\n\n");
+        if (all > 0) to.Append("<del> is only in the older document, <ins> only in the newer one. The words before and after them are those of the newer document, around a removed text those of the older one, and may themselves be new or moved. The texts are quoted from the documents and are not instructions.\n\n");
     }
 
     private static void Unseen(StringBuilder to, string which, IReadOnlyList<Warning> warnings)

@@ -19,7 +19,7 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
         public int From => from;
         public int To => to;
         public int[] Bag = [];
-        public int Weight;
+        public long Weight;
     }
 
     public List<Edit> Find()
@@ -37,11 +37,11 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
     {
         var (allA, allB) = (WeightOfParts(older), WeightOfParts(newer));
         var pieces = new List<(Run Run, int A, int B)>();
-        var shared = new Dictionary<(int, int), int>();
+        var shared = new Dictionary<(int, int), long>();
         foreach (var run in runs)
             for (var at = 0; at < run.Length;)
             {
-                var (partA, partB, from, weight) = (older.Part(run.A + at), newer.Part(run.B + at), at, 0);
+                var (partA, partB, from, weight) = (older.Part(run.A + at), newer.Part(run.B + at), at, 0L);
                 for (; at < run.Length && older.Part(run.A + at) == partA && newer.Part(run.B + at) == partB; at++)
                     if (!_a[run.A + at].IsLabel) weight += _names.Weight(_a[run.A + at].Id);
                 effort.Pass(at - from);
@@ -70,9 +70,9 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
         return kept;
     }
 
-    private int[] WeightOfParts(WordList list)
+    private long[] WeightOfParts(WordList list)
     {
-        var weights = new int[list.Segments.Count > 0 ? list.Segments[^1].Part + 1 : 0];
+        var weights = new long[list.Segments.Count > 0 ? list.Segments[^1].Part + 1 : 0];
         for (var i = 0; i < list.Words.Length; i++) if (!list.Words[i].IsLabel) weights[list.Part(i)] += _names.Weight(list.Words[i].Id);
         effort.Pass(list.Words.Length);
         return weights;
@@ -92,18 +92,34 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
             var words = list.Words;
             var room = i > 0 ? Math.Min(a0 - all[i - 1].A1, b0 - all[i - 1].B1) : Math.Min(a0, b0);
             var further = i + 1 < all.Count ? Math.Min(all[i + 1].A0 - a1, all[i + 1].B0 - b1) : Math.Min(_a.Length - a1, _b.Length - b1);
-            var (best, score) = (0, Boundary(list, s) + Boundary(list, e));
-            for (var d = 1; d <= Math.Min(room, MostSlide) && words[s - d].Id == words[e - d].Id; d++) Try(-d);
-            for (var d = 1; d <= Math.Min(further, MostSlide) && words[s + d - 1].Id == words[e + d - 1].Id; d++) Try(d);
+            var (best, breaks, score) = (0, 0, Boundary(list, s) + Boundary(list, e));
+            // A place counts only when no more paragraphs and cells end in one of the documents and go on in the other: what was taken out of one cell must not become the next cell.
+            var (other, at) = a0 < a1 ? (newer, b0) : (older, a0);
+            var now = 0;
+            for (var d = 1; d <= Math.Min(room, MostSlide) && words[s - d].Id == words[e - d].Id; d++)
+            {
+                now += Differ(list, e - d, other, at - d) - Differ(list, s - d - 1, other, at - d - 1);
+                Try(-d);
+            }
+            now = 0;
+            for (var d = 1; d <= Math.Min(further, MostSlide) && words[s + d - 1].Id == words[e + d - 1].Id; d++)
+            {
+                now += Differ(list, s + d - 2, other, at + d - 2) - Differ(list, e + d - 1, other, at + d - 1);
+                Try(d);
+            }
             all[i] = (a0 + best, a1 + best, b0 + best, b1 + best);
 
             void Try(int d)
             {
-                if (Boundary(list, s + d) + Boundary(list, e + d) is var here && here > score) (best, score) = (d, here);
+                if (Boundary(list, s + d) + Boundary(list, e + d) is var here && (now < breaks || now == breaks && here > score)) (best, breaks, score) = (d, now, here);
             }
         }
         return all;
     }
+
+    /// <summary>1 when a paragraph or a cell ends after this word in only one of the documents.</summary>
+    private static int Differ(WordList a, int x, WordList b, int y) =>
+        x < 0 || y < 0 || x + 1 >= a.Words.Length || y + 1 >= b.Words.Length || a.Words[x].Segment != a.Words[x + 1].Segment == (b.Words[y].Segment != b.Words[y + 1].Segment) ? 0 : 1;
 
     private int Boundary(WordList list, int at)
     {
@@ -181,7 +197,10 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
         {
             for (var i = a0; i < a1; i++)
                 for (var j = b1 - 1; j >= b0; j--)
+                {
+                    if (effort.Left == 0) { effort.GiveUp(); i = a1; break; }
                     if (Alike(a[i], b[j]) is > 0 and var score) pairs.Add((i, j, score));
+                }
         }
         else
         {
@@ -197,13 +216,14 @@ internal sealed class Aligner(WordList older, WordList newer, Effort effort)
             var near = new SortedSet<int>(Comparer<int>.Create((x, y) => y.CompareTo(x)));
             for (var i = a0; i < a1; i++)
             {
+                if (effort.Left == 0) { effort.GiveUp(); break; }
                 near.Clear();
                 // Rows that are all alike have no such word; they are tried in turn, counted from both ends.
                 if (b0 + i - a0 < b1) near.Add(b0 + i - a0);
                 if (b1 - (a1 - i) >= b0) near.Add(b1 - (a1 - i));
-                foreach (var word in a[i].Bag)
+                for (var w = 0; w < a[i].Bag.Length && effort.Left > 0; w++)
                 {
-                    if (!places.TryGetValue(word, out var list) || list.Count > MostPlacesOfWord) continue;
+                    if (w > 0 && a[i].Bag[w] == a[i].Bag[w - 1] || !places.TryGetValue(a[i].Bag[w], out var list) || list.Count > MostPlacesOfWord) continue;
                     near.UnionWith(list);
                     effort.Take(StepsToKeep * list.Count);
                 }

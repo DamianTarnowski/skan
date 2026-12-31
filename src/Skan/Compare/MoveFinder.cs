@@ -35,6 +35,7 @@ internal sealed class MoveFinder(WordList older, WordList newer, Aligner aligner
 
         // Nearly the same: they share several words in a row that no other removed text has.
         var owners = new Dictionary<ulong, int>();
+        if (effort.Left == 0) { effort.GiveUp(); removed.Clear(); added.Clear(); }
         foreach (var i in removed)
         {
             if (gone.Contains(i)) continue;
@@ -50,8 +51,8 @@ internal sealed class MoveFinder(WordList older, WordList newer, Aligner aligner
                 if (owners.TryGetValue(hash, out var owner) && owner >= 0 && !gone.Contains(owner)) votes[owner] = votes.GetValueOrDefault(owner) + 1;
             var (best, most) = (-1, 0);
             foreach (var (owner, count) in votes) if (count > most || count == most && owner < best) (best, most) = (owner, count);
-            if (best < 0) continue;
             if (effort.Left == 0) { effort.GiveUp(); break; }
+            if (best < 0) continue;
             if (aligner.Likeness(edits[best], edits[i]) >= LeastLikeness) Pair(best, i);
         }
         if (gone.Count == 0) return moves;
@@ -102,7 +103,7 @@ internal sealed class MoveFinder(WordList older, WordList newer, Aligner aligner
     /// Takes away what one document has as a note and the other among its text, word for word: whether a note stands at the foot of the page or after the paragraph is a matter of the
     /// format and of the program that reads it.
     /// </summary>
-    public static void Settle(WordList textA, WordList textB, List<Edit> text, WordList notesA, WordList notesB, List<Edit> notes, Effort effort)
+    public static void Settle(WordList textA, WordList textB, List<Edit> text, WordList notesA, WordList notesB, List<Edit> notes, bool exact, Effort effort)
     {
         Cancel(textA, text, notesB, notes, e => e.B0 == e.B1, e => e.A0 == e.A1, e => (e.A0, e.A1), e => (e.B0, e.B1));
         Cancel(textB, text, notesA, notes, e => e.A0 == e.A1, e => e.B0 == e.B1, e => (e.B0, e.B1), e => (e.A0, e.A1));
@@ -128,13 +129,13 @@ internal sealed class MoveFinder(WordList older, WordList newer, Aligner aligner
             others.RemoveAll(_ => gone.Contains(at++));
         }
 
-        // The words without the sign of the note in front of them and the point at the end; null when there are too few to be sure.
+        // The words without the sign of the note in front of them and the point at the end, but with every other sign: 5 % is not 5 ‰; null when there are too few to be sure.
         string? Bare(WordList list, (int From, int To) place)
         {
             var (from, to) = place;
             effort.Pass(to - from);
-            while (from < to && (list.Words[from].IsLabel || list.Names.Key(list.Words[from].Id) is ['^', ..] or ")" or "*" or "(")) from++;
-            while (to > from && list.Names.Weight(list.Words[to - 1].Id) == 0) to--;
+            while (!exact && from < to && (list.Words[from].IsLabel || list.Names.Key(list.Words[from].Id) is ['^', ..] or ")" or "*" or "(")) from++;
+            if (!exact && to > from && list.Names.Key(list.Words[to - 1].Id) == ".") to--;
             return Count(list, from, to) < LeastWords ? null : string.Join(' ', Enumerable.Range(from, to - from).Select(i => list.Words[i].Id));
         }
     }
@@ -167,7 +168,7 @@ internal sealed class MoveFinder(WordList older, WordList newer, Aligner aligner
 
     private IEnumerable<ulong> Rows(WordList list, int from, int to)
     {
-        effort.Pass((to - from) * (long)Row);
+        effort.Take(to - from);
         for (var i = from; i + Row <= to; i++) yield return Hash(list, i, i + Row);
     }
 }

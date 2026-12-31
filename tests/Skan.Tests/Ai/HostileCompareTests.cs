@@ -112,6 +112,40 @@ public class HostileCompareTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public void Changes_that_all_grow_into_one()
+    {
+        // Every change is next to the one before it with only a comma between, so all of them become one, which must not be gone through again for each.
+        static string Row(char c) => string.Concat(Enumerable.Repeat("same ", 60_000)) + string.Concat(Enumerable.Range(0, 100_000).Select(i => $"{c}{i} , "));
+        Compare(Text([Row('x')]), Text([Row('y')]), 10);
+    }
+
+    [Fact]
+    public void One_long_text_against_many_short_ones()
+    {
+        var older = Text([string.Join(' ', Enumerable.Range(0, 500_000).Select(i => "w" + i % 5000))]);
+        var newer = Text(Enumerable.Range(0, 2_500).Select(i => "w" + i * 2));
+        AddsUp(older, newer, Compare(older, newer, 10));
+        Assert.True(Compare(older, newer, 5, new() { MaxWork = 0 }).IsRough);
+        var repeated = Text(Enumerable.Range(0, 100).Select(i => string.Concat(Enumerable.Repeat("word ", 5_000)) + "x" + i));
+        Compare(repeated, Text(Enumerable.Range(0, 100).Select(i => i < 16 ? "word y" + i : "z" + i)), 10);
+    }
+
+    [Fact]
+    public void Without_work_nothing_is_looked_for_in_large_texts()
+    {
+        static Document Words(string name) => Text(Enumerable.Range(0, 500).Select(p => string.Join(' ', Enumerable.Range(0, 1_000).Select(i => name + (p * 1_000 + i)))));
+        Assert.True(Compare(Words("x"), Words("y"), 5, new() { MaxWork = 0 }).IsRough);
+    }
+
+    [Fact]
+    public void A_search_cut_short_goes_on_in_both_texts()
+    {
+        string Row(char c) => string.Join(' ', Enumerable.Range(0, 2_000).Select(i => i < 501 ? $"{c}{i}" : "w" + i % 7));
+        var comparison = Compare(Text([Row('x')]), Text([Row('y') + " end"]), 5);
+        Assert.True(comparison.Likeness > 0.7, $"{comparison.Likeness}");
+    }
+
+    [Fact]
     public void Without_any_work_allowed_the_answer_is_rough_but_whole()
     {
         string[] all = [.. Enumerable.Range(0, 300).Select(i => $"Punkt {i} mówi o sprawie {i * 7} w całości.")];

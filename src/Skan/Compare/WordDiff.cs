@@ -33,37 +33,39 @@ internal sealed class WordDiff(ListedWord[] a, ListedWord[] b, WordNames names, 
         {
             foreach (var (x0, x1, y0, y1) in CommonRuns.Gaps(_runs, a0, a1, b0, b1))
                 if (new Edit(x0, x1, y0, y1) is { IsEmpty: false } edit) _edits.Add(edit);
-            for (var count = int.MaxValue; _edits.Count < count;)
-            {
-                count = _edits.Count;
-                Join();
-            }
+            Join(a0, a1, b0, b1);
         }
         to.AddRange(_edits);
     }
 
-    /// <summary>Joins neighbours when there are fewer words between them than in either of them: "10 of March" in place of "2 of April" is one change.</summary>
-    private void Join()
+    /// <summary>
+    /// Joins neighbours when there are fewer words between them than in either of them: "10 of March" in place of "2 of April" is one change. An edit that grew is held against the one
+    /// before it again. The words are counted once ahead, so a long edit is not gone through for every neighbour it takes in.
+    /// </summary>
+    private void Join(int a0, int a1, int b0, int b1)
     {
+        if (_edits.Count < 2) return;
+        int[] countA = Counts(a, a0, a1), countB = Counts(b, b0, b1);
         var kept = 0;
         for (var i = 1; i < _edits.Count; i++)
         {
-            var (last, edit) = (_edits[kept], _edits[i]);
-            var between = Words(a, last.A1, edit.A0);
-            if (between < Math.Min(Size(last), Size(edit))) _edits[kept] = new(last.A0, edit.A1, last.B0, edit.B1);
-            else _edits[++kept] = edit;
+            _edits[++kept] = _edits[i];
+            for (; kept > 0 && _edits[kept - 1] is var last && _edits[kept] is var edit && Between(last, edit) < Math.Min(Size(last), Size(edit)); kept--)
+                _edits[kept - 1] = new(last.A0, edit.A1, last.B0, edit.B1);
         }
-        if (_edits.Count > 0) _edits.RemoveRange(kept + 1, _edits.Count - kept - 1);
+        _edits.RemoveRange(kept + 1, _edits.Count - kept - 1);
+
+        int Size(in Edit edit) => Math.Max(countA[edit.A1 - a0] - countA[edit.A0 - a0], countB[edit.B1 - b0] - countB[edit.B0 - b0]);
+        int Between(in Edit last, in Edit edit) => countA[edit.A0 - a0] - countA[last.A1 - a0];
     }
 
-    private int Size(in Edit edit) => Math.Max(Words(a, edit.A0, edit.A1), Words(b, edit.B0, edit.B1));
-
-    private int Words(ListedWord[] list, int from, int to)
+    /// <summary>How many words with something in them there are before each place.</summary>
+    private int[] Counts(ListedWord[] list, int from, int to)
     {
         effort.Pass(to - from);
-        var count = 0;
-        for (var i = from; i < to; i++) if (names.Weight(list[i].Id) > 0 && !list[i].IsLabel) count++;
-        return count;
+        var counts = new int[to - from + 1];
+        for (var i = from; i < to; i++) counts[i - from + 1] = counts[i - from] + (names.Weight(list[i].Id) > 0 && !list[i].IsLabel ? 1 : 0);
+        return counts;
     }
 
     private long Weight(ListedWord[] list, int from, int to)
@@ -112,7 +114,7 @@ internal sealed class WordDiff(ListedWord[] a, ListedWord[] b, WordNames names, 
         int steps = 0, foundX = 0, foundK = 0;
         for (var d = 1; d <= most && (d == 1 || left > 0); d++)
         {
-            long walked = d + 1, best = -1;
+            long walked = d + 1, best = -1, offTarget = 0;
             for (var k = -d; k <= d; k += 2)
             {
                 var x = Math.Max(furthest[middle + k + 1], furthest[middle + k - 1] + 1);
@@ -123,7 +125,8 @@ internal sealed class WordDiff(ListedWord[] a, ListedWord[] b, WordNames names, 
                     var start = x;
                     while (x < n && y < m && a[a0 + x].Id == b[b0 + y].Id) { x++; y++; }
                     walked += x - start;
-                    if ((long)x + y > best) (best, foundX, foundK) = ((long)x + y, x, k);
+                    // Of several that are as far the one nearest to the end of both, or a search that is cut short would run through one text and leave the other behind.
+                    if ((long)x + y is var far && Math.Abs(k - ((long)n - m)) is var off && (far > best || far == best && off < offTarget)) (best, offTarget, foundX, foundK) = (far, off, x, k);
                 }
                 furthest[middle + k] = x;
                 _trace.Add(x);
