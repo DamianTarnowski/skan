@@ -36,6 +36,54 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task Pages_are_taken_out_into_a_new_pdf()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Add("a.pdf", SamplePdf.Make(Pages));
+        var taken = await ToolProcess.RunAsync(folder.Path, null, "a.pdf", "--take", "3,1-2", "-o", "pages.pdf");
+        Assert.Equal((0, "", ""), taken);
+        var path = Path.Combine(folder.Path, "pages.pdf");
+        Assert.Equal("<!-- page 1 -->\n\nTrzecia strona jest ostatnia.\n\n<!-- page 2 -->\n\nZażółć gęślą jaźń na pierwszej stronie.", (await ToolProcess.RunAsync(folder.Path, null, "pages.pdf", "--pages", "1-2", "--page-markers")).Output.TrimEnd());
+
+        // Nothing is written over, least of all the document itself.
+        var before = File.ReadAllBytes(path);
+        foreach (var name in (string[])["pages.pdf", "a.pdf"])
+        {
+            var again = await ToolProcess.RunAsync(folder.Path, null, "a.pdf", "--take", "1", "-o", name);
+            Assert.Equal(2, again.Code);
+            Assert.Contains("already a file of this name", again.Error);
+        }
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal(SamplePdf.Make(Pages), File.ReadAllBytes(Path.Combine(folder.Path, "a.pdf")));
+
+        // From the standard input to the standard output, byte for byte the same.
+        using (var process = ToolProcess.Start(folder.Path, "-", "--take=3,1-2"))
+        {
+            await process.StandardInput.BaseStream.WriteAsync(SamplePdf.Make(Pages));
+            process.StandardInput.Close();
+            using var output = new MemoryStream();
+            await process.StandardOutput.BaseStream.CopyToAsync(output);
+            await process.WaitForExitAsync();
+            Assert.Equal(before, output.ToArray());
+        }
+
+        folder.Add("a.txt", "No PDF"u8.ToArray());
+        (int, string, string[])[] wrong =
+        [
+            (3, "only be taken out of a PDF", ["a.txt", "--take", "1", "-o", "x.pdf"]), (3, "has 3 pages", ["a.pdf", "--take", "2-4", "-o", "x.pdf"]), (2, "--take takes pages", ["a.pdf", "--take", "2-", "-o", "x.pdf"]),
+            (2, "--take takes pages", ["a.pdf", "--take", "1,,2"]), (2, "--take takes pages", ["a.pdf", "--take", "1-2000000000"]), (2, "goes only with", ["a.pdf", "--take", "1", "--json"]), (2, "", ["none.pdf", "--take", "1", "-o", "x.pdf"]),
+        ];
+        foreach (var (code, message, args) in wrong)
+        {
+            var result = await ToolProcess.RunAsync(folder.Path, null, args);
+            Assert.Equal((code, ""), (result.Code, result.Output));
+            Assert.StartsWith("skan: ", result.Error);
+            Assert.Contains(message, result.Error);
+        }
+        Assert.False(File.Exists(Path.Combine(folder.Path, "x.pdf")));
+    }
+
+    [Fact]
     public async Task Quotations_and_chunks()
     {
         using var folder = new TemporaryFolder();

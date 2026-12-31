@@ -4,7 +4,7 @@
 
 Packages: `Skan` (the library), `Skan.Tool` (command `skan` and an MCP server, `skan mcp`), `Skan.DataIngestion` (reader for Microsoft.Extensions.DataIngestion).
 
-The main calls: `Document.ReadFileAsync(path)`, `Document.ReadAsync(stream)` and `Document.Read(bytes)` give `ReadResult.Done` with a `Document` or `ReadResult.Rejected` with a reason. A `Document` has `ToMarkdown()`, `ToText()`, `ToJson()`, `Chunks()` for search indexes and `Locate(quote)`, which finds a quotation with its page and rectangles.
+The main calls: `Document.ReadFileAsync(path)`, `Document.ReadAsync(stream)` and `Document.Read(bytes)` give `ReadResult.Done` with a `Document` or `ReadResult.Rejected` with a reason. A `Document` has `ToMarkdown()`, `ToText()`, `ToJson()`, `Chunks()` for search indexes and `Locate(quote)`, which finds a quotation with its page and rectangles. Skan does no OCR: `page.NeedsOcr` tells which pages are only a scan, and `PdfPages.Take(bytes, pages)` (or `skan file.pdf --take 2,5-7 -o new.pdf`) makes a small PDF of them. The MCP server shows such pages to a model that can see with its tool `view_scanned_pages`.
 
 ## Docs
 

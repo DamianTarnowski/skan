@@ -20,9 +20,15 @@ internal sealed record Arguments
     public int MaxTokens { get; private init; } = 512;
     public int Overlap { get; private init; }
     public bool PageMarkers { get; private init; }
+    /// <summary>Pages to take out into a new PDF, in this order; none when the document is to be read.</summary>
+    public IReadOnlyList<int> Take { get; private init; } = [];
+
     public string? OutputPath { get; private init; }
     public bool Help { get; private init; }
     public bool Version { get; private init; }
+
+    /// <summary>The password from the command line or, when there is none, from the environment.</summary>
+    public string? PasswordGiven => Password ?? (Environment.GetEnvironmentVariable("SKAN_PASSWORD") is { Length: > 0 } password ? password : null);
 
     /// <summary>What is wrong with the command line; null when nothing is.</summary>
     public string? Problem { get; private init; }
@@ -32,6 +38,8 @@ internal sealed record Arguments
 
           skan <file> [options]        PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV, mail, text
           skan - [options]             the same from the standard input
+          skan <file.pdf> --take 2,5-7 -o pages.pdf
+                                       these pages as a new, small PDF, for example those that need OCR
           skan mcp [--root <folder>]   an MCP server for AI assistants, over standard input and output
 
         What to write
@@ -49,7 +57,7 @@ internal sealed record Arguments
           --overlap <n>          with --chunks: tokens repeated from the one before (0)
           --ignore-case          with --find
           --attachments <folder> also saves the files inside the document there, never over an existing file
-          -o, --output <file>    writes there instead of the standard output
+          -o, --output <file>    writes there instead of the standard output; a text replaces a file that exists, --take never does
           --help, --version
 
         The output is UTF-8. Warnings go to the standard error.
@@ -74,7 +82,7 @@ internal sealed record Arguments
             }
             string? value = null;
             if (name.StartsWith("--", StringComparison.Ordinal) && name.IndexOf('=') is var sign and > 0) (name, value) = (name[..sign], name[(sign + 1)..]);
-            if (name is "--pages" or "--password" or "--find" or "--max-tokens" or "--overlap" or "--attachments" or "--output" or "-o")
+            if (name is "--pages" or "--password" or "--find" or "--max-tokens" or "--overlap" or "--attachments" or "--take" or "--output" or "-o")
             {
                 if (value is null && ++i < args.Length) value = args[i];
                 if (string.IsNullOrEmpty(value)) return Wrong($"{name} needs a value.");
@@ -96,6 +104,10 @@ internal sealed record Arguments
                 case "--password": made = made with { Password = value }; break;
                 case "--attachments": made = made with { AttachmentsTo = value }; break;
                 case "--output" or "-o": made = made with { OutputPath = value }; break;
+                case "--take":
+                    if (!Chosen(value!, out var chosen)) return Wrong($"--take takes pages such as 2,5-7, at most {ReadLimits.Default.MaxPages} of them.");
+                    made = made with { Take = chosen };
+                    break;
                 case "--pages":
                     if (!Pages(value!, out var first, out var last)) return Wrong("--pages takes one page or a range, such as 3, 3-7 or 3-.");
                     made = made with { FirstPage = first, LastPage = last };
@@ -108,12 +120,27 @@ internal sealed record Arguments
             }
         }
         if (made.Path is null) return args.IsEmpty ? new() { Help = true } : Wrong("Which file? Give its name, or - for the standard input.");
+        if (made.Take.Count > 0 && (shape is not null || made.AsJson || made.FirstPage > 1 || made.LastPage is not null || made.AttachmentsTo is not null))
+            return Wrong("--take makes a PDF and does not read the text. It goes only with --password and --output.");
         if (made.Overlap > made.MaxTokens / 2) return Wrong("--overlap can be at most half of --max-tokens.");
         if (made.AsJson && shape is Shape.Text) return Wrong("Choose one of --text and --json.");
         return made with { Shape = shape ?? (made.AsJson ? Shape.Json : Shape.Markdown) };
     }
 
     private static Arguments Wrong(string problem) => new() { Problem = problem };
+
+    private static bool Chosen(string text, out List<int> pages)
+    {
+        pages = [];
+        foreach (var part in text.Split(',', StringSplitOptions.TrimEntries))
+        {
+            if (!Pages(part, out var first, out var last) || last is null && part.EndsWith('-')) return false;
+            var end = last ?? first;
+            if (end - first >= ReadLimits.Default.MaxPages - pages.Count) return false;
+            for (var page = first; page <= end; page++) pages.Add(page);
+        }
+        return true;
+    }
 
     private static bool Pages(string text, out int first, out int? last)
     {
