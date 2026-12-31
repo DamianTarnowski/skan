@@ -19,6 +19,8 @@
     <None Include="../Skan/icon.png" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <Using Include="Skan.Answering" />
     <ProjectReference Include="../Skan/Skan.csproj" />
     <InternalsVisibleTo Include="Skan.Tests" />
   </ItemGroup>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Tools for Microsoft.Extensions.AI that let a language model read your documents, cite them with the page, check amounts and dates before it states them, read tables as records and see tracked changes and hidden text. For PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail, read by the Skan library.</Description>
+    <PackageTags>$(PackageTags);microsoft-extensions-ai;ai-tools;function-calling;agents</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <!-- It cannot be a stable package while the one it adapts to is not. -->
+    <NoWarn>$(NoWarn);NU5104</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../Skan/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <ProjectReference Include="../Skan/Skan.csproj" />
+  </ItemGroup>
+</Project>

@@ -10,6 +10,7 @@
     <None Include="../../src/Skan.Tool/.mcp/server.json" Link="server.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Skan/Skan.csproj" />
     <ProjectReference Include="../../src/Skan.DataIngestion/Skan.DataIngestion.csproj" />
+    <ProjectReference Include="../../src/Skan.Extensions.AI/Skan.Extensions.AI.csproj" />
     <ProjectReference Include="../../src/Skan.Tool/Skan.Tool.csproj" />
   </ItemGroup>
 </Project>

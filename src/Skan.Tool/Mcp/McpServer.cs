@@ -145,7 +145,7 @@ internal sealed class McpServer(Tools tools, Folders folders, Action<string> log
         var meta = parameters is { } p && p.TryGetProperty("_meta", out var m) && m.ValueKind == JsonValueKind.Object ? m : default;
         if (meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty(Meta + "protocolVersion", out var given))
         {
-            var version = given.ValueKind == JsonValueKind.String ? Text(given) : null;
+            var version = given.ValueKind == JsonValueKind.String ? Json.String(given) : null;
             if (version is null) return Failure(id, InvalidParams, "The protocol version must be a string.");
             if (version != Modern)
                 return Failure(id, UnsupportedVersion, "Unsupported protocol version", w =>
@@ -176,7 +176,7 @@ internal sealed class McpServer(Tools tools, Folders folders, Action<string> log
             try
             {
                 var result = await tools.CallAsync(name, arguments, cancel.Token).ConfigureAwait(false);
-                answer = Success(id, modern, result.Write);
+                answer = Success(id, modern, to => Tools.Write(to, result));
             }
             finally
             {
@@ -287,21 +287,7 @@ internal sealed class McpServer(Tools tools, Folders folders, Action<string> log
         }
     }
 
-    private static string? TextOf(JsonElement of, string name) => of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var value) ? Text(value) : null;
-
-    /// <summary>The string; null when it is none, or holds half of a character.</summary>
-    internal static string? Text(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.String) return null;
-        try
-        {
-            return value.GetString();
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-    }
+    private static string? TextOf(JsonElement of, string name) => of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var value) ? Json.String(value) : null;
 
     /// <summary>The lines that are not empty; null for one that is too long, which is skipped without being kept.</summary>
     private static async IAsyncEnumerable<byte[]?> Lines(Stream input)

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
-namespace Skan.Tool;
+namespace Skan.Answering;
 
 /// <summary>JSON written by hand: it works in NativeAOT, and the names are chosen and not taken from the code.</summary>
 internal static class Json
@@ -62,6 +62,20 @@ internal static class Json
     /// <summary>The start of a text, with a mark when it is not all of it.</summary>
     public static string Short(string text, int most) =>
         text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 1]) ? most - 1 : most)] + "…";
+
+    /// <summary>The string; null when it is none, or holds half of a character.</summary>
+    public static string? String(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return null;
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     private static void Pages(Utf8JsonWriter to, int? first, int? last)
     {

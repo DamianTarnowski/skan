@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="src/Skan/Skan.csproj" />
   <Project Path="src/Skan.DataIngestion/Skan.DataIngestion.csproj" />
+  <Project Path="src/Skan.Extensions.AI/Skan.Extensions.AI.csproj" />
   <Project Path="src/Skan.Tool/Skan.Tool.csproj" />
   <Project Path="tests/Skan.Corpus/Skan.Corpus.csproj" />
   <Project Path="tests/Skan.Tests/Skan.Tests.csproj" />

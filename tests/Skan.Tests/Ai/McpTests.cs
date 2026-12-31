@@ -73,7 +73,7 @@ public sealed class McpTests : IDisposable
         Assert.Equal("2026-07-28", discovered.GetProperty("supportedVersions")[0].GetString());
         Assert.Equal("skan", discovered.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         var listed = (await AskAsync($$$$"""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{ {{{{Meta}}}} }}""")).GetProperty("result");
-        Assert.Equal(["read_document", "find_quote", "list_attachments", "document_info", "view_scanned_pages", "find_values", "read_tables", "list_changes"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
+        Assert.Equal(["read_document", "find_quote", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
         Assert.True(listed.GetProperty("ttlMs").GetInt64() > 0);
         Assert.Equal("public", listed.GetProperty("cacheScope").GetString());
         var other = await AskAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}""");

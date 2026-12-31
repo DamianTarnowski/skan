@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace Skan.Tool.Mcp;
+namespace Skan.Answering;
 
 /// <summary>Answers about numbers, dates, tables and tracked changes. All of them are data for a model, which is to check what it says before it says it.</summary>
 internal static class Checks
