@@ -100,7 +100,13 @@ internal sealed class SheetCells(ReadContext context, int number)
                 context.Hide(hidden, HiddenReason.Invisible, number);
             }
             if (value is not null || text is { Length: > 0 }) { if (!context.KeepHidden) return; shown = value is { } kept ? NumberFormat.General(kept) : text; }
-            else if (formula is null || cell.IsEmptyText) return;
+            else if (formula is null) return;
+            else if (cell.IsEmptyText)
+            {
+                // Forms are filled with these to their last row, and a table of blank rows helps nobody.
+                context.Warn(WarningKind.LeftOut, "Some formulas have an empty text as their result; they are left out.", number);
+                return;
+            }
             else
             {
                 shown = formula;

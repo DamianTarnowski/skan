@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-preview.2 (unreleased)
+
+- PDF: a paragraph or a note that a page cuts says where each part of it stands: `TextBlock.Parts`, `parts` in JSON, `lastPage` in `Skan.DataIngestion`.
+- PDF: notes go on over the page, and small print under an article, entries of an index and labels of a chart are no longer taken for notes.
+- Mail: what the sender wrote is told apart from the older mails below it and from the signature, in `.eml`, `.msg` and `winmail.dat`: `BlockRole.Quoted`, `BlockRole.Forwarded`, `BlockRole.Signature`. Nothing is left out unless you ask for it: `MarkdownOptions.QuotedMails`, `Signatures` and `MailMarkers`, the same in `ToText` and in `SkanDocumentReader`.
+- `Chunk.Role`; a chunk never mixes new text with quoted text or a signature.
+- Tool: `--no-quoted`, `--no-signatures`, `--mail-markers`. MCP server: `read_document` marks the parts of a mail and takes `new_text_only`.
+- Excel: dates before March 1900 and at the end of the calendar, fractions, large numbers, shared formulas, cells without an address, headers of the first and of even pages. Text hidden by a format or inside a comment is set apart. A formula whose result is an empty text is left out with a warning.
+- Sheets take half the memory for each cell, and a small file that repeats a row a million times is refused before the rows are made.
+- Small files with millions of attributes, levels, names or styles no longer take all the memory.
+- A text, a mail or a web page that mentions `%PDF-` is no longer taken for a PDF, and pieces of HTML, mails and RTF are recognised better.
+- Code compiled against preview.1 has to be compiled again: `ToText` and the constructor of `Chunk` have more parameters.
+
 ## 0.1.0-preview.1 (2026-12-31)
 
 First package.

@@ -37,6 +37,16 @@ public class XlsxTests
         Assert.Equal("=SUM(A2:$B$1)*LOG10(2)&\"A1\"", table.Cells[1].Formula);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void A_formula_whose_result_is_an_empty_text_is_left_out_and_said_so(string result)
+    {
+        var document = Read(Xlsx([$"<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\" t=\"str\"><f>IF(A1=1,\"\",A1)</f><v>{result}</v></c></row></sheetData>"]));
+        Assert.Equal("1", Assert.Single(One(document).Cells).Text);
+        Assert.Equal(WarningKind.LeftOut, Assert.Single(document.Warnings).Kind);
+    }
+
     [Fact]
     public void Tables_apart_on_one_sheet_come_apart()
     {
