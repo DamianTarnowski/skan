@@ -12,7 +12,7 @@ part of Skan. They were 206 articles that their authors published under CC BY in
 PubMed Central, the files of the ICDAR 2013 table competition and the pages of
 opendataloader-bench on which Skan is tuned (docs/roadmap.md says which), and
 pages of 11 public PDFs, most of them from the test files of other open-source
-projects.
+projects, and 300 tables that we made up.
 
 The tables in src/Skan/Pdf/Data, which say what the names and the numbers of
 glyphs stand for, are made by eng/make_tables.py from two sets of data that

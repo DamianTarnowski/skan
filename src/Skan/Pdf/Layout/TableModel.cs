@@ -19,6 +19,9 @@ internal static partial class TableModel
     /// <summary>Text taken for a table is worse than a table read as text, so the answer has to be clear.</summary>
     public static bool IsTable(double[] signs) => Network.Answer(Weights, Units, Signs, Added, signs) > Sure;
 
+    /// <summary>A letter of Chinese, Japanese or Korean, and no sign of theirs, nor one that a font keeps for itself.</summary>
+    private static bool IsChinese(char c) => c >= '\u2E80' && char.IsLetterOrDigit(c);
+
     private const double Sure = 1;
 
     /// <param name="lines">The lines from the top, with what each has in each column.</param>
@@ -73,9 +76,9 @@ internal static partial class TableModel
                 var words = text.Count(char.IsLetter);
                 if (words == 0) wordless++;
                 if (words >= 3 && char.IsAsciiDigit(text[^1])) ends++; // the entry of an index and its pages
-                if (text.Length <= 2 && text[0] < '\u2E80') tiny++;
+                if (text.Length <= 2 && !IsChinese(text[0])) tiny++;
                 foreach (var t in text)
-                    if (t >= '\u2E80') letters[c]++; // a sign of Chinese says as much as several letters
+                    if (IsChinese(t)) letters[c]++; // says as much as several letters
                     else if (!char.IsLetterOrDigit(t) && t != ' ' && char.GetUnicodeCategory(t) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)) symbols++;
                 if (open[c]) continue;
                 open[c] = true;

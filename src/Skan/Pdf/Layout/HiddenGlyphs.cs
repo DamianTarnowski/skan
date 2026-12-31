@@ -92,6 +92,16 @@ internal static class HiddenGlyphs
         return White;
     }
 
+    /// <summary>Whether a small figure can be seen: nothing was painted over it later, and it does not have the colour of what it lies on.</summary>
+    public static bool IsSeen(PageDrawing page, in Figure figure, ReadContext context)
+    {
+        double x = (figure.Bounds.Left + figure.Bounds.Right) / 2, y = (figure.Bounds.Top + figure.Bounds.Bottom) / 2;
+        context.Work(1 + page.Fills.Count / 8);
+        for (var i = page.Fills.Count - 1; i >= figure.Next; i--) if (page.Fills[i] is { Cover: not Cover.None } over && Holds(over.Bounds, x, y, 0) && !over.IsOpenAt(x, y, context)) return false;
+        for (var i = figure.First - 1; i >= 0; i--) if (page.Fills[i] is var under && Holds(under.Bounds, x, y, 0.5) && !under.IsOpenAt(x, y, context)) return !IsNear(under.Colour, figure.Colour);
+        return !IsNear(White, figure.Colour);
+    }
+
     private static bool Holds(Bounds place, double x, double y, double slack) => x >= place.Left - slack && x <= place.Right + slack && y >= place.Top - slack && y <= place.Bottom + slack;
 
     /// <summary>The areas painted over text that was there before, sorted by where they are, because each letter asks for them.</summary>

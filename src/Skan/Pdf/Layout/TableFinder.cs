@@ -48,7 +48,7 @@ internal sealed class TableFinder(ReadContext context)
         foreach (var fill in page.Fills)
         {
             var f = frame.In(fill.Bounds);
-            if (fill.Holes is null && fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
+            if (fill.Shape is null && fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
         }
         _grounds.Clear();
         _isPainted = false;
@@ -88,10 +88,16 @@ internal sealed class TableFinder(ReadContext context)
             var bars = rows[from].Count(IsBar);
             if (bars < 2) continue;
             var found = new List<List<LayoutWord>> { rows[from] };
-            var drawn = new List<LayoutWord>(); // "-----+-----"
+            var drawn = new List<LayoutWord>(); // "-----+-----" between the rows
+            var line = new List<LayoutWord>(); // the same, when it is not known yet whether another row follows
             for (; to < rows.Count && rows[to][0].Base - rows[to - 1][0].Base < 3 * rows[to][0].Size; to++)
-                if (rows[to].TrueForAll(w => w.Text.Length > 1 && w.Text.AsSpan().IndexOfAnyExcept("-=_+|:") < 0)) drawn.AddRange(rows[to]);
-                else if (rows[to].Count(IsBar) == bars && Math.Abs(rows[to][0].Left - rows[from][0].Left) < 8 * rows[to][0].Size) found.Add(rows[to]); // a row that stands elsewhere is not under these headings
+                if (rows[to].TrueForAll(w => w.Text.Length > 2 && w.Text.AsSpan().IndexOfAnyExcept("-=_+|:") < 0)) line.AddRange(rows[to]);
+                else if (rows[to].Count(IsBar) == bars && Math.Abs(rows[to][0].Left - rows[from][0].Left) < 8 * rows[to][0].Size) // a row that stands elsewhere is not under these headings
+                {
+                    found.Add(rows[to]);
+                    drawn.AddRange(line);
+                    line.Clear();
+                }
                 else break;
             if (found.Count < 2) continue;
             // Bars around the whole row part nothing.
@@ -101,6 +107,8 @@ internal sealed class TableFinder(ReadContext context)
             var box = found[0][0].Bounds;
             foreach (var row in found) foreach (var word in row) box = box.Union(word.Bounds);
             if (Finished(cells, found.Count, columns, box, 0) is not { } table) continue;
+            // The one that closes the table has the marks of its columns; a line to sign on has none.
+            if (line.Exists(w => w.Text.AsSpan().ContainsAny('+', '|')) && line.TrueForAll(w => w.Left > box.Left - w.Size && w.Left < box.Right)) drawn.AddRange(line);
             output.Add(table);
             foreach (var row in found) used.UnionWith(row);
             used.UnionWith(drawn);
@@ -128,7 +136,7 @@ internal sealed class TableFinder(ReadContext context)
                     if (i == 0 && !inside.Exists(w => w.Text.Any(char.IsLetterOrDigit))) return null;
                     if (inside.Exists(w => w.Text is "=" or "<" or ">" or "≤" or "≥")) return null;
                     double left = start > 0 ? row[start - 1].Right : row[0].Left, right = at < row.Count ? row[at].Left : row[^1].Right;
-                    cells.Add(new(i, c, 1, 1, inside, new(left, top, right, bottom)));
+                    cells.Add(new(i, c, 1, 1, inside, new(left, top, Math.Max(left, right), bottom)));
                 }
             }
             return cells;
@@ -1436,7 +1444,7 @@ internal sealed class TableFinder(ReadContext context)
         // The index of a book: in every column most of the entries end with the numbers of their pages.
         if (rows.Count >= 6 && Enumerable.Range(0, lanes.Count).All(c => placed.Where(p => p.First == c && p.Last == c).ToList() is { Count: >= 4 } own && own.Count(p => IsEntry(p.Piece.Words) || IsReference(p.Piece.Words)) * 2 > own.Count)) return true;
         // One whose entries name sections: "Air changes 10.6", "See also Ventilation".
-        if (rows.Count >= 6 && placed.Count(p => p.Piece.Words is [{ Text: "See" or "see" }, _, ..]) is >= 2 and var see && placed.Count(p => IsReference(p.Piece.Words)) + see is var all && all * 3 > placed.Count) return true;
+        if (rows.Count >= 6 && placed.Count(p => IsSee(p.Piece.Words)) >= 2 && placed.Count(p => IsSee(p.Piece.Words) || IsReference(p.Piece.Words)) * 3 > placed.Count) return true;
         // The marks of a list, or the dots of a table of contents.
         var marks = placed.Count(p => p.First == 0 && p.Last == 0 && Lists.IsMark(p.Piece.Words));
         if (marks * 10 > 6 * rows.Count) return true;
@@ -1451,6 +1459,8 @@ internal sealed class TableFinder(ReadContext context)
             }
         }
         return rows.Count(r => r.Exists(w => w.Text.Contains("....", StringComparison.Ordinal) || w.Text.Contains("……", StringComparison.Ordinal))) * 3 >= rows.Count;
+
+        static bool IsSee(List<LayoutWord> words) => words is [{ Text: "See" or "see" }, _, ..];
     }
 
     /// <summary>Whether many of the signs are neither letters nor digits nor what goes with them: the font does not say what its letters are, and columns found among them are chance.</summary>

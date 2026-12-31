@@ -21,6 +21,28 @@ public class DrawnTextTests
         Assert.Equal((WarningKind.UnreadableText, 1), Assert.Single(document.Warnings) is var warning ? (warning.Kind, warning.Page) : default);
     }
 
+    [Theory]
+    [InlineData("", "1 g {0} 702 3 9 re f 0 g ", 0)] // painted over
+    [InlineData("0 g 60 690 400 25 re f 1 g ", "", 0)] // black on black
+    [InlineData("0 g 60 690 400 25 re f 1 g 1 G ", "", 1)] // white on black
+    [InlineData("", "{1}", 1)] // drawn twice
+    public void Only_a_sign_that_people_see_leaves_a_mark(string before, string after, int marks)
+    {
+        var end = 72 + Width("See art. 109", 10) + 0.2;
+        after = string.Format(System.Globalization.CultureInfo.InvariantCulture, after, end, Two(end, 703.5));
+        var document = Strict.Read(OnePage(before + At(72, 700, "See art. 109") + Two(end, 703.5) + after + At(end + 3.4, 700, ". A clause.")));
+        Assert.Equal(marks, document.ToText().Count(c => c == '\uFFFD'));
+        Assert.StartsWith("See art. 109", document.ToText());
+    }
+
+    [Fact]
+    public void A_sliver_of_a_figure_is_no_sign()
+    {
+        var end = 72 + Width("See art. 109", 10) + 0.2;
+        var document = Strict.Read(OnePage(At(72, 700, "See art. 109") + FormattableString.Invariant($"q {end + 2.55} 690 10 30 re W n ") + Two(end, 703.5) + "Q " + At(end + 3.4, 700, ". A clause.")));
+        Assert.DoesNotContain("\uFFFD", document.ToText());
+    }
+
     [Fact]
     public void A_letter_that_is_drawn_within_a_word_leaves_a_mark()
     {
@@ -69,6 +91,17 @@ public class DrawnTextTests
         var document = Strict.Read(OnePage(Lines(72, 700, 12, "Code | Price | Year", "-----+-------+------", "KLT | 42.50 | 2026", "ABC | 7.10 | 2024")));
         Assert.Equal((3, 3), Assert.Single(document.Blocks.OfType<Table>()) is var table ? (table.RowCount, table.ColumnCount) : default);
         Assert.DoesNotContain("---", document.ToText());
+    }
+
+    [Theory]
+    [InlineData("-----+-------+------", false)]
+    [InlineData("____________________", true)] // to sign on
+    [InlineData("::: === :::", true)]
+    public void What_stands_under_a_table_with_bars_is_lost_only_when_it_closes_the_table(string last, bool stays)
+    {
+        var document = Strict.Read(OnePage(Lines(72, 700, 12, "Code | Price | Year", "KLT | 42.50 | 2026", "ABC | 7.10 | 2024", last)));
+        Assert.Equal((3, 3), Assert.Single(document.Blocks.OfType<Table>()) is var table ? (table.RowCount, table.ColumnCount) : default);
+        Assert.Equal(stays ? last : "", string.Join("/", document.Blocks.OfType<TextBlock>().Select(b => b.Text)));
     }
 
     [Fact]

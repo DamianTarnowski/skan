@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Skan.Pdf.Layout;
 using Skan.Reading;
 
 namespace Skan.Pdf;
@@ -33,18 +34,21 @@ internal static class DrawnSigns
         }
         var found = new List<Glyph>();
         foreach (var figure in Whole(page.Figures))
-            if (Between(glyphs, rows, figure, context) is { } sign) found.Add(sign);
+            if (Between(glyphs, rows, figure.Bounds, context) is { } sign && HiddenGlyphs.IsSeen(page, figure, context)) found.Add(sign);
         page.Glyphs.AddRange(found);
         return found.Count;
     }
 
-    /// <summary>Two digits drawn one after the other are one sign.</summary>
-    private static List<Bounds> Whole(List<Bounds> figures)
+    /// <summary>Two digits drawn one after the other are one sign, and so is one that is filled first and then drawn around.</summary>
+    private static List<Figure> Whole(List<Figure> figures)
     {
-        var output = new List<Bounds>();
-        foreach (var f in figures)
-            if (output.Count > 0 && output[^1] is var o && f.Left > o.Left && f.Left - o.Right < 0.4 * o.Height && f.Left - o.Right > -0.2 * o.Height && Math.Abs(f.Bottom - o.Bottom) < 0.25 * o.Height && Math.Abs(f.Top - o.Top) < 0.25 * o.Height) output[^1] = o.Union(f);
-            else output.Add(f);
+        var output = new List<Figure>();
+        foreach (var figure in figures)
+        {
+            if (output.Count > 0 && (output[^1].Bounds, figure.Bounds) is var (o, f) && Math.Abs(f.Bottom - o.Bottom) < 0.25 * o.Height && Math.Abs(f.Top - o.Top) < 0.25 * o.Height
+                && (f.Left > o.Left && f.Left - o.Right < 0.4 * o.Height && f.Left - o.Right > -0.2 * o.Height || f.Left > o.Left - 0.1 * o.Height && f.Right < o.Right + 0.1 * o.Height)) output[^1] = output[^1] with { Bounds = o.Union(f) };
+            else output.Add(figure);
+        }
         return output;
     }
 

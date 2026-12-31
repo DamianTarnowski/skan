@@ -46,34 +46,73 @@ internal enum Cover : byte { None, Paint, Picture }
 /// <summary>A filled area. <paramref name="Before"/> is the number of glyphs drawn before it, so it lies under those that come later, and over the others when it covers them.</summary>
 internal readonly record struct Fill(Bounds Bounds, int Colour, int Before, Cover Cover)
 {
-    /// <summary>The openings of a frame: what stands in them is not under the paint.</summary>
-    public Holes? Holes { get; init; }
+    /// <summary>What else the figure is made of, for one with openings: what stands in them is not under the paint.</summary>
+    public Shape? Shape { get; init; }
 
     /// <summary>Whether a point lies in one of its openings.</summary>
-    public bool IsOpenAt(double x, double y, ReadContext context) => Holes is not null && Holes.Has(x, y, context);
+    public bool IsOpenAt(double x, double y, ReadContext context) => Shape is not null && Shape.IsOpenAt(x, y, context);
 }
 
-/// <summary>Figures within a filled figure that leave it open. Only their true shape counts: the box around a thin slanted one would let text through that is painted over.</summary>
-internal sealed class Holes(bool isEvenOdd)
+/// <summary>A small figure, what it is painted with, and which of the filled areas are its own: those before <paramref name="First"/> lie under it, those from <paramref name="Next"/> on over it.</summary>
+internal readonly record struct Figure(Bounds Bounds, int Colour, int First, int Next);
+
+/// <summary>
+/// The figures within a filled figure. Whether they leave it open or paint it again is told as a program that draws it would: by how many times, and in which direction, all of them go around a point.
+/// </summary>
+/// <param name="isEvenOdd">Which of the two rules of PDF the figure is filled by.</param>
+/// <param name="around">How many times the outer figure goes around what is in it; below zero the other way round.</param>
+internal sealed class Shape(bool isEvenOdd, int around)
 {
+    private const int MostBands = 64;
+
     private readonly List<(Bounds Box, (double X, double Y)[] Edge)> _all = [];
+    private List<int>[]? _bands; // which of them there are at each height, once they are many
+    private double _top, _step;
 
     public void Add(Bounds box, (double X, double Y)[] edge) => _all.Add((box, edge));
 
-    public bool Has(double x, double y, ReadContext context)
+    public bool IsOpenAt(double x, double y, ReadContext context)
     {
-        context.Work(1 + _all.Count / 8);
-        var around = 0; // how many of them go around the point: within one it is open, within two it is painted again
-        foreach (var (box, edge) in _all)
+        var times = around;
+        if (_all.Count <= 16)
         {
-            if (x < box.Left || x > box.Right || y < box.Top || y > box.Bottom) continue;
-            context.Work(1 + edge.Length / 4);
-            var isInside = false;
-            for (int i = 0, k = edge.Length - 1; i < edge.Length; k = i++)
-                if (edge[i].Y > y != edge[k].Y > y && x < edge[i].X + (y - edge[i].Y) / (edge[k].Y - edge[i].Y) * (edge[k].X - edge[i].X)) isInside = !isInside;
-            if (isInside) around++;
+            context.Work(1);
+            foreach (var one in _all) times += Around(one, x, y, context);
         }
-        return isEvenOdd ? around % 2 == 1 : around == 1;
+        else
+        {
+            _bands ??= Bands(context);
+            var here = _bands[(int)Math.Clamp((y - _top) / _step, 0, _bands.Length - 1)];
+            context.Work(1 + here.Count / 8);
+            foreach (var i in here) times += Around(_all[i], x, y, context);
+        }
+        return isEvenOdd ? times % 2 == 0 : times == 0;
+    }
+
+    private static int Around(in (Bounds Box, (double X, double Y)[] Edge) figure, double x, double y, ReadContext context)
+    {
+        var (box, edge) = figure;
+        if (x < box.Left || x > box.Right || y < box.Top || y > box.Bottom) return 0;
+        context.Work(1 + edge.Length / 4);
+        var times = 0;
+        for (int i = 0, k = edge.Length - 1; i < edge.Length; k = i++)
+            if (edge[i].Y > y != edge[k].Y > y && x < edge[i].X + (y - edge[i].Y) / (edge[k].Y - edge[i].Y) * (edge[k].X - edge[i].X)) times += edge[i].Y > y ? 1 : -1;
+        return times;
+    }
+
+    private List<int>[] Bands(ReadContext context)
+    {
+        _top = _all.Min(a => a.Box.Top);
+        var bands = new List<int>[Math.Min(MostBands, _all.Count / 4)];
+        _step = Math.Max(1e-3, (_all.Max(a => a.Box.Bottom) - _top) / bands.Length);
+        for (var b = 0; b < bands.Length; b++) bands[b] = [];
+        for (var i = 0; i < _all.Count; i++)
+        {
+            int from = (int)Math.Clamp((_all[i].Box.Top - _top) / _step, 0, bands.Length - 1), to = (int)Math.Clamp((_all[i].Box.Bottom - _top) / _step, 0, bands.Length - 1);
+            context.Work(1 + (to - from) / 4);
+            for (var b = from; b <= to; b++) bands[b].Add(i);
+        }
+        return bands;
     }
 }
 
@@ -94,7 +133,7 @@ internal sealed class PageDrawing(double width, double height, List<Glyph>? glyp
     /// <summary>Painted points, so small that only many of them in a row are a line.</summary>
     public List<Rule> Dots { get; } = [];
     /// <summary>Small figures that are neither lines nor boxes, such as a letter that is drawn and not written.</summary>
-    public List<Bounds> Figures { get; } = [];
+    public List<Figure> Figures { get; } = [];
     public List<Fill> Fills { get; } = [];
     public List<DrawnPicture> Pictures { get; } = [];
     public List<ContentMark> Marks { get; } = [];

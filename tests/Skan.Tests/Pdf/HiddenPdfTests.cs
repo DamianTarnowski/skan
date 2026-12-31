@@ -38,6 +38,11 @@ public class HiddenPdfTests
         ["under a box with a tiny opening far from them"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g 50 480 420 45 re {Hole(460, 482, 1, 1)} f")),
         ["under a white box with a thin slanted opening"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "1 g 50 480 420 45 re 55 485 m 55 485.4 l 460 520.4 l 460 520 l h f 0 g")),
         ["under a box whose opening is painted again"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g 50 480 420 45 re {Hole(60, 485, 200, 35)} {Hole(62, 487, 196, 31)} f")),
+        ["under a box and an island in its opening"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 50 480 420 45 re 55 483 410 39 re 60 486 200 33 re f*")),
+        // Three times around in the other direction is more than the one time that would open it.
+        ["under what goes around them three times"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 50 480 420 45 re 60 485 m " + string.Concat(Enumerable.Repeat("60 520 l 260 520 l 260 485 l 60 485 l ", 3)) + "h f")),
+        ["under the smaller half of a figure eight"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 50 480 420 45 re 200 485 m 200 520 l 460 520 l 460 485 l 200 485 l 200 520 l 60 520 l 60 485 l h f")),
+        ["beside an opening with a curved side"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 40 380 500 330 re 60 390 m 60 520 l 193 220 327 820 460 520 c 460 390 l h f")),
         ["under the thick side of a round frame"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g {Round(50, 480, 420, 45)} h {Hole(200, 485, 200, 35)} f")),
     };
 
@@ -70,6 +75,9 @@ public class HiddenPdfTests
         ["in a frame painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 50 480 220 45 re 50.5 519.5 219 -39 re f"),
         ["in a frame with round corners painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g {Round(50, 480, 220, 45)} h 50.5 480.5 m 50.5 524.5 l 269.5 524.5 l 269.5 480.5 l h f"),
         ["in the second window of a round frame painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g {Round(50, 480, 420, 45)} h {Hole(300, 485, 100, 35)} {Hole(60, 485, 200, 35)} f"),
+        ["in the innermost of four figures"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g 50 480 420 45 re {Hole(52, 482, 416, 41)} {Hole(54, 484, 412, 37)} 60 486 200 33 re f"),
+        ["in an opening after a box of the same paint"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g 50 480 420 45 re 300 490 20 20 re {Hole(60, 485, 200, 35)} f"),
+        ["in an opening with a curved side"] = () => OnePage(Around + At(100, 540, "plain words") + "0 g 40 380 500 330 re 60 390 m 60 520 l 193 820 327 220 460 520 c 460 390 l h f"),
         ["in white on a dark round panel that has an opening elsewhere"] = () => OnePage(Around + $"0 0 0.4 rg {Round(50, 480, 420, 45)} h {Hole(400, 485, 20, 20)} f 1 g " + At(72, 500, "plain words") + "0 g"),
         ["with a line through them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 70 503 60 0.7 re f"),
         ["in a layer that is on"] = () => Layer("/D<</ON[@]>>", "/L", "plain words"),

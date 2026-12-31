@@ -8,7 +8,7 @@
 - PDF: tables printed up or down a level page, tables whose last line is missing, lines made of points, and tags or lines that do not agree with the boxes drawn around the cells.
 - PDF: rows written with bars, `Code | Price | Year`, are a table. Lines of full stops in a form stay in the text as places to fill in.
 - PDF: a sign that is drawn among the letters instead of written, such as the raised 2 of "art. 109²" in some statutes, leaves U+FFFD in its place and a warning, so that the text does not quietly name another article.
-- PDF: text in the openings of a frame that was painted after it is no longer taken for hidden, and only their true shape counts, so that a small opening elsewhere does not let covered text through.
+- PDF: text in the openings of a frame that was painted after it is no longer taken for hidden. What is open is told as a program that draws the page would, from the true shape of the frame, so that no covered text comes through.
 - Mail: what the sender wrote is told apart from the older mails below it and from the signature, in `.eml`, `.msg` and `winmail.dat`: `BlockRole.Quoted`, `BlockRole.Forwarded`, `BlockRole.Signature`. Nothing is left out unless you ask for it: `MarkdownOptions.QuotedMails`, `Signatures` and `MailMarkers`, the same in `ToText` and in `SkanDocumentReader`.
 - `Chunk.Role`; a chunk never mixes new text with quoted text or a signature.
 - Tool: `--no-quoted`, `--no-signatures`, `--mail-markers`. MCP server: `read_document` marks the parts of a mail and takes `new_text_only`.

@@ -28,7 +28,7 @@ internal static partial class RowModel
         if (lines.Count == 0) return output;
         // A text may be as wide as the lane up to the next column, whatever the longest one takes.
         var room = new double[columns];
-        for (var c = 0; c < columns; c++) room[c] = Math.Max(right[c], c + 1 < columns ? left[c + 1] - 0.8 * lines[0].Size : 0) - left[c];
+        for (var c = 0; c < columns; c++) room[c] = (c + 1 < columns ? Math.Max(right[c], left[c + 1] - 0.8 * lines[0].Size) : right[c]) - left[c];
         // The white between the lines is measured in each column by itself: where cells stand in the middle of the height of their row, the lines of two columns lie half a step apart.
         double[] letters = new double[columns], texts = new double[columns]; // how long the texts of each column are
         var last = new int[columns]; // the last line with something in the column
