@@ -123,6 +123,37 @@ public class OdsTests
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, Patience.Seconds(20));
     }
 
+    [Theory]
+    [InlineData("four cells")]
+    [InlineData("without texts")]
+    [InlineData("white")]
+    [InlineData("hidden")]
+    [InlineData("wide")]
+    public void A_row_that_says_it_stands_a_million_times_is_refused_before_it_is_made(string trap)
+    {
+        const string most = "table:number-rows-repeated=\"2147483647\"";
+        var four = string.Concat(Enumerable.Repeat(trap == "without texts" ? Value(1) : trap == "white" ? Cell("a", "table:style-name=\"W\"") : Value(1, "1"), 4));
+        var file = Ods(trap == "wide" ? string.Concat(Enumerable.Repeat(Row(Value(1, "1", "table:number-columns-repeated=\"16384\"")), 2_000)) : Row(four, most + (trap == "hidden" ? " table:visibility=\"collapse\"" : "")),
+            "<style:style style:name=\"W\" style:family=\"table-cell\"><style:text-properties fo:color=\"#ffffff\"/></style:style>");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(ReadRejection.TooLarge, Refused(file).Reason);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, trap == "wide" ? 400_000_000 : 5_000_000);
+    }
+
+    [Fact]
+    public void Rows_and_cells_that_stand_many_times_are_all_there()
+    {
+        // A column filled to its end, and below other rows merged cells with nothing in them, as LibreOffice writes them down to the last row.
+        var table = One(Read(Ods(Row(Value(0, "0"), "table:number-rows-repeated=\"1048576\""))));
+        Assert.Equal((1_048_576, "A1048576", "0"), (table.Cells.Count, table.Cells[^1].Address, table.Cells[^1].Text));
+        table = One(Read(Ods(Row(Cell("a") + Cell("b", "table:number-columns-repeated=\"3\""), "table:number-rows-repeated=\"5000\"") + Row(Cell("", "table:number-columns-spanned=\"2\" table:number-rows-spanned=\"1\"") + "<table:covered-table-cell/>", "table:number-rows-repeated=\"1043576\""))));
+        Assert.Equal((20_000, 5_000, 4), (table.Cells.Count, table.RowCount, table.ColumnCount));
+        Assert.Equal(("C4999", "b"), (table.Cells[^6].Address, table.Cells[^6].Text));
+        // What is counted is the text of each of them.
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Ods(Row(Cell("0123456789"), "table:number-rows-repeated=\"1001\"")), null, new() { MaxCharacters = 10_000 }));
+        Assert.Equal(1_000, One(Strict.Read(Ods(Row(Cell("0123456789"), "table:number-rows-repeated=\"1000\"")), null, new() { MaxCharacters = 10_004 })).Cells.Count);
+    }
+
     [Fact]
     public void Slides_are_pages_with_a_title_and_the_words_of_the_speaker()
     {

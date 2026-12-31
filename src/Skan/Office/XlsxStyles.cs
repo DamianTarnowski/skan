@@ -26,21 +26,38 @@ internal sealed class XlsxStyles
             switch (xml.Name)
             {
                 case "numFmts":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Int("numFmtId") is { } id && xml["formatCode"] is { } code) codes[id] = code;
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Int("numFmtId") is { } id && xml["formatCode"] is { } code)                     {
+                        context.Held(100 + code.Length * 2L);
+                        codes[id] = code;
+                    }
                     break;
                 case "fonts":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font") fonts.Add(Font(xml));
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font")
+                    {
+                        context.Held(250);
+                        fonts.Add(Font(xml));
+                    }
                     break;
                 case "fills":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "fill") fills.Add(Fill(xml));
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "fill")
+                    {
+                        context.Held(16);
+                        fills.Add(Fill(xml));
+                    }
                     break;
                 case "cellXfs":
                     for (var inner = xml.Enter(); xml.Next(inner);)
                     {
                         if (xml.Name != "xf") continue;
                         context.Work(8);
+                        context.Held(250);
                         var number = xml.Int("numFmtId") ?? 0;
-                        if (!formats.TryGetValue(number, out var known)) formats[number] = known = new(codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number));
+                        if (!formats.TryGetValue(number, out var known))
+                        {
+                            formats[number] = known = new(codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number));
+                            context.Work(known.Length * 4L);
+                            context.Held(200 + known.Length * 40L); // every sign of a format becomes something of its own
+                        }
                         var look = At(fonts, xml.Int("fontId"));
                         styles._styles.Add(new(known, look with { Behind = At(fills, xml.Int("fillId")) }));
                     }
@@ -83,6 +100,15 @@ internal sealed class XlsxStyles
     }
 
     // The first two colours of the theme are white paper and black ink in every workbook but a few, and so are these places of the palette.
-    private static int Colour(XmlPart xml) => xml["tint"] is { } tint && !XlsxReader.IsZero(tint) ? Look.Unknown
-        : Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
+    private static int Colour(XmlPart xml)
+    {
+        var colour = Plain();
+        if (xml["tint"] is not { } text || XlsxReader.IsZero(text)) return colour;
+        // A tint makes a colour lighter or darker (18.8.19). For greys that is easily said: white that is made lighter stays white. Others change in ways that depend on their hue.
+        var grey = colour & 255;
+        if (colour == Look.Unknown || colour != grey * 0x010101 || !double.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var tint) || !(Math.Abs(tint) <= 1)) return Look.Unknown;
+        return (int)Math.Round(tint > 0 ? grey + (255 - grey) * tint : grey * (1 + tint)) * 0x010101;
+
+        int Plain() => Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
+    }
 }

@@ -12,30 +12,36 @@ internal static class SheetTables
 
     internal readonly record struct Area(int Top, int Left, int Bottom, int Right);
 
-    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, string? Formula, string Address, HiddenReason? Unseen);
+    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, string? Formula, HiddenReason? Unseen);
 
-    public static IEnumerable<Table> Make(List<Cell> cells, List<Area> merged, List<Area> headers, int frozen, string name, int page, ReadContext context)
+    /// <summary>Cells that follow one another.</summary>
+    private readonly record struct Run(PieceList<Cell> Cells, int From, int Count)
+    {
+        public ref Cell this[int index] => ref Cells[From + index];
+    }
+
+    public static IEnumerable<Table> Make(PieceList<Cell> cells, List<Area> merged, List<Area> headers, int frozen, string name, int page, ReadContext context)
     {
         var spans = new Dictionary<(int, int), Area>();
         foreach (var area in merged) spans.TryAdd((area.Top, area.Left), area);
-        foreach (var band in Bands(cells.ToArray(), spans, context))
+        foreach (var band in Bands(new(cells, 0, cells.Count), spans, context))
             foreach (var part in Sides(band, spans, context))
                 yield return Make(part, spans, headers, frozen, name, page, context);
     }
 
     /// <summary>Parts cells at every gap of empty rows.</summary>
-    private static List<ArraySegment<Cell>> Bands(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, ReadContext context)
+    private static List<Run> Bands(Run cells, Dictionary<(int, int), Area> spans, ReadContext context)
     {
-        var bands = new List<ArraySegment<Cell>>();
+        var bands = new List<Run>();
         var columns = new HashSet<int>();
         int from = 0, last = 0, rows = 0, row = 0;
         for (var i = 0; i < cells.Count; i++)
         {
-            ref readonly var cell = ref cells.Array![cells.Offset + i];
+            ref readonly var cell = ref cells[i];
             // Cells strewn about would make a table with far more empty places than cells, so such a sheet is cut into several.
             if (i > from && cell.Row > last && (cell.Row - last > EmptyRowsBetween || (long)rows * columns.Count > 10_000 + 10L * (i - from)))
             {
-                bands.Add(cells[from..i]);
+                bands.Add(new(cells.Cells, cells.From + from, i - from));
                 (from, rows) = (i, 0);
                 columns.Clear();
             }
@@ -44,7 +50,7 @@ internal static class SheetTables
             columns.Add(cell.Column);
             last = Math.Max(last, spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var area) ? area.Bottom : cell.Row);
         }
-        if (cells.Count > from) bands.Add(cells[from..]);
+        if (cells.Count > from) bands.Add(new(cells.Cells, cells.From + from, cells.Count - from));
         context.Work(cells.Count);
         return bands;
     }
@@ -58,11 +64,12 @@ internal static class SheetTables
     }
 
     /// <summary>Parts a band where an empty column has a full table on both sides, and the two do not go row by row together.</summary>
-    private static List<ArraySegment<Cell>> Sides(ArraySegment<Cell> band, Dictionary<(int, int), Area> spans, ReadContext context)
+    private static List<Run> Sides(Run band, Dictionary<(int, int), Area> spans, ReadContext context)
     {
         var columns = new Dictionary<int, (Extent Extent, int Right)>();
-        foreach (var cell in band)
+        for (var i = 0; i < band.Count; i++)
         {
+            ref readonly var cell = ref band[i];
             var area = spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var found) ? found : new(cell.Row, cell.Column, cell.Row, cell.Column);
             var here = columns.TryGetValue(cell.Column, out var known) ? known : (Extent.None with { Columns = 1 }, cell.Column);
             columns[cell.Column] = (here.Item1.With(new(1, 0, area.Top, area.Bottom)), Math.Max(here.Item2, area.Right));
@@ -86,35 +93,39 @@ internal static class SheetTables
             right = Math.Max(right, reach);
         }
         if (cuts.Count == 0) return [band];
-        var sides = new List<List<Cell>>();
-        for (var i = 0; i <= cuts.Count; i++) sides.Add([]);
+        var sides = new List<PieceList<Cell>>();
+        for (var i = 0; i <= cuts.Count; i++) sides.Add(new());
         context.Work(band.Count);
-        foreach (var cell in band)
+        for (var i = 0; i < band.Count; i++)
         {
+            ref readonly var cell = ref band[i];
             var side = cuts.BinarySearch(cell.Column);
             sides[side >= 0 ? side + 1 : ~side].Add(cell);
         }
         // A side may be lower than the other and so have a gap of rows of its own.
-        return [.. sides.SelectMany(side => Bands(side.ToArray(), spans, context))];
+        return [.. sides.SelectMany(side => Bands(new(side, 0, side.Count), spans, context))];
     }
 
-    private static Table Make(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page, ReadContext context)
+    private static Table Make(Run cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page, ReadContext context)
     {
         var rows = new List<int>();
         var known = new HashSet<int>();
-        foreach (var cell in cells)
+        for (var i = 0; i < cells.Count; i++)
         {
+            ref readonly var cell = ref cells[i];
             if (rows.Count == 0 || rows[^1] != cell.Row) rows.Add(cell.Row);
             known.Add(cell.Column);
         }
         List<int> columns = [.. known.Order()];
         var made = new List<TableCell>(cells.Count);
         var row = 0;
-        foreach (var cell in cells)
+        for (var i = 0; i < cells.Count; i++)
         {
+            ref readonly var cell = ref cells[i];
             while (rows[row] != cell.Row) row++;
+            if ((i & 0xFFF) == 0) cells.Cells.Leave(cells.From + i); // the tables are made in the order of the cells, and hold millions of them once more
             var column = columns.BinarySearch(cell.Column);
-            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Formula = cell.Formula, Address = cell.Address, Spans = cell.Spans, Page = null };
+            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Formula = cell.Formula, Address = SheetCells.Address(cell.Row, cell.Column), Spans = cell.Spans, Page = null };
             if (spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var area)) one = one with { RowSpan = Upto(rows, area.Bottom) - row, ColumnSpan = Upto(columns, area.Right) - column };
             made.Add(one);
         }

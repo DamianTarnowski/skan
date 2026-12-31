@@ -50,6 +50,7 @@ internal sealed partial class HtmlPage
                 context.Work();
             }
             context.Work(columns);
+            context.Held(150); // for the cell and the paragraph in it; "<td>a" has five bytes
             if (_column + columns > _busy.Length)
             {
                 var length = Math.Max(_busy.Length * 2, _column + columns);

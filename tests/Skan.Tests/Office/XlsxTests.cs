@@ -123,6 +123,24 @@ public class XlsxTests
         Assert.True(watch.Elapsed < Patience.Seconds(20));
     }
 
+    [Fact]
+    public void A_million_groups_of_hidden_columns_cost_little()
+    {
+        var watch = Stopwatch.StartNew();
+        var file = Xlsx(["<cols>" + new StringBuilder().Insert(0, "<col min=\"1\" max=\"16384\" hidden=\"1\"/>", 900_000) + "</cols>" + Cells(("A1", "x"))]);
+        Assert.Equal("x", Assert.Single(Read(file).Hidden).Text);
+        Assert.True(watch.Elapsed < Patience.Seconds(10), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public void Cells_written_backwards_and_twice_come_in_order_and_as_they_were_written_last()
+    {
+        var rows = string.Concat(Enumerable.Range(0, 3_000).Select(i => $"<row r=\"{3_000 - i}\"><c r=\"B{3_000 - i}\"><v>{i}</v></c><c r=\"A{3_000 - i}\"><v>1</v></c></row>"));
+        var table = One(Read(Xlsx(["<sheetData>" + rows + "<row r=\"7\"><c r=\"A7\"><v>70</v></c></row></sheetData>"])));
+        Assert.Equal((6_000, "A1", "2999", "B3000", "0"), (table.Cells.Count, table.Cells[0].Address, table.Cells[1].Text, table.Cells[^1].Address, table.Cells[^1].Text));
+        Assert.Equal(("A7", "70"), (table.Cells[12].Address, table.Cells[12].Text));
+    }
+
     [Theory]
     [InlineData("0.00", 1.005, "1.01")]
     [InlineData("#,##0", 1234567, "1,234,567")]
@@ -146,5 +164,35 @@ public class XlsxTests
     [InlineData("0;-0;\"none\"", 0, "none")]
     [InlineData("\"Q\"0", 3, "Q3")]
     [InlineData("0,,\"M\"", 12000000, "12M")]
+    // The last day of the calendar, which contracts without an end have, and the first ones, when Excel counts a 29 February that never was.
+    [InlineData("yyyy-mm-dd", 2958465, "9999-12-31")]
+    [InlineData("yyyy-mm-dd hh:mm", 2958465.999, "9999-12-31 23:58")]
+    [InlineData("yyyy-mm-dd", 2958466, "2958466")]
+    [InlineData("ddd d mmm yyyy", 1, "Sun 1 Jan 1900")]
+    [InlineData("ddd yyyy-mm-dd", 59, "Tue 1900-02-28")]
+    [InlineData("ddd yyyy-mm-dd", 60, "Wed 1900-02-29")]
+    [InlineData("ddd yyyy-mm-dd", 61, "Thu 1900-03-01")]
+    [InlineData("yyyy-mm-dd", 45417.999999, "2024-05-05")]
+    [InlineData("yyyy-mm-dd", 45417.99999999999, "2024-05-06")]
+    [InlineData("h:mm:ss", 0.9999999, "0:00:00")]
+    // Fractions: without a place for whole numbers, with something around them, and larger than eleven digits.
+    [InlineData("?/?", 1.5, "3/2")]
+    [InlineData("?/?", 0, "0/1")]
+    [InlineData("0/10", 0.5, "5/10")]
+    [InlineData("# ?/?\" cal\"", 2.25, "2 1/4 cal")]
+    [InlineData("\"ca. \"# ?/8\\\"", -1.5, "-ca. 1 4/8\"")]
+    [InlineData("# ?/?", 123456789012, "123456789012")]
+    // Digits after the fifteenth are zeros, and a mantissa that is rounded up to ten becomes one.
+    [InlineData("0", 1.23456789012345678e29, "123456789012346000000000000000")]
+    [InlineData("0.0%", 1.23456789012345678e27, "123456789012346000000000000000.0%")]
+    [InlineData("0.00E+00", 9.995, "1.00E+01")]
+    [InlineData("0%", 1e307, "1E+307")]
+    [InlineData("0.00E+00", 5e-324, "4.94E-324")]
+    [InlineData("000000000000000000000000000000E+0", 1e29, "000000000000000000000000000100E+27")]
+    [InlineData("[h]:mm;([h]:mm)", -1.5, "(36:00)")]
+    [InlineData("[h]:mm", -1.5, "-36:00")]
+    [InlineData("#.##", 1, "1.")]
+    [InlineData("0.", 12, "12.")]
+    [InlineData("#.##", 0.5, ".5")]
     public void Numbers_look_as_their_format_says(string code, double value, string text) => Assert.Equal(text, new Skan.Office.NumberFormat(code).Text(value, false));
 }

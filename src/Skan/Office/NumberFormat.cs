@@ -50,6 +50,11 @@ internal sealed class NumberFormat
     /// <summary>How many signs the format has, all of which a number may go through.</summary>
     public int Length { get; }
 
+    /// <summary>How often a text comes in what it is shown as: a format may be made of a thousand @.</summary>
+    public int Repeats => ForText is { } section ? section.Tokens.Count(t => t.Kind == Kind.Text) : 1;
+
+    private Section? ForText => _sections.Count == MostSections ? _sections[3] : _sections[^1].HasText ? _sections[^1] : null;
+
     public NumberFormat(string code)
     {
         if (code.Length > LongestCode) code = "General";
@@ -73,6 +78,7 @@ internal sealed class NumberFormat
     /// <summary>A number without a format, in at most eleven signs, as a cell that is wide enough shows it.</summary>
     public static string General(double value)
     {
+        if (!double.IsFinite(value)) return "#NUM!";
         var size = Math.Abs(value);
         if (value == Math.Floor(value) && size < 1e11) return ((long)value).ToString(CultureInfo.InvariantCulture);
         if (size is < 1e-9 or >= 1e11) return value.ToString("0.#####E+00", CultureInfo.InvariantCulture);
@@ -236,7 +242,7 @@ internal sealed class NumberFormat
     /// <summary>A text in this format, which may put something around it.</summary>
     public string Text(string text)
     {
-        var section = _sections.Count == MostSections ? _sections[3] : _sections[^1].HasText ? _sections[^1] : null;
+        var section = ForText;
         if (section is null || section.Tokens is [{ Kind: Kind.Text }]) return text;
         _out.Clear();
         foreach (var token in section.Tokens) if (token.Kind == Kind.Text) _out.Append(text); else if (token.Kind != Kind.General) _out.Append(token.Text);
@@ -249,7 +255,8 @@ internal sealed class NumberFormat
         if (IsPlain || !double.IsFinite(value)) return General(value);
         var section = Choose(value, out var signed);
         if (section is null) return General(value);
-        if (section.IsDate) return Date(section, value, since1904) ?? General(value);
+        if (section.IsDate) return Date(section, value, since1904, signed) ?? General(value);
+        if (Math.Abs(value) * Math.Pow(100, section.Percents) >= double.MaxValue) return General(value); // more percent signs than any number bears
         _out.Clear();
         if (signed && value < 0) _out.Append('-');
         value = Math.Abs(value);
@@ -290,15 +297,14 @@ internal sealed class NumberFormat
         var exponent = 0;
         if (section.ExponentDigits > 0 && value > 0)
         {
-            var step = Math.Max(1, section.Whole);
+            var step = Math.Clamp(section.Whole, 1, 27);
             exponent = (int)Math.Floor(Math.Log10(value));
             exponent = step == 1 ? exponent : (int)Math.Floor((double)exponent / step) * step;
-            value /= Math.Pow(10, exponent);
-            if (Math.Round(value, Math.Min(section.Decimals, 15)) >= Math.Pow(10, step)) (value, exponent) = (value / Math.Pow(10, step), exponent + step);
+            value = exponent < -300 ? value * 1e300 / Math.Pow(10, exponent + 300) : value / Math.Pow(10, exponent); // the power itself may be smaller than any number
+            // The same rounding as below: 9.995 is 1.00E+01 and not 10.00E+00.
+            if (decimal.Round(Digits15(value), Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero) >= (decimal)Math.Pow(10, step)) (value, exponent) = (value / Math.Pow(10, step), exponent + step);
         }
-        // Through decimal, which keeps the 15 digits Excel does: 1.005 is 1.01 there, although the number behind it is a hair under.
-        var digits = value < 1e27 ? decimal.Round(Digits15(value), Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero).ToString("F" + section.Decimals, CultureInfo.InvariantCulture)
-            : value.ToString("F" + section.Decimals, CultureInfo.InvariantCulture);
+        var digits = Fixed(value, section.Decimals);
         var point = digits.IndexOf('.');
         var (whole, rest) = point < 0 ? (digits, "") : (digits[..point], digits[(point + 1)..]);
         if (whole == "0") whole = "";
@@ -323,7 +329,7 @@ internal sealed class NumberFormat
                 case Kind.Point when part == 0:
                     if (section.Whole == 0) _out.Append(whole);
                     part = 1;
-                    if (section.Decimals > 0 && (section.Tokens.Exists(t => t is { Kind: Kind.Digit, Text: "0" }) || !rest.AsSpan().Trim('0').IsEmpty)) _out.Append('.');
+                    _out.Append('.'); // also when nothing follows: in the format #.## a one is "1."
                     break;
                 case Kind.Comma or Kind.General: break;
                 case Kind.Exponent:
@@ -341,6 +347,14 @@ internal sealed class NumberFormat
         }
     }
 
+    /// <summary>A number with so many decimals. Through decimal, which keeps the 15 digits Excel does: 1.005 is 1.01 there, although the number behind it is a hair under. After them stand zeros.</summary>
+    private static string Fixed(double value, int decimals)
+    {
+        if (value < 1e27) return decimal.Round(Digits15(value), Math.Min(decimals, 28), MidpointRounding.AwayFromZero).ToString("F" + decimals, CultureInfo.InvariantCulture);
+        var written = value.ToString("E14", CultureInfo.InvariantCulture); // d.ddddddddddddddE+ddd
+        return written[0] + written[2..16] + new string('0', int.Parse(written.AsSpan(17), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) - 14) + (decimals > 0 ? "." + new string('0', decimals) : "");
+    }
+
     private void Fraction(Section section, double value)
     {
         var tokens = section.Tokens;
@@ -348,7 +362,8 @@ internal sealed class NumberFormat
         // The denominator is either given as a number, or has as many digits as there are signs for it.
         var given = 0;
         var signs = 0;
-        for (var i = slash + 1; i < tokens.Count; i++)
+        var i = slash + 1;
+        for (; i < tokens.Count; i++)
             if (tokens[i] is { Kind: Kind.Digit, Text: "0" } && given is > 0 and < 100_000) given *= 10;
             else if (tokens[i].Kind == Kind.Digit) signs++;
             else if (tokens[i] is { Kind: Kind.Literal, Text: [>= '0' and <= '9' and var digit] } && given < 100_000) given = given * 10 + digit - '0';
@@ -371,12 +386,20 @@ internal sealed class NumberFormat
                 left = 1 / left - times;
             }
         }
-        if (top == bottom) (whole, top) = (whole + 1, 0);
-        if (whole > 0 || top == 0) _out.Append(General(whole));
-        if (top > 0) _out.Append(whole > 0 ? " " : "").Append(top).Append('/').Append(bottom);
+        var first = tokens.FindIndex(t => t.Kind == Kind.Digit);
+        for (var j = 0; j < first; j++) if (tokens[j].Kind == Kind.Literal) _out.Append(tokens[j].Text);
+        // Without a place for whole numbers, as in ?/?, the fraction holds them too: 3/2.
+        if (!tokens[first..slash].Exists(t => t.Kind != Kind.Digit) && whole < 1e9) _out.Append((long)whole * bottom + top).Append('/').Append(bottom);
+        else
+        {
+            if (top == bottom) (whole, top) = (whole + 1, 0);
+            if (whole > 0 || top == 0) _out.Append(Fixed(whole, 0));
+            if (top > 0) _out.Append(whole > 0 ? " " : "").Append(top).Append('/').Append(bottom);
+        }
+        for (; i < tokens.Count; i++) if (tokens[i].Kind is Kind.Literal or Kind.Percent) _out.Append(tokens[i].Text);
     }
 
-    private string? Date(Section section, double value, bool since1904)
+    private string? Date(Section section, double value, bool since1904, bool signed)
     {
         var tokens = section.Tokens;
         if (tokens.Exists(t => t.Kind is Kind.Hours or Kind.Minutes or Kind.Seconds))
@@ -384,17 +407,23 @@ internal sealed class NumberFormat
             if (Math.Abs(value) >= 1e9) return null;
         }
         else if (value < 0) return null;
-        // Time is rounded to the smallest part that is shown, but minutes and hours never up.
-        var step = tokens.Find(t => t.Kind == Kind.Fraction).Text is { } part ? Math.Pow(10, 3 - Math.Min(part.Length, 3)) : 1000;
+        // Time is rounded to the smallest part that is shown, but minutes and hours never up, and neither is a day shown without its time.
+        var step = !tokens.Exists(t => t.Kind >= Kind.Hour) ? 1 : tokens.Find(t => t.Kind == Kind.Fraction).Text is { } part ? Math.Pow(10, 3 - Math.Min(part.Length, 3)) : 1000;
         value = Math.CopySign(Math.Round(Math.Abs(value) * 86_400_000 / step, MidpointRounding.AwayFromZero) * step / 86_400_000, value);
         if (Moment(Math.Abs(value), since1904) is not { } date) return null;
-        // A time without a day is on the day 0 of January 1900, a Saturday.
-        var isDayZero = !since1904 && date.Year == 1899;
-        var (year, month, day, weekday) = isDayZero ? (1900, 1, 0, 6) : (date.Year, date.Month, date.Day, (int)date.DayOfWeek);
+        // Excel believes that 1900 had a 29 February, its day 60, so the days of the week before it are one behind. A time without a day is on the day 0 of January, a Saturday.
+        var number = since1904 ? 61 : (long)Math.Round(Math.Abs(value) * 86_400_000) / 86_400_000;
+        var (year, month, day, weekday) = number switch
+        {
+            0 => (1900, 1, 0, 6),
+            60 => (1900, 2, 29, 3),
+            < 60 => (date.Year, date.Month, date.Day, ((int)date.DayOfWeek + 6) % 7),
+            _ => (date.Year, date.Month, date.Day, (int)date.DayOfWeek),
+        };
         var total = Math.Round(Math.Abs(value) * 86_400_000) / 1000;
         var half = tokens.Exists(t => t.Kind == Kind.HalfDay);
         _out.Clear();
-        if (value < 0) _out.Append('-');
+        if (signed && value < 0) _out.Append('-');
         foreach (var (kind, text) in tokens)
             switch (kind)
             {
@@ -429,15 +458,18 @@ internal sealed class NumberFormat
         var days = milliseconds / 86_400_000;
         // Excel believes that 1900 was a leap year, so before its 29 February, day 60, the count is one behind.
         var start = since1904 ? new DateTime(1904, 1, 1) : days < 60 ? new DateTime(1899, 12, 31) : new DateTime(1899, 12, 30);
-        return days > (DateTime.MaxValue - start).Days - 1 ? null : start.AddMilliseconds(milliseconds);
+        return days > (DateTime.MaxValue - start).Days ? null : start.AddMilliseconds(milliseconds);
     }
 
     /// <summary>A date written out in the file (ISO 8601) as the number Excel would keep.</summary>
     public static double? OfIso(string text)
     {
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.NoCurrentDateDefault, out var date)) return null;
+        // What has no year would get that of today, and be another day tomorrow.
+        var isDate = text.Length >= 7 && text[4] == '-' && !text.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9');
+        if (!isDate && !(text.Length >= 5 && text[2] == ':') || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.NoCurrentDateDefault, out var date)) return null;
         if (date.Year == 1) return date.TimeOfDay.TotalDays;
         var days = (date - new DateTime(1899, 12, 30)).TotalDays;
-        return days < 0 ? null : days < 61 ? days - 1 : days;
+        // Other programs count from this day, and write a time without a day as one of it.
+        return days <= 0 ? null : days is >= 1 and < 61 ? days - 1 : days;
     }
 }

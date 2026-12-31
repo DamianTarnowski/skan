@@ -111,6 +111,13 @@ internal static class XlsxFormula
         from = i;
         for (; i < text.Length && i - from < 7 && char.IsAsciiDigit(text[i]); i++) row = row * 10 + text[i] - '0';
         length = i - at;
+        if (i < text.Length && text[i] == ':')
+        {
+            // The first of several sheets, as in Q1:Q4!A1, is a name.
+            var end = i + 1;
+            while (end < text.Length && end - i < 40 && IsWord(text[end])) end++;
+            if (end < text.Length && text[end] == '!') return false;
+        }
         return i > from && row is > 0 and <= LastRow && column <= LastColumn && (i == text.Length || !IsWord(text[i]) && text[i] is not ('(' or '!'));
     }
 }

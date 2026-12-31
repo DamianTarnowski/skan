@@ -54,6 +54,16 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
         if (_held < 0) throw new ReadStopped(ReadRejection.TooLarge, $"What the document is made of takes more than {Limits.MaxUnpackedBytes} bytes.");
     }
 
+    /// <summary>
+    /// Counts cells that the file writes once and has stand in many places, before any of them is made: a few bytes can ask for a million rows. Such a cell counts for more than it
+    /// takes, so that a small file never gets near what a large one may. One whole column of a sheet filled with the same value still passes.
+    /// </summary>
+    public void Copies(long cells, long characters)
+    {
+        Held(cells * 400);
+        Characters((int)Math.Min(characters, int.MaxValue));
+    }
+
     /// <summary>Counts characters of the text, also those that are only a copy of others (a shared string used by many cells).</summary>
     public void Characters(int count)
     {

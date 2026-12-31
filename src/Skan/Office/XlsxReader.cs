@@ -15,6 +15,7 @@ internal sealed class XlsxReader
     private readonly string _main;
     private readonly List<Block> _blocks = [];
     private readonly List<DocumentPage> _pages = [];
+    private readonly TextBuilder _text = new(); // one for all, because there may be millions of texts
     private XlsxStyles _styles = null!;
     private List<Words>? _strings;
     private bool _since1904;
@@ -47,7 +48,11 @@ internal sealed class XlsxReader
                 if (xml.Name == "workbookPr") _since1904 = xml.Is("date1904");
                 else if (xml.Name == "sheets")
                     for (var inner = xml.Enter(); xml.Next(inner);)
-                        if (xml.Name == "sheet") sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
+                        if (xml.Name == "sheet")
+                        {
+                            _context.Held(200);
+                            sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
+                        }
         }
         _context.Pages(sheets.Count);
         using (var xml = _package.Xml(PathOf("styles"))) _styles = XlsxStyles.Read(xml, _context);
@@ -113,7 +118,17 @@ internal sealed class XlsxReader
             if (old.Name == "commentList")
                 for (var list = old.Enter(); old.Next(list);)
                     if (old.Name == "comment" && old["ref"] is var address && !seen.Contains(address ?? ""))
-                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Rich(old, true).Text);
+                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Seen(Rich(old, true)));
+
+        string Seen(Words words)
+        {
+            if (words.Parts is null || _context.KeepHidden || !words.Parts.Exists(p => p.Look.Size is <= 2)) return words.Text;
+            var text = new StringBuilder();
+            foreach (var part in words.Parts)
+                if (part.Look.Size is <= 2) _context.Hide(words.Text.Substring(part.Start, part.Length).Trim(), HiddenReason.TooSmall, number);
+                else text.Append(words.Text, part.Start, part.Length);
+            return text.ToString().Trim();
+        }
 
         // The model has no place for the cell a comment belongs to, so it is said in the text.
         void Add(string address, string text)
@@ -140,9 +155,9 @@ internal sealed class XlsxReader
     }
 
     /// <summary>A text that may be made of parts that look different. The reading written above Japanese words is left out, as Excel does unless told to show it.</summary>
-    private static Words Rich(XmlPart xml, bool count)
+    private Words Rich(XmlPart xml, bool count)
     {
-        var text = new TextBuilder();
+        var text = _text;
         List<TextPart>? parts = null;
         var judged = false;
         for (var at = xml.Enter(); xml.Next(at);)
@@ -159,7 +174,7 @@ internal sealed class XlsxReader
                         if (text.Length == from) continue;
                         text.Mark(from, look.Style);
                         (parts ??= []).Add(new(from, text.Length - from, look));
-                        judged |= look.Colour is not null || look.Size is <= 2;
+                        judged |= look.Colour is not null || look.Size is not null;
                     }
             }
         var (all, spans) = text.Take(out var start);
@@ -237,9 +252,16 @@ internal sealed class XlsxReader
                                 if (SheetCells.Area(xml["ref"]) is { } area && xml.Prefixed("id") is { } id && relations.TryGetValue(id, out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
                             break;
                         case "headerFooter":
+                            // Those of the first page and of even ones are only printed when the sheet says so, and often say the same.
+                            bool first = xml.Is("differentFirst"), even = xml.Is("differentOddEven");
                             for (var inner = xml.Enter(); xml.Next(inner);)
-                                if (xml.Name is "oddHeader" or "oddFooter" && xml.Value() is { } code && SheetCells.Printed(code) is { Length: > 0 } text)
-                                    around.Add(new Paragraph(text) { Page = number, Role = xml.Name == "oddHeader" ? BlockRole.PageHeader : BlockRole.PageFooter });
+                            {
+                                var name = xml.Name;
+                                if (!(name is "oddHeader" or "oddFooter" || first && name is "firstHeader" or "firstFooter" || even && name is "evenHeader" or "evenFooter")) continue;
+                                if (xml.Value() is not { } code || SheetCells.Printed(code) is not { Length: > 0 } text) continue;
+                                var role = name.EndsWith("Header", StringComparison.Ordinal) ? BlockRole.PageHeader : BlockRole.PageFooter;
+                                if (around.Count < 6 && !around.Exists(b => b.Role == role && ((Paragraph)b).Text == text)) around.Add(new Paragraph(text) { Page = number, Role = role });
+                            }
                             break;
                     }
             }
@@ -265,6 +287,8 @@ internal sealed class XlsxReader
                 if (xml.Is("hidden") || IsZero(xml["width"])) _cells.HideColumns(xml.Int("min") ?? 0, xml.Int("max") ?? 0);
         }
 
+        private const string Outside = "Cells beyond the last row or column that a sheet can have were left out.";
+
         private void Rows(XmlPart xml)
         {
             var row = 0;
@@ -272,27 +296,35 @@ internal sealed class XlsxReader
             {
                 if (xml.Name != "row") continue;
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
-                row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= SheetCells.LastRow ? said : row + 1;
+                if (!int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said)) said = index is { Length: > 9 } && !index.AsSpan().ContainsAnyExceptInRange('0', '9') ? int.MaxValue : 0;
+                row = said is > 0 and <= SheetCells.LastRow ? said : row + 1;
+                var isBeyond = said > SheetCells.LastRow; // then only cells that say themselves where they stand have a place
                 if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
-                if (hidden is "1" or "true" || IsZero(height)) _cells.HideRow(row);
+                if (!isBeyond && (hidden is "1" or "true" || IsZero(height))) _cells.HideRow(row);
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
                 {
                     if (xml.Name != "c") continue;
                     var (reference, style, type) = xml.Three("r", "s", "t");
                     var (ownRow, ownColumn) = reference is null ? default : SheetCells.Place(reference);
-                    column = ownColumn > 0 ? ownColumn : column + 1;
-                    if (column > SheetCells.LastColumn) continue;
+                    // An address outside of every sheet must not put its text into the cell beside the last one.
+                    var isOutside = reference is not null && (ownColumn == 0 && reference.AsSpan().TrimStart('$') is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ..] || ownRow == 0 && reference.AsSpan().ContainsAnyInRange('1', '9'));
+                    if (!isOutside) column = ownColumn > 0 ? ownColumn : column + 1;
+                    if (isOutside || isBeyond && ownRow == 0 || column > SheetCells.LastColumn)
+                    {
+                        _context.Warn(WarningKind.LeftOut, Outside, number);
+                        continue;
+                    }
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
-                    Cell(xml, ownRow > 0 ? ownRow : row, column, reference, style, type);
+                    Cell(xml, ownRow > 0 ? ownRow : row, column, style, type);
                 }
             }
         }
 
-        private void Cell(XmlPart xml, int row, int column, string? address, string? styleIndex, string? type)
+        private void Cell(XmlPart xml, int row, int column, string? styleIndex, string? type)
         {
             var style = book._styles[int.TryParse(styleIndex, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index : 0];
-            var cell = new CellValue { Address = address, IsShown = type is "b" or "e", IsEmptyText = type is "str" };
+            var cell = new CellValue { IsShown = type is "b" or "e", IsEmptyText = type is "str" };
             string? text = null;
             double? value = null;
             var iso = false;
@@ -300,10 +332,11 @@ internal sealed class XlsxReader
                 switch (xml.Name)
                 {
                     case "f": cell.Formula = Formula(xml, row, column); break;
-                    case "is": (text, cell.Spans, cell.Parts) = Rich(xml, true); cell.IsCounted = true; break;
+                    case "is": (text, cell.Spans, cell.Parts) = book.Rich(xml, true); cell.IsCounted = true; break;
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
+                        cell.IsCounted = false; // whatever stood before it
                         switch (type)
                         {
                             case "s":
@@ -312,7 +345,7 @@ internal sealed class XlsxReader
                                 else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                                 break;
                             case "str" or "inlineStr" or "e":
-                                text = written.ToString();
+                                text = written.Trim().ToString(); // as those that are shared
                                 if (text.Contains("_x", StringComparison.Ordinal)) text = Unescaped(text);
                                 break;
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
@@ -325,7 +358,7 @@ internal sealed class XlsxReader
                         break;
                 }
             if (value is not null && iso && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
-                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
+                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : value < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
             (cell.Text, cell.Number) = (text, value);
             _cells.Add(row, column, cell, style, book._since1904 && !iso);
         }
@@ -341,12 +374,13 @@ internal sealed class XlsxReader
                 // Functions newer than the format are written with a mark that Excel does not show.
                 if (formula.Contains("_xl", StringComparison.Ordinal)) formula = formula.Replace("_xlfn.", "").Replace("_xlws.", "").Replace("_xlpm.", "");
                 _context.Characters(formula.Length);
-                if (type == "shared" && group is not null) _shared.TryAdd(group, (formula, row, column));
+                if (type == "shared" && group is not null) _shared[group] = (formula, row, column); // some programs use a number again further down
             }
             else if (type == "shared" && group is not null && _shared.TryGetValue(group, out var first))
             {
                 _context.Characters(first.Formula.Length);
                 formula = XlsxFormula.Move(first.Formula, row - first.Row, column - first.Column);
+                _context.Characters(Math.Max(0, formula.Length - first.Formula.Length)); // A1 may have become XFD1048576
             }
             return formula;
         }
