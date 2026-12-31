@@ -377,10 +377,13 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     }
 
     /// <summary>"Figure 2.1: …", "Tabela 3. …": a text that belongs to a picture or a table.</summary>
-    private static bool IsCaption(string text)
+    public static bool IsCaption(string text)
     {
         var space = text.IndexOf(' ');
-        if (space is < 3 or > 11 || space + 1 >= text.Length || !char.IsAsciiDigit(text[space + 1])) return false;
+        if (space is < 3 or > 11 || space + 1 >= text.Length) return false;
+        var number = space + 1;
+        if (number + 2 < text.Length && char.IsAsciiLetterUpper(text[number])) number += text[number + 1] is '-' or '.' or '–' ? 2 : 1; // Table A-2, Table B1
+        if (!char.IsAsciiDigit(text[number])) return false;
         return text.AsSpan(0, space).TrimEnd('.').ToString().ToLowerInvariant() is "figure" or "fig" or "table" or "tab" or "chart" or "exhibit" or "rysunek" or "rys" or "tabela" or "wykres" or "abbildung" or "abb" or "tabelle" or "figura" or "tabla" or "tableau";
     }
 

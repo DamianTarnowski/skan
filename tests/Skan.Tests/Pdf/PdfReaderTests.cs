@@ -257,6 +257,68 @@ public class PdfReaderTests
         Assert.DoesNotContain(Strict.Read(TaggedTable(rows)).Blocks.OfType<Table>(), t => t.RowCount == 8);
     }
 
+    [Fact]
+    public void A_heading_that_a_line_cuts_off_goes_back_to_its_table()
+    {
+        // The columns are drawn only beside the rows of numbers.
+        var document = Strict.Read(OnePage("72 740 m 520 740 l S 72 700 m 520 700 l S 72 600 m 520 600 l S " + string.Concat(new[] { 200, 310, 420 }.Select(x => $"{x} 700 m {x} 600 l S "))
+            + At(76, 706, "Country") + Lines(204, 730, 12, "Share of the", "students who", "answered") + Lines(314, 718, 12, "Schools in", "the sample") + Lines(424, 718, 12, "Schools", "asked")
+            + string.Concat(Enumerable.Range(0, 5).Select(i => At(76, 684 - i * 18, ((string[])["Austria", "Belgium", "Bulgaria", "Canada", "Denmark"])[i]) + At(240, 684 - i * 18, $"{90 + i}") + At(350, 684 - i * 18, $"{150 + i}") + At(460, 684 - i * 18, $"{140 + i}")))));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((6, 4, 1), (table.RowCount, table.ColumnCount, table.HeaderRows));
+        Assert.Equal(["Country", "Share of the students who answered", "Schools in the sample", "Schools asked"], table.Cells.Where(c => c.Row == 0).Select(c => c.Text));
+        Assert.Equal("154", table[5, 2]!.Text);
+    }
+
+    [Fact]
+    public void Headings_of_several_lines_are_one_row()
+    {
+        var document = Strict.Read(OnePage(string.Concat(new[] { 740, 700, 680, 660, 640 }.Select(y => $"72 {y} m 520 {y} l S ")) + string.Concat(new[] { 72, 200, 310, 420, 520 }.Select(x => $"{x} 740 m {x} 640 l S "))
+            + Lines(76, 730, 12, "Name of the", "state that", "was asked") + Lines(204, 730, 12, "Scores of", "students are", "included") + Lines(314, 730, 12, "Students", "take another", "test") + Lines(424, 730, 12, "Teachers", "were asked", "as well")
+            + string.Concat(Enumerable.Range(0, 3).Select(i => At(76, 686 - i * 20, $"State {(char)('A' + i)}") + At(204, 686 - i * 20, "Yes") + At(314, 686 - i * 20, "No") + At(424, 686 - i * 20, "Yes")))));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((4, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal("Students take another test", table[0, 2]!.Text);
+    }
+
+    [Fact]
+    public void A_chart_is_no_table()
+    {
+        // Lines for the eye, an axis with numbers in even steps, and names beside the points.
+        double[] across = [.. Enumerable.Range(0, 7).Select(i => 700.0 - 30 * i)];
+        var chart = "0.5 w " + string.Concat(across.Select(y => $"100 {y} m 500 {y} l S ")) + string.Concat(new[] { 100, 180, 260, 340, 420, 500 }.Select(x => $"{x} 700 m {x} 520 l S "))
+            + string.Concat(Enumerable.Range(0, 6).Select(i => At(104, 688 - 30 * i, $"{60 - 10 * i}"))) + At(270, 658, "Schools") + At(350, 598, "Colleges");
+        var document = Strict.Read(OnePage(chart + At(72, 760, "What the picture shows is told here.")));
+        Assert.Empty(document.Blocks.OfType<Table>());
+        Assert.Contains("Colleges", document.ToText());
+    }
+
+    [Fact]
+    public void Paragraphs_between_two_lines_are_no_table()
+    {
+        // The line under the running title is as wide as those of the table.
+        var document = Strict.Read(OnePage(At(440, 746, "Glossary") + "72 740 m 520 740 l S 72 600 m 520 600 l S 72 580 m 520 580 l S 72 500 m 520 500 l S "
+            + At(76, 720, "Salary") + At(470, 720, "SAL97")
+            + Lines(72, 700, 12, "For each year, the people who answered were divided into four groups by what they had earned in it", "and each of these groups has a quarter of all the people in it, from the lowest to the highest one,", "and the lowest one has those in it who had no work at all in that year. The ranges are as follows:")
+            + string.Concat(Enumerable.Range(0, 5).Select(i => At(76, 586 - i * 18, ((string[])["Group", "Lowest", "Lower", "Upper", "Highest"])[i]) + At(220, 586 - i * 18, i == 0 ? "1994" : $"{i}9,594") + At(370, 586 - i * 18, i == 0 ? "1997" : $"{i}2,400")))));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((5, 3), (table.RowCount, table.ColumnCount));
+        Assert.Contains(document.Blocks.OfType<Paragraph>(), p => p.Text.StartsWith("For each year") && p.Text.EndsWith("as follows:"));
+    }
+
+    [Fact]
+    public void Letters_of_a_standard_font_are_as_wide_as_they_are()
+    {
+        // A file need not say how wide the letters of Helvetica-Bold are, and they are wider than those of Helvetica.
+        var document = Strict.Read(With(b =>
+        {
+            var font = b.Add("<</B<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>>>");
+            var stream = b.Stream("", PdfBuilder.Bytes("BT /B 12 Tf 72 700 Td (first) Tj 22.67 0 Td (hand) Tj 60 0 Td (news) Tj ET"));
+            b.Adopt(b.Add($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {stream} 0 R/Resources<</Font {font} 0 R>>>>"));
+        }));
+        Assert.Equal("firsthand news", document.ToText().Trim());
+    }
+
     /// <summary>Pages with tables that only their tags describe: each cell is a list of lines at a place, and may go on on the next page.</summary>
     private static byte[] TaggedTable(params (string Tag, string Attributes, (int Page, double X, double Y, string Text)[] Lines)[][] rows) => With(b =>
     {
