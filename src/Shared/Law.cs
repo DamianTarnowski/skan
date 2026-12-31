@@ -9,17 +9,18 @@ internal static class Law
     public const int MostListed = 200, MostFound = 5, BeginningLength = 80;
 
     /// <summary>The provisions with an address, or what comes nearest to it.</summary>
-    public static ToolResult Read(Document document, string address, int most)
+    public static ToolResult Read(Document document, string address, int most, int first = 1)
     {
         var tree = document.Provisions();
         if (tree.Count == 0) return ToolResult.Problem("This document is not divided into provisions that could be recognised. Use find_quote or read_document.");
         var found = tree.Find(address);
-        if (found.Count == 0) return ToolResult.Of(to => Nearest(to, tree, address));
+        if (found.Count == 0) return ToolResult.Of(to => Nearest(to, document, tree, address));
         return ToolResult.Of(to =>
         {
             to.WriteStartObject();
             to.WriteStartArray("provisions");
             var room = most;
+            var next = 0;
             foreach (var provision in found.Take(MostFound))
             {
                 to.WriteStartObject();
@@ -30,15 +31,20 @@ internal static class Law
                 {
                     // A chapter, or a very long article: its parts are named, to be asked for one by one.
                     to.WriteString("tooLong", "The text does not fit in one answer. Ask for its parts by their addresses.");
-                    List(to, document, provision.Children, "parts", 1);
+                    next = Math.Max(next, List(to, document, provision.Children, "parts", first));
                 }
-                else to.WriteString("text", Json.Short(text, Math.Max(room, 1_000)));
-                room = Math.Max(0, room - text.Length);
+                else
+                {
+                    var shown = Json.Short(text, Math.Max(room, 1_000));
+                    to.WriteString("text", shown);
+                    if (shown != text) to.WriteString("cutOff", $"Only the first {shown.Length - 1} of {text.Length} characters are given. {(provision.Page is { } page ? $"read_document from page {page}" : "read_document")} returns all of it.");
+                    room = Math.Max(0, room - shown.Length);
+                }
                 to.WriteEndObject();
             }
             to.WriteEndArray();
             if (found.Count > 1) to.WriteString("why", $"The address stands in the document {found.Count} times, for example also in an annex or in an act that is quoted. \"path\" tells them apart{(found.Count > MostFound ? $"; the first {MostFound} are given" : "")}.");
-            to.WriteString("note", Answers.FromFile);
+            to.WriteString("note", (next > 0 ? $"There are more parts: ask again with the same address and first={next}. " : "") + Answers.FromFile + Answers.Besides(document));
             to.WriteEndObject();
         });
     }
@@ -52,7 +58,7 @@ internal static class Law
         to.WriteNumber("provisionCount", tree.Count);
         var more = List(to, document, articles, "outline", first);
         to.WriteString("note", tree.Count == 0 ? "This document is not divided into provisions that could be recognised."
-            : (more > 0 ? $"There are more: ask again with first={more}. " : "") + "Ask again with an address to get the text of a provision. " + Answers.FromFile);
+            : (more > 0 ? $"There are more: ask again with first={more}. " : "") + "Ask again with an address to get the text of a provision. " + Answers.FromFile + Answers.Besides(document));
         to.WriteEndObject();
     }
 
@@ -64,7 +70,7 @@ internal static class Law
     }
 
     /// <summary>Nothing has the address. Says how far it leads and what lies there, so that nobody has to guess.</summary>
-    private static void Nearest(Utf8JsonWriter to, ProvisionTree tree, string address)
+    private static void Nearest(Utf8JsonWriter to, Document document, ProvisionTree tree, string address)
     {
         to.WriteStartObject();
         to.WriteBoolean("found", false);
@@ -77,10 +83,11 @@ internal static class Law
             to.WriteStartArray("parts");
             foreach (var part in nearest.Children.Take(MostListed)) to.WriteStringValue(Json.Short(part.Address, Answers.TitleLength));
             to.WriteEndArray();
+            if (nearest.Children.Count > MostListed) to.WriteNumber("partsLeftOut", nearest.Children.Count - MostListed);
             to.WriteEndObject();
             break;
         }
-        to.WriteString("note", "The document has no provision with this address. Do not cite it. Without an address this tool lists the provisions there are.");
+        to.WriteString("note", "The document has no provision with this address. Do not cite it. Without an address this tool lists the provisions there are. " + Answers.FromFile + Answers.Besides(document));
         to.WriteEndObject();
     }
 

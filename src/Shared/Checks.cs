@@ -38,7 +38,7 @@ internal static class Checks
         to.WriteEndArray();
         to.WriteString("note", "\"no\" means that the value is not printed in the document: it may have been worked out, or it is wrong. \"unsure\" can be read in two ways, such as 1,234 or 03/04/2026. "
             + "\"yes\" only says that the value stands there: see from the words around it what it is about."
-            + (document.Pages.Any(p => p.NeedsOcr) ? " Some pages of this document have no text that can be searched; document_info says which." : ""));
+            + Answers.Besides(document) + " " + FromFile);
         to.WriteEndObject();
     }
 
@@ -66,7 +66,7 @@ internal static class Checks
                 if (names.TryGetValue(cell, out var name))
                 {
                     if (name.Row is { } row) to.WriteString("row", Json.Short(row, 200));
-                    to.WriteString("column", name.Column);
+                    to.WriteString("column", Json.Short(name.Column, 200));
                 }
                 to.WriteString("text", Around(table.Cells[cell].Text, range.Start, range.Length));
                 if (table.Cells[cell].Address is { } address) to.WriteString("cell", address);
@@ -89,10 +89,10 @@ internal static class Checks
     {
         start = Math.Clamp(start, 0, text.Length);
         int end = (int)Math.Clamp((long)start + length, start, text.Length), from = Math.Max(0, start - AroundIt), last = Math.Min(text.Length, end + AroundIt);
-        if (from > 0) from = text.IndexOf(' ', from, start - from) is >= 0 and var space ? space + 1 : from;
+        if (from > 0) from = text.IndexOf(' ', from, start - from) is >= 0 and var space && space + 1 < text.TrimEnd().Length ? space + 1 : from;
         if (last < text.Length) last = text.LastIndexOf(' ', last - 1, last - end) is >= 0 and var before ? before : last;
         // A sign that takes two characters is not cut in the middle.
-        if (from > 0 && char.IsLowSurrogate(text[from])) from++;
+        if (from > 0 && from < text.Length && char.IsLowSurrogate(text[from])) from++;
         if (last < text.Length && last > from && char.IsHighSurrogate(text[last - 1])) last--;
         return (from > 0 ? "…" : "") + text[from..Math.Max(from, last)].ReplaceLineEndings(" ") + (last < text.Length ? "…" : "");
     }
@@ -121,7 +121,7 @@ internal static class Checks
             to.WriteEndObject();
         }
         to.WriteEndArray();
-        to.WriteString("note", (next > 0 ? $"There are more: ask again with table_from={next}. " : listed == 0 ? "No table was found here. " : "Ask again with one of the numbers as \"table\" to get its rows. ") + FromFile);
+        to.WriteString("note", (next > 0 ? $"There are more: ask again with table_from={next}. " : listed == 0 ? "No table was found here. " : "Ask again with one of the numbers as \"table\" to get its rows. ") + FromFile + Answers.Besides(document));
         to.WriteEndObject();
     }
 
@@ -140,19 +140,35 @@ internal static class Checks
             to.WriteNumber("first", firstRow);
         }
         to.WriteStartArray("rows");
-        var (index, written) = (0, 0);
+        var (index, written, isCut) = (0, 0, false);
         foreach (var row in rows.EnumerateArray())
         {
             if (++index < firstRow) continue;
             var text = row.GetRawText();
             // The first one is always given, or nobody would ever get past it.
             if (written > 0 && written + text.Length > most) { index--; break; }
-            to.WriteRawValue(text);
+            if (text.Length > most) isCut = Beginning(to, row, most); else to.WriteRawValue(text);
             written += text.Length;
         }
         to.WriteEndArray();
-        if (note) to.WriteString("note", (index < rows.GetArrayLength() ? $"Not all rows fit: ask again with first_row={index + 1}. " : "") + "A number without quotation marks is the value; what is in quotation marks is as printed. " + FromFile);
+        if (note)
+            to.WriteString("note", (index < rows.GetArrayLength() ? $"Not all rows fit: ask again with first_row={index + 1}. " : "") + (isCut ? "Row " + index + " is too long for one answer: only the beginnings of its cells are given, and not all of its columns when it has very many. " : "")
+                + "A number without quotation marks is the value; what is in quotation marks is as printed. " + FromFile + Answers.Besides(document));
         to.WriteEndObject();
+    }
+
+    /// <summary>What fits of a row that is longer than an answer may be.</summary>
+    private static bool Beginning(Utf8JsonWriter to, JsonElement row, int most)
+    {
+        to.WriteStartObject();
+        var each = most / MostColumns / 2;
+        foreach (var cell in row.EnumerateObject().Take(MostColumns))
+        {
+            to.WritePropertyName(Json.Short(cell.Name, each));
+            if (Json.String(cell.Value) is { } text) to.WriteStringValue(Json.Short(text, each)); else cell.Value.WriteTo(to);
+        }
+        to.WriteEndObject();
+        return true;
     }
 
     /// <summary>What was put in and taken out while changes were tracked, and what was said about the text.</summary>
@@ -208,7 +224,7 @@ internal static class Checks
     private static void Who(Utf8JsonWriter to, string? author, DateTimeOffset? date)
     {
         if (author is not null) to.WriteString("author", Json.Short(author, 100));
-        if (date is { } time) to.WriteString("date", time.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture));
+        if (date is { } time) to.WriteString("date", time);
     }
 
     private static void Pages(Utf8JsonWriter to, Table table)

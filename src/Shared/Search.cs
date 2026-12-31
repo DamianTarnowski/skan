@@ -50,21 +50,27 @@ internal static class Search
         return best;
     }
 
-    /// <summary>The words of a text, small and without accents, cut to their beginning; those of one or two characters only when they are numbers.</summary>
+    /// <summary>Whether there is a word in it that can be looked for.</summary>
+    public static bool HasWords(string text) => Words(text).Any();
+
+    /// <summary>The words of a text, small and without accents, cut to their beginning; a single letter is none, but a figure is. Where words are not parted by spaces, each sign counts as one.</summary>
     private static IEnumerable<string> Words(string text)
     {
         var word = new StringBuilder(Beginning);
         var (length, digits) = (0, true);
         for (var i = 0; i <= text.Length; i++)
         {
-            if (i < text.Length && char.IsLetterOrDigit(text[i]))
+            if (i < text.Length && length > 0 && text[i] >= '\u0300' && char.GetUnicodeCategory(text[i]) == UnicodeCategory.NonSpacingMark) continue; // an accent typed on its own
+            var isWhole = i < text.Length && text[i] is >= '\u3040' and <= '\u30FF' or >= '\u3400' and <= '\u9FFF';
+            if (i < text.Length && !isWhole && char.IsLetterOrDigit(text[i]))
             {
                 length++;
                 if (!char.IsAsciiDigit(text[i])) digits = false;
                 if (word.Length < Beginning) word.Append(Plain(char.ToLowerInvariant(text[i])));
                 continue;
             }
-            if (length > 2 || length > 0 && digits) yield return word.ToString();
+            if (length > 1 || length > 0 && digits) yield return word.ToString();
+            if (isWhole) yield return text[i].ToString();
             word.Clear();
             (length, digits) = (0, true);
         }
