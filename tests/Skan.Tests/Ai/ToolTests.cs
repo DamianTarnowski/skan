@@ -71,6 +71,8 @@ public class ToolTests
         Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html")).Code);
         Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "no.txt")).Code);
         Assert.Equal(2, (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "b.txt", "--max-characters", "x")).Code);
+        folder.Add("hidden.html", "<p>Czynsz.</p><p style='display:none'>Kara 100 zł.</p>"u8.ToArray());
+        Assert.Contains("The newer document holds text that people would not see", (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "hidden.html")).Error);
         folder.Add("bad.docx", [1, 2, 3]);
         Assert.Contains("The newer document", (await ToolProcess.RunAsync(folder.Path, null, "compare", "a.html", "bad.docx")).Error);
         Assert.Contains("skan compare", (await ToolProcess.RunAsync(folder.Path, null, "compare", "--help")).Output);

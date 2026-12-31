@@ -163,7 +163,10 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     {
         var text = DocumentComparison.Compare(older, newer, new() { Exact = values.Flag("exact") }, cancel).ToMarkdown(new() { MaxCharacters = values.Number("max_characters") ?? ComparisonCharacters });
         foreach (var (which, document) in new[] { ("older", older), ("newer", newer) })
+        {
             if (document.Changes.Count > 0) text += $"The {which} document holds tracked changes that nobody has accepted yet. It was compared as if all were accepted; list_changes shows them.\n";
+            if (document.Hidden.Count > 0) text += $"The {which} document holds text that people would not see ({document.Hidden.Count}). It was not compared; document_info tells more.\n";
+        }
         return new([text]);
     }
 

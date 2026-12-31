@@ -79,7 +79,7 @@ internal sealed class XmlFileReader(ReadContext context)
     {
         if (node.IsLeaf || node.IsMixed) { Write(node, path, 0); return; }
         if (node.Attributes.Length > 0) Line(path, "", node.Attributes);
-        for (var child = node.First; child is not null; child = child.Next) Small(child, $"{path}/{child.Name}");
+        for (var child = node.First; child is not null; child = child.Next) Small(child, child.Name.Length == 0 ? path : $"{path}/{child.Name}");
     }
 
     private void Line(string name, string text, (string Name, string Value)[] attributes)
@@ -146,7 +146,7 @@ internal sealed class XmlFileReader(ReadContext context)
         {
             context.Work();
             // <b>H</b><sub>2</sub>O is one word, but <term>Variable</term><description>Name</description> and "Note<td>12</td>" are several.
-            if (child.Previous is { } before && !(IsLook(before) && IsLook(child)) && (before.Name.Length > 0 && child.Name.Length > 0 || AreLetters(to, child))) to.Append(' ');
+            if (child.Previous is { } before && !(before.IsLook && child.IsLook) && (before.Name.Length > 0 && child.Name.Length > 0 || AreLetters(to, child))) to.Append(' ');
             if (child is { IsLeaf: true, Text.Length: 0, Attributes.Length: 0 }) to.Append(' '); // a line break, or something like it
             else if (child.IsLeaf) to.Append(child.Name.Length > 0 ? Shown(child) : child.Text);
             else Collect(child, to);
@@ -154,7 +154,6 @@ internal sealed class XmlFileReader(ReadContext context)
             if (child.HasSpace) to.Append(' ');
         }
 
-        static bool IsLook(XmlNode node) => node.Name is "" or "b" or "i" or "u" or "s" or "em" or "strong" or "sub" or "sup" or "tt" or "span" or "hi" or "r" or "t";
         static bool AreLetters(StringBuilder to, XmlNode next)
         {
             while (next.First is { } first) next = first;
@@ -266,7 +265,7 @@ internal sealed class XmlFileReader(ReadContext context)
         if (_files.TryGetValue(node, out var known)) return known;
         context.Work(text.Length / 16);
         if (Decode(text) is not { } data) return text;
-        var (name, isKnown) = FileName(node, data);
+        var (name, isKnown, from) = FileName(node, data);
         if (name is null)
         {
             if (text.Length < SurelyBinary) return _files[node] = text;
@@ -274,6 +273,7 @@ internal sealed class XmlFileReader(ReadContext context)
             return _files[node] = $"[{data.Length} bytes]";
         }
         if (!isKnown && text.Length < SurelyBinary) return _files[node] = text;
+        if (from is not null) _named.Add(from);
         context.Unpacked(data.Length);
         _attachments.Add(new(name, data));
         return _files[node] = $"[{name}]";
@@ -298,20 +298,16 @@ internal sealed class XmlFileReader(ReadContext context)
 
     private readonly HashSet<XmlNode> _named = []; // elements whose text was taken as the name of a file
 
-    /// <summary>What the file is called, by a name that stands next to it, and whether its bytes say what it is.</summary>
-    private (string? Name, bool IsKnown) FileName(XmlNode node, byte[] data)
+    /// <summary>What the file is called, by a name that stands next to it, whether its bytes say what it is, and the element that gave the name and may give it to no other file.</summary>
+    private (string? Name, bool IsKnown, XmlNode? From) FileName(XmlNode node, byte[] data)
     {
         var ending = Ending(data);
-        if (Among(node) is { } own) return (own, ending is not null);
+        if (Among(node) is { } own) return (own, ending is not null, null);
         // Of several files side by side each has its name in front of it, or each has it behind.
         var isBehind = node.Parent?.First?.Name == node.Name;
-        if ((Beside(isBehind) ?? Beside(!isBehind)) is { } beside) return (beside, ending is not null);
-        if (node.Parent is { } parent && !_named.Contains(parent) && Among(parent) is { } outer)
-        {
-            _named.Add(parent);
-            return (outer, ending is not null);
-        }
-        return (ending is null ? null : $"{node.Name}-{_attachments.Count + 1}{ending}", ending is not null);
+        if ((Beside(isBehind) ?? Beside(!isBehind)) is var (beside, from)) return (beside, ending is not null, from);
+        if (node.Parent is { } parent && !_named.Contains(parent) && Among(parent) is { } outer) return (outer, ending is not null, parent);
+        return (ending is null ? null : $"{node.Name}-{_attachments.Count + 1}{ending}", ending is not null, null);
 
         string? Among(XmlNode one)
         {
@@ -319,15 +315,11 @@ internal sealed class XmlFileReader(ReadContext context)
             return null;
         }
 
-        string? Beside(bool behind)
+        (string, XmlNode)? Beside(bool behind)
         {
             var next = behind ? node.Next : node.Previous;
             for (var i = 0; i < NamesNear && next is not null && next.Name != node.Name; i++, next = behind ? next.Next : next.Previous)
-                if (next.IsLeaf && !_named.Contains(next) && Called(next.Text) is { } name)
-                {
-                    _named.Add(next);
-                    return name;
-                }
+                if (next.IsLeaf && !_named.Contains(next) && Called(next.Text) is { } name) return (name, next);
             return null;
         }
 
@@ -340,8 +332,12 @@ internal sealed class XmlFileReader(ReadContext context)
             value = value[(value.AsSpan().LastIndexOfAny('/', '\\') + 1)..];
             if (value.Length is < 4 or > 200 || value.AsSpan().ContainsAny("\r\n\t:*?\"<>|")) return null;
             var called = Path.GetExtension(value).ToLowerInvariant();
-            return Endings.Contains(called) && (ending is not null || !Recognised.Contains(called)) ? value : null;
+            if (!Endings.Contains(called)) return null;
+            // A PDF and a picture are easy to tell, and nobody gives them another ending. An RTF that is called ".doc" is common.
+            return ending is null ? Recognised.Contains(called) ? null : value : Sure(called) == Sure(ending) ? value : null;
         }
+
+        static string Sure(string ending) => ending switch { ".jpeg" => ".jpg", ".tiff" => ".tif", ".pdf" or ".png" or ".jpg" or ".gif" or ".tif" => ending, _ => "" };
     }
 
     /// <summary>Those whose files say what they are in their first bytes.</summary>

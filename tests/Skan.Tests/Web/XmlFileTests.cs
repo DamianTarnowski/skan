@@ -83,6 +83,10 @@ public class XmlFileTests
     [InlineData("<a z='1'><b/><c> </c><d>&#x141;&amp;&lt;</d></a>", "#a|z: 1|b:|c:|d: Ł&<")]
     [InlineData("<x:a xmlns:x='u'><x:b><![CDATA[1 < 2]]></x:b><!-- no --><?no no?></x:a>", "#a|b: 1 < 2")]
     [InlineData("<a>only text</a>", "a: only text")]
+    [InlineData("<a><p>Read <a><b>Part 1</b> <i>Overview</i></a> now.</p></a>", "#a|Read Part 1 Overview now.")] // a link with two words that look different is part of its sentence
+    [InlineData("<a><note>Urgent<party><name>Acme</name><city>Warsaw</city></party></note></a>", "#a|note: Urgent|note/party/name: Acme|note/party/city: Warsaw")]
+    // A word in front of everything, and one element around it all.
+    [InlineData("<a>Secret<b><list><it><n>A</n><p>1</p></it><it><n>B</n><p>2</p></it></list></b></a>", "#a|Secret|#b|#list|#it|[0,0=n 0,1=p 1,0=A 1,1=1 2,0=B 2,1=2]")]
     public void Elements_attributes_and_text(string xml, string lines) => Assert.Equal(lines, Lines("<?xml version='1.0'?>" + xml));
 
     [Fact]
@@ -140,6 +144,20 @@ public class XmlFileTests
         Assert.Equal("decision.pdf", Assert.Single(signed.Attachments).Name);
         Assert.Contains("SignatureValue: [300 bytes]", signed.ToText());
         Assert.Contains("c: [decision.pdf]", signed.ToText());
+    }
+
+    [Fact]
+    public void A_name_is_not_lost_to_what_is_no_file_or_a_file_of_another_kind()
+    {
+        var text = Convert.ToBase64String(Encoding.ASCII.GetBytes("This is a text attachment with letters only. " + new string('x', 200)));
+        var sum = Convert.ToBase64String([.. Enumerable.Range(0, 64).Select(i => (byte)(i * 7 | 128))]);
+        var summed = Read($"<?xml version='1.0'?><a><n>notes.csv</n><sha512>{sum}</sha512><c>{text}</c></a>");
+        Assert.Equal("notes.csv", Assert.Single(summed.Attachments).Name);
+        Assert.Contains($"sha512: {sum}", summed.ToText());
+        var picture = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, .. new byte[300]]);
+        var pdf = Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('x', 300)));
+        var shown = Read($"<?xml version='1.0'?><a><n>invoice.pdf</n><preview>{picture}</preview><c>{pdf}</c></a>");
+        Assert.Equal(["preview-1.png", "invoice.pdf"], shown.Attachments.Select(a => a.Name));
     }
 
     [Fact]

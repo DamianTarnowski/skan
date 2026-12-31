@@ -22,7 +22,7 @@ internal sealed class XmlNode(string name, XmlNode? parent)
     /// <summary>Whether words stand between its elements, as in a paragraph with a word in bold.</summary>
     public bool IsMixed => _hasWords && !_hasParts;
 
-    private bool _hasWords, _hasParts;
+    private bool _hasWords, _hasParts, _hasNames; // _hasNames: an element in it is there for more than its look
 
     /// <summary>Whether there is a space or a line end between it and what comes next.</summary>
     public bool HasSpace { get; private set; }
@@ -35,13 +35,17 @@ internal sealed class XmlNode(string name, XmlNode? parent)
     {
         if (_last is null) First = child; else (_last.Next, child.Previous) = (child, _last);
         _last = child;
+        _hasNames |= !child.IsLook;
     }
 
-    /// <summary>To be called when it ends. One that holds several elements and no words of its own is more than a word set in another way, and what stands around it is then no paragraph.</summary>
+    /// <summary>To be called when it ends. One that holds several elements and no words of its own is more than a word set in another way, and what stands around it, however far out, is then no paragraph.</summary>
     public void Close()
     {
-        if (!_hasWords && First is not null && First != _last) Parent?._hasParts = true;
+        if (_hasParts || !_hasWords && First is not null && First != _last && (_hasNames || !IsLook && Name != "a")) Parent?._hasParts = true;
     }
+
+    /// <summary>Whether its name says no more than how the words in it look, as in many formats for texts.</summary>
+    public bool IsLook => Name is "" or "b" or "i" or "u" or "s" or "em" or "strong" or "sub" or "sup" or "tt" or "span" or "hi" or "r" or "t";
 
     /// <summary>Takes the text that was read since the last element in it began or ended.</summary>
     public void Take(StringBuilder text, bool isEnd)

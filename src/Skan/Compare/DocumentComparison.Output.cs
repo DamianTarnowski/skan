@@ -174,11 +174,14 @@ public sealed partial record DocumentComparison
     {
         var line = new StringBuilder("- ");
         var (first, last) = (Differences[from], Differences[to - 1]);
-        if ((first.Before.Address ?? first.After.Address) is { } address)
+        // A word that went has a place in the older document only, and one that came in the newer one.
+        var own = Enumerable.Range(from, to - from).Select(i => Differences[i]);
+        string? old = own.Select(d => d.Before.Address).FirstOrDefault(a => a is not null), now = own.Select(d => d.After.Address).FirstOrDefault(a => a is not null);
+        if ((old ?? now) is { } address)
         {
             line.Append('[');
             Text(line, address, LongestAddress);
-            if (first.After.Address is { } other && other != address) { line.Append(" → "); Text(line, other, LongestAddress); }
+            if (now is { } other && other != address) { line.Append(" → "); Text(line, other, LongestAddress); }
             line.Append("] ");
         }
         if (Pages(first.Before, first.After) is { Length: > 0 } pages) line.Append(pages).Append(' ');

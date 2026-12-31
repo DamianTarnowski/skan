@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.0-preview.3 (2027-01-01)
+
+For contracts, laws and invoices, and for the programs and models that work on them.
+
+- `Document.Provisions()` finds the articles, sections, paragraphs and points of acts and contracts in Polish, English and German, with the address each is cited by. `Find("art. 7 ust. 2 pkt 3")` looks one up, `At` tells in which provision a quotation stands.
+- Chunks say which provision they start and end in (`Chunk.Address`, `LastAddress`), can carry that address in their text (`ChunkOptions.IncludeAddress`), and are cut between provisions where they fit. `ChunkOptions.KeepProvisions = false` cuts as before.
+- `DocumentComparison.Compare` tells what changed between two versions of a document, also between a Word file and a PDF: added, removed, changed and moved text with its place on both sides, a flag where a number or a date differs, and JSON or short Markdown for a language model. [docs/compare.md](docs/compare.md)
+- `Document.Changes` lists tracked insertions, deletions and moves with author, date and place (`.docx`, `.doc`, `.odt`, `.rtf`). `Document.Comments` tells who said what about which text, with answers and whether it is settled, also in sheets and slides. `MarkdownOptions.Changes` shows both at their places. There is no warning any more about deleted text that is now in `Changes`.
+- `Document.LocateNumber` and `LocateDate` find a value however it is printed, with its page and rectangles; what can be read in two ways is marked `QuoteMatchKind.Uncertain`. `Document.FindDecimalMark` tells how a document writes its numbers.
+- `Table.Values` gives a `decimal?` for every cell of any table; numbers of workbooks keep digits that a double cannot hold. `Table.Records` and `Table.ToRecordsJson` give rows with the path of their header.
+- `Document.ByPage()` cuts a document into its pages: a paragraph or a table that goes on over a page is divided where the page ends, and each page can be written, searched and cut like a whole document.
+- XML of any kind, such as electronic invoices and tax ledgers, is read as lines and tables with the names of its elements, and files written into it are attachments (`DocumentFormat.Xml`). Before, such a file was read as text with its tags.
+- PDF: pages with a scan beside their text now ask for OCR (`DocumentPage.ScannedParts`). `Document.WithRecognized` puts OCR words or text back as headings, lists and tables, marked `IsRecognized`.
+- PDF: a page of letters that were turned into shapes is no longer called empty: `PageContent.Drawing`, and `NeedsOcr` is true. `Document.IsEncrypted`. A warning when the values of an XFA form cannot be read.
+- PDF: letters that are printed twice to make them look bold are read once, and so is the value of a field that is also printed under it. Fonts that name their letters by numbers (`G72`, `C101`), and ligatures and dashes of a family of fonts that keeps them at places of its own.
+- New package `Skan.Extensions.AI`: tools for a language model as `AIFunction`s for `Microsoft.Extensions.AI`, without a server and without files: read, search, cite, check numbers and dates, provisions, tables as records, tracked changes, comparison.
+- MCP server: `search_document`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`. `view_scanned_pages` also shows scans that stand beside text.
+- Command line: `skan compare old.docx new.pdf`, `--find-value`, `--records`, `--changes`.
+- Word: a comment on text that was marked as deleted is shown, as Word does, and no longer given as hidden.
+- A small PDF whose streams are packed several times is refused before it takes much memory.
+
 ## 0.1.0-preview.2 (2026-12-31)
 
 - PDF: a paragraph or a note that a page cuts says where each part of it stands: `TextBlock.Parts`, `parts` in JSON, `lastPage` in `Skan.DataIngestion`.

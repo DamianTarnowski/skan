@@ -78,6 +78,8 @@ internal static class CompareCommand
                     return Commands.Refused;
                 }
                 foreach (var warning in document.Warnings) output.Say($"{which}{(warning.Page is { } page ? $", page {page}" : "")}: {warning.Message}");
+                if (document.Changes.Count > 0) output.Say($"{which} holds tracked changes that nobody has accepted yet. It is compared as if all were accepted; \"skan <file> --changes\" shows them.");
+                if (document.Hidden.Count > 0) output.Say($"{which} holds text that people would not see. It is not compared; \"skan <file> --hidden\" shows it.");
                 documents[i] = document;
             }
             var comparison = DocumentComparison.Compare(documents[0], documents[1], options);

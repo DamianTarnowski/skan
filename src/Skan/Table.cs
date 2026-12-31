@@ -94,4 +94,20 @@ public sealed partial record Table
     public string ToRecordsJson(DecimalMark otherwise = DecimalMark.Unknown) => TableRecords.Json(this, otherwise);
 
     private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
+
+    /// <summary>The table with some of its cells: rows of which none stays are gone, and those under them move up.</summary>
+    internal Table Only(List<TableCell> stay)
+    {
+        var rows = stay.Select(c => c.Row).Distinct().Order().ToArray();
+        // How many rows that stay come before an old one.
+        int Before(long row) => Array.BinarySearch(rows, (int)Math.Min(row, int.MaxValue)) is var at && at < 0 ? ~at : at;
+        var pages = stay.Select(c => c.Page ?? Page).OfType<int>().ToList();
+        int? first = pages.Count > 0 ? pages.Min() : Page, last = pages.Count > 0 ? pages.Max() : null;
+        var places = stay.Where(c => (c.Page ?? Page) == first).Select(c => c.Bounds).OfType<Bounds>().ToList();
+        return this with
+        {
+            RowCount = rows.Length, HeaderRows = Before(HeaderRows), Cells = [.. stay.Select(c => c with { Row = Before(c.Row), RowSpan = Math.Max(1, Before((long)c.Row + c.RowSpan) - Before(c.Row)) })],
+            Page = first, LastPage = last == first ? null : last, Bounds = places.Count > 0 ? places.Aggregate((a, b) => a.Union(b)) : null, Marks = [],
+        };
+    }
 }

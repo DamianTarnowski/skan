@@ -260,7 +260,7 @@ internal sealed class Insertion(Document document, ReadContext context)
                 return stay.Count == parts.Count ? block : stay.Count == 0 ? null : Cut(text, stay);
             case Table table when table.Cells.Any(c => c.Bounds is not null):
                 var cells = Left(table);
-                return cells.Count == table.Cells.Count ? block : cells.Count == 0 ? null : Cut(table, cells);
+                return cells.Count == table.Cells.Count ? block : cells.Count == 0 ? null : table.Only(cells);
             default: return IsGone(block, block.Page, block.Bounds is { } box ? new(box, (block as TextBlock)?.Text.Length) : null) ? null : block;
         }
     }
@@ -372,22 +372,6 @@ internal sealed class Insertion(Document document, ReadContext context)
             }
         }
         return text with { Text = to.ToString(), Spans = spans, Parts = parts.Count > 1 ? parts : [], Page = parts[0].Area.Page, Bounds = parts[0].Area.Bounds };
-    }
-
-    /// <summary>The rows of a table that stay, moved up.</summary>
-    private static Table Cut(Table table, List<TableCell> stay)
-    {
-        var rows = stay.Select(c => c.Row).Distinct().Order().ToArray();
-        // How many rows that stay come before an old one.
-        int Before(long row) => Array.BinarySearch(rows, (int)Math.Min(row, int.MaxValue)) is var at && at < 0 ? ~at : at;
-        var pages = stay.Select(c => c.Page ?? table.Page).OfType<int>().ToList();
-        int? first = pages.Count > 0 ? pages.Min() : table.Page, last = pages.Count > 0 ? pages.Max() : null;
-        var places = stay.Where(c => (c.Page ?? table.Page) == first).Select(c => c.Bounds).OfType<Bounds>().ToList();
-        return table with
-        {
-            RowCount = rows.Length, HeaderRows = Before(table.HeaderRows), Cells = [.. stay.Select(c => c with { Row = Before(c.Row), RowSpan = Math.Max(1, Before((long)c.Row + c.RowSpan) - Before(c.Row)) })],
-            Page = first, LastPage = last == first ? null : last, Bounds = places.Count > 0 ? places.Aggregate((a, b) => a.Union(b)) : null, Marks = [],
-        };
     }
 
     // ---- what comes ----
