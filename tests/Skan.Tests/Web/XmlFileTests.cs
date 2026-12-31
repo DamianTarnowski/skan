@@ -219,9 +219,9 @@ public class XmlFileTests
         var clock = Stopwatch.StartNew();
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = Document.Read(data, new() { FileName = "a.xml" });
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(5), $"{clock.Elapsed}");
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1L << 30);
         if (result is ReadResult.Done { Document: var document }) document.ToMarkdown();
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(10), $"{clock.Elapsed}");
     }
 }
