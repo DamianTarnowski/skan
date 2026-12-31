@@ -161,7 +161,7 @@ internal sealed class Package
     /// <summary>The part with the document itself.</summary>
     public string MainPart(string usual) => Relations("").Values.FirstOrDefault(r => r is { Type: "officeDocument", External: false }).Target is { } main && Has(main) ? main : usual;
 
-    private static string Resolve(string folder, string target)
+    public static string Resolve(string folder, string target)
     {
         target = target.Replace('\\', '/');
         var path = new List<string>();

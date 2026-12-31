@@ -1,0 +1,289 @@
+using System.Text;
+using Skan.Reading;
+
+namespace Skan.Office;
+
+/// <summary>What RTF says about a paragraph, as far as it matters. A group gives its own back when it ends.</summary>
+internal record struct RtfParagraph
+{
+    public int Style { get; set; }
+    /// <summary>Level in the outline from 0; 9 is ordinary text.</summary>
+    public int? Outline { get; set; }
+    public int List { get; set; }
+    public int Level { get; set; }
+    public bool InTable { get; set; }
+    /// <summary>How deep the table lies in others, from 1; null when it is not said.</summary>
+    public int? Depth { get; set; }
+    /// <summary>Colour behind the paragraph.</summary>
+    public int? Behind { get; set; }
+}
+
+/// <summary>One run of paragraphs of an RTF file: the text itself, a note, a header, a box. It collects letters and turns them into blocks where a paragraph, a cell or a row ends.</summary>
+internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to, BlockRole role)
+{
+    private const int MostNested = 16, MostEdges = 10_000;
+
+    /// <summary>The cells of a row as \trowd and what follows it define them. The definition holds until the next one, however many rows end meanwhile.</summary>
+    private sealed class Row
+    {
+        public List<int> Edges { get; } = [0];
+        public List<int> Merged { get; } = [];
+        public int Next { get; set; }
+        public bool Header { get; set; }
+        public bool Used { get; set; }
+    }
+
+    private sealed class Table
+    {
+        public List<EdgeRow> Rows { get; } = [];
+        public List<(string Text, IReadOnlyList<TextSpan> Spans)> Cells { get; set; } = [];
+        public List<Block> Cell { get; } = [];
+        /// <summary>What lay in the first cell: a table of one cell is a frame around text.</summary>
+        public List<Block>? First { get; set; }
+    }
+
+    private readonly TextBuilder _text = new();
+    private readonly StringBuilder _unseen = new();
+    private readonly List<Table> _tables = [];
+    private HiddenReason _reason;
+    private Row _row = new(), _inner = new(); // of the outermost table, and of those inside it
+    private string? _mark;
+    private bool _marked;
+
+    public BlockRole Role => role;
+
+    public List<Block> Blocks => to;
+
+    /// <summary>Boxes and pictures that hang in the paragraph; they come after it, or after the table.</summary>
+    public List<Block> After { get; } = [];
+
+    /// <summary>Whether something was drawn that may lie behind the text.</summary>
+    public bool Floating { get; set; }
+
+    /// <summary>Colour of the paper; null when it cannot be told.</summary>
+    public int? Paper { get; set; } = role is BlockRole.Body or BlockRole.Footnote or BlockRole.Comment ? 0xFFFFFF : null;
+
+    /// <summary>The number in front of the next paragraph, as the file wrote it for programs that do not count. Null inside: a bullet.</summary>
+    public void Mark(string text)
+    {
+        text = text.Trim();
+        (_marked, _mark) = (text.Length > 0, text.AsSpan().ContainsAny(Letters) || text.Any(char.IsLetterOrDigit) ? text : null);
+    }
+
+    private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+
+    public void Put(ReadOnlySpan<char> text, in Look look, string? link, in RtfParagraph paragraph)
+    {
+        if (text.IsEmpty) return;
+        context.Characters(text.Length);
+        var blank = text.IsWhiteSpace();
+        // The shade of a cell may be told only after its text, so what is behind it cannot be told in a table.
+        var behind = paragraph.Behind ?? (Floating || paragraph.InTable || _tables.Count > 0 ? Look.Unknown : Paper ?? Look.Unknown);
+        if (look.Unseen(behind) is { } why && (why == HiddenReason.Marked || !blank))
+        {
+            if (why != _reason) Reveal();
+            _reason = why;
+            _unseen.Append(text);
+            if (!context.KeepHidden) return;
+        }
+        else if (_unseen.Length > 0 && !blank) Reveal();
+        var from = _text.Length;
+        _text.Text.Append(text);
+        _text.Mark(from, look.Style, link);
+    }
+
+    /// <summary>The number of a note, in the text or in front of the note.</summary>
+    public void Number(string number, bool space)
+    {
+        context.Characters(number.Length);
+        _text.Append(number, TextStyle.Superscript);
+        if (space) _text.Text.Append(' ');
+    }
+
+    /// <summary>Whether a space would only double the one that is there.</summary>
+    public bool AfterSpace => _text.Length > 0 && _text.Text[^1] == ' ';
+
+    private void Reveal()
+    {
+        if (_unseen.Length > 0) context.Hide(_unseen.ToString().Trim(), _reason);
+        _unseen.Clear();
+    }
+
+    public void StartRow(bool inner)
+    {
+        if (inner) _inner = new(); else _row = new();
+    }
+
+    /// <summary>The definition a word is about. One that rows were already made of is not changed under them.</summary>
+    private Row Defined(bool inner)
+    {
+        ref var row = ref inner ? ref _inner : ref _row;
+        return row.Used ? row = new() : row;
+    }
+
+    public void LeftEdge(bool inner, int place) => Defined(inner).Edges[0] = place;
+
+    public void HeaderRow(bool inner) => Defined(inner).Header = true;
+
+    public void Merge(bool inner, int how) => Defined(inner).Next |= how;
+
+    public void RightEdge(bool inner, int place)
+    {
+        var row = Defined(inner);
+        if (row.Merged.Count >= MostEdges) return;
+        // An edge to the left of the one before makes no sense; the cell is there all the same.
+        row.Edges.Add(Math.Max(place, row.Edges[^1] + 1));
+        row.Merged.Add(row.Next);
+        row.Next = 0;
+    }
+
+    /// <summary>The table a paragraph lies in, from 1, or 0. A row that has begun goes on until it ends, even where its paragraphs do not say that they are in a table.</summary>
+    private int DepthOf(in RtfParagraph paragraph)
+    {
+        var depth = Math.Clamp(paragraph.Depth ?? (paragraph.InTable ? 1 : 0), 0, MostNested);
+        return depth == 0 && _tables is [{ Cells.Count: > 0 }, ..] ? 1 : depth;
+    }
+
+    /// <summary>Ends the paragraph.</summary>
+    public void End(in RtfParagraph paragraph) => End(paragraph, DepthOf(paragraph));
+
+    private void End(in RtfParagraph paragraph, int depth)
+    {
+        Reveal();
+        var (text, spans) = _text.Take();
+        Close(depth);
+        while (_tables.Count < depth) _tables.Add(new());
+        var target = depth > 0 ? _tables[^1].Cell : to;
+        // Every paragraph of a list is counted, also when the file wrote its number itself: the next one may come without.
+        string? mark = null;
+        var item = paragraph.List > 0 && head.Numbering.Next(ListNumbers.Plain(paragraph.List), paragraph.Level, out mark);
+        if (_marked && !(item && mark is null)) (item, mark) = (true, _mark); // a bullet may be a letter, such as an "o"
+        if (text.Length > 0)
+        {
+            context.Work(8);
+            if (mark is not null) context.Characters(mark.Length);
+            var heading = paragraph.Outline is { } outline ? outline is >= 0 and < 9 ? outline + 1 : null : head.HeadingOf(paragraph.Style);
+            spans = Plain(spans, head.LookOf(paragraph.Style), heading is null ? 0 : text.Length);
+            target.Add(heading is { } level ? Heading(text, spans, Math.Clamp(level, 1, 6), mark)
+                : item ? new ListItem(text) { Spans = spans, Level = Math.Clamp(paragraph.Level, 0, 8), Marker = mark, Role = role }
+                : new Paragraph(text) { Spans = spans, Role = role });
+        }
+        (_marked, _mark) = (false, null);
+        if (depth > 0 || After.Count == 0) return;
+        to.AddRange(After);
+        After.Clear();
+    }
+
+    /// <summary>RTF repeats the look of a style in every paragraph. In a paragraph that is bold as a whole because of its style nothing stands out; nor does it in a heading.</summary>
+    private static IReadOnlyList<TextSpan> Plain(IReadOnlyList<TextSpan> spans, TextStyle usual, int heading)
+    {
+        usual &= TextStyle.Bold | TextStyle.Italic;
+        if (heading > 0 && spans.Count > 0)
+        {
+            var bold = 0;
+            foreach (var span in spans) if (span.Style.HasFlag(TextStyle.Bold)) bold += span.Length;
+            if (bold >= heading) usual |= TextStyle.Bold;
+        }
+        if (usual == 0 || spans.Count == 0) return spans;
+        var kept = new List<TextSpan>(spans.Count);
+        foreach (var span in spans) if (span with { Style = span.Style & ~usual } is var left && (left.Style != 0 || left.Link is not null)) kept.Add(left);
+        return kept;
+    }
+
+    private Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark)
+    {
+        text = text.Replace('\n', ' ');
+        return mark is null ? new(text, level) { Spans = spans, Role = role }
+            : new(mark + " " + text, level) { Spans = [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], Role = role };
+    }
+
+    public void EndCell(in RtfParagraph paragraph, bool inner)
+    {
+        End(paragraph, inner ? Math.Max(2, DepthOf(paragraph)) : 1);
+        _tables[^1].Cells.Add(Taken(_tables[^1]));
+    }
+
+    public void EndRow(in RtfParagraph paragraph, bool inner)
+    {
+        var depth = inner ? Math.Max(2, DepthOf(paragraph)) : 1;
+        if (_text.Length > 0 || _unseen.Length > 0) End(paragraph, depth); else Close(depth);
+        if (_tables.Count < depth) return; // the end of a row that never began
+        var table = _tables[^1];
+        if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
+        if (table.Cells.Count == 0) return;
+        var row = inner ? _inner : _row;
+        row.Used = true;
+        table.Rows.Add(Fitted(table.Cells, row));
+        table.Cells = [];
+    }
+
+    /// <summary>Makes the cells of a row and their edges agree in number.</summary>
+    private static EdgeRow Fitted(List<(string Text, IReadOnlyList<TextSpan> Spans)> cells, Row row)
+    {
+        if (row.Merged.Count == 0) return new(cells, null, null, row.Header);
+        while (cells.Count < row.Merged.Count && cells.Count < 64) cells.Add(("", []));
+        IReadOnlyList<int> edges = row.Edges, merged = row.Merged;
+        if (cells.Count != merged.Count)
+        {
+            var count = Math.Min(cells.Count, merged.Count);
+            var more = Enumerable.Range(1, cells.Count - count);
+            (edges, merged) = ([.. edges.Take(count + 1), .. more.Select(i => row.Edges[count] + i * 100)], [.. merged.Take(count), .. more.Select(_ => 0)]);
+        }
+        // Text in a cell that only goes on with the one before is not shown by Word; it stays all the same.
+        for (int i = 0, next; i < cells.Count; i = next)
+        {
+            for (next = i + 1; next < cells.Count && (merged[next] & 3) == EdgeRow.WithBefore;) next++;
+            if (!cells.Slice(i, next - i).Skip(1).Any(static c => c.Text.Length > 0)) continue;
+            var whole = new TextBuilder();
+            for (var j = i; j < next; j++)
+            {
+                if (cells[j].Text.Length == 0) continue;
+                if (whole.Length > 0) whole.Text.Append('\n');
+                whole.Append(cells[j].Text, cells[j].Spans);
+                cells[j] = ("", []);
+            }
+            cells[i] = whole.Take();
+        }
+        return new(cells, edges, merged, row.Header);
+    }
+
+    private (string, IReadOnlyList<TextSpan>) Taken(Table table)
+    {
+        if (table is { Rows.Count: 0, Cells.Count: 0 }) table.First = [.. table.Cell.Where(static b => b is not Picture)];
+        var cell = TableBuilder.Flat(table.Cell, context, After);
+        context.Characters(cell.Text.Length / 16);
+        table.Cell.Clear();
+        return cell;
+    }
+
+    /// <summary>Ends the tables that lie deeper than this.</summary>
+    private void Close(int depth)
+    {
+        while (_tables.Count > depth)
+        {
+            var table = _tables[^1];
+            _tables.RemoveAt(_tables.Count - 1);
+            var target = _tables.Count > 0 ? _tables[^1].Cell : to;
+            if (table.Rows.Count == 0 && table.Cells.Count == 0) target.AddRange(table.Cell); // paragraphs that said they were in a table, and no table came
+            else
+            {
+                if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
+                if (table.Cells.Count > 0) table.Rows.Add(new(table.Cells, null, null, false));
+                if (table.Rows is [{ Cells.Count: 1 }] && table.First is { } only) target.AddRange(only);
+                else if (EdgeTable.Build(table.Rows, context, role) is { } made) target.Add(made);
+            }
+            if (_tables.Count > 0) continue;
+            to.AddRange(After);
+            After.Clear();
+        }
+    }
+
+    /// <summary>Ends the last paragraph and the tables that are still open.</summary>
+    public void Finish(in RtfParagraph paragraph)
+    {
+        if (_text.Length > 0 || _unseen.Length > 0 || After.Count > 0) End(paragraph);
+        Close(0);
+        to.AddRange(After);
+        After.Clear();
+    }
+}

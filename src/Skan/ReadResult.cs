@@ -15,6 +15,10 @@ public enum DocumentFormat
     Odt,
     /// <summary>Word 97–2003 (.doc).</summary>
     Doc,
+    /// <summary>Rich Text Format (.rtf).</summary>
+    Rtf,
+    /// <summary>An electronic book (.epub).</summary>
+    Epub,
     /// <summary>A web page.</summary>
     Html,
     /// <summary>Values separated by commas, semicolons or tabs.</summary>

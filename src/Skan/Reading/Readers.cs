@@ -74,6 +74,8 @@ internal static class Readers
         DocumentFormat.Pptx => PptxReader.Read(data, context),
         DocumentFormat.Odt => OdtReader.Read(data, context),
         DocumentFormat.Doc => DocReader.Read(data, context),
+        DocumentFormat.Rtf => RtfReader.Read(data, context),
+        DocumentFormat.Epub => EpubReader.Read(data, context),
         DocumentFormat.Html => HtmlReader.Read(data, context),
         DocumentFormat.Csv => CsvReader.Read(data, context),
         DocumentFormat.Eml => EmlReader.Read(data, context),

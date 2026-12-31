@@ -14,7 +14,7 @@ internal static class JsonShape
 
     public static readonly (DocumentFormat Value, string Name)[] Formats =
     [
-        (DocumentFormat.Pdf, "pdf"), (DocumentFormat.Docx, "docx"), (DocumentFormat.Xlsx, "xlsx"), (DocumentFormat.Pptx, "pptx"), (DocumentFormat.Odt, "odt"), (DocumentFormat.Doc, "doc"),
+        (DocumentFormat.Pdf, "pdf"), (DocumentFormat.Docx, "docx"), (DocumentFormat.Xlsx, "xlsx"), (DocumentFormat.Pptx, "pptx"), (DocumentFormat.Odt, "odt"), (DocumentFormat.Doc, "doc"), (DocumentFormat.Rtf, "rtf"), (DocumentFormat.Epub, "epub"),
         (DocumentFormat.Html, "html"), (DocumentFormat.Csv, "csv"), (DocumentFormat.Eml, "eml"), (DocumentFormat.Msg, "msg"), (DocumentFormat.Text, "text"),
     ];
 

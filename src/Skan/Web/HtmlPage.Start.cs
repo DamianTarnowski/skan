@@ -9,6 +9,8 @@ internal sealed partial class HtmlPage
     {
         var tag = token.Tag;
         var drawing = _counts[(int)HtmlTag.Svg] > 0;
+        var empty = Book is not null && token.SelfClosing;
+        if (empty && HtmlTags.Traits(tag).HasFlag(HtmlTraits.Raw)) return;
         switch (tag)
         {
             case HtmlTag.Html:
@@ -19,7 +21,7 @@ internal sealed partial class HtmlPage
             case HtmlTag.Head or HtmlTag.Param or HtmlTag.Source or HtmlTag.Track or HtmlTag.Col or HtmlTag.Colgroup or HtmlTag.Wbr: return;
             case HtmlTag.Link:
                 // The colour behind the text may be set in a file that is not here, so white letters prove nothing.
-                if (_open[0].Look.Behind >= 0 && token.Raw(HtmlAttribute.Rel).Contains("stylesheet", StringComparison.OrdinalIgnoreCase)) _open[0].Look.Behind = HtmlLook.Unknown;
+                if (!_stylesKnown && _open[0].Look.Behind >= 0 && token.Raw(HtmlAttribute.Rel).Contains("stylesheet", StringComparison.OrdinalIgnoreCase)) _open[0].Look.Behind = HtmlLook.Unknown;
                 return;
             case HtmlTag.Script or HtmlTag.Style or HtmlTag.Noframes: token.RawText(); return;
             case HtmlTag.Iframe:
@@ -33,6 +35,11 @@ internal sealed partial class HtmlPage
             case HtmlTag.Br: LineBreak(); return;
         }
 
+        if (Book is not null && !empty && IsContents(token))
+        {
+            LeaveOut(token);
+            return;
+        }
         if (_count > MostOpen - 2 && !Nest(tag)) return;
         Imply(tag);
         var parent = _open[_count - 1];
@@ -61,10 +68,16 @@ internal sealed partial class HtmlPage
             Alone(token, tag, element, muted);
             return;
         }
+        if (!muted && element.Block && IsNote(token))
+        {
+            Flush();
+            FlushMark();
+            element.Note = _blocks.Count + 1;
+        }
         if (!muted) Enter(token, tag, ref element, box);
         _counts[(int)tag]++;
         _open[_count++] = element;
-        if (drawing && token.SelfClosing) Pop();
+        if (empty || drawing && token.SelfClosing) Pop();
     }
 
     /// <summary>
@@ -208,6 +221,7 @@ internal sealed partial class HtmlPage
         if (description is not null) _context.Characters(description.Length);
         var picture = new Picture { Description = description, PixelWidth = width > 1 ? width : null, PixelHeight = height > 1 ? height : null };
         if (token.Raw(HtmlAttribute.Src).Length > 5) picture = WithData(picture, token[HtmlAttribute.Src]!.Trim());
+        else if (Book is not null && (token[HtmlAttribute.XlinkHref] ?? token[HtmlAttribute.Href]) is { } drawn) picture = WithData(picture, drawn.Trim()); // a cover, mostly: a drawing around a picture
         _pictures.Add(picture);
     }
 
@@ -218,6 +232,7 @@ internal sealed partial class HtmlPage
             var (type, data) = _attached(Uri.UnescapeDataString(source[4..]));
             return data.IsEmpty || !_context.Options.PictureData ? picture : picture with { ContentType = type, Data = data };
         }
+        if (Book is not null && !source.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return Book.Picture(picture, source);
         var comma = source.IndexOf(',');
         if (!_context.Options.PictureData || comma < 5 || !source.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return picture;
         var head = source.AsSpan(5, comma - 5);
@@ -311,6 +326,7 @@ internal sealed partial class HtmlPage
             case HtmlTag.A when token.Has(HtmlAttribute.Href):
                 element.Link = Address(token);
                 look.Colour = 0x0000EE; // links do not take the colour of the text around them
+                if (Book is not null && Says(token, "noteref")) look.Text |= TextStyle.Superscript;
                 break;
             case HtmlTag.Font when token.Has(HtmlAttribute.Color):
                 look.Colour = Colour(token[HtmlAttribute.Color], look.Colour);

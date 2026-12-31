@@ -16,7 +16,7 @@ internal static class Formats
         if (d.StartsWith("PK"u8)) return Zip(data);
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(d);
         if (d[..Math.Min(d.Length, 1024)].IndexOf("%PDF-"u8) >= 0) return (DocumentFormat.Pdf, null);
-        if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
+        if (d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8).StartsWith("{\\rtf"u8)) return (DocumentFormat.Rtf, null);
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
         if (extension is ".eml") return (DocumentFormat.Eml, null); // before the look at its bytes: old mails have some that no text should
         var head = Head(d);
@@ -41,7 +41,7 @@ internal static class Formats
             {
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.text"u8)) return (DocumentFormat.Odt, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only text (.odt) is read; save it as .xlsx or .pptx.");
-                if (kind.AsSpan().StartsWith("application/epub"u8)) return (null, "EPUB is not read.");
+                if (kind.AsSpan().StartsWith("application/epub"u8)) return (DocumentFormat.Epub, null);
             }
             names = [.. package.Paths.Select(p => p.ToLowerInvariant())];
         }
@@ -50,6 +50,7 @@ internal static class Formats
             // A damaged list of parts: what the bytes look like decides who gets to say what is wrong with the file.
             return Damaged(data.Span);
         }
+        if (names.Contains("meta-inf/container.xml")) return (DocumentFormat.Epub, null); // a book whose first part is not where it should be
         if (names.Contains("word/document.xml")) return (DocumentFormat.Docx, null);
         if (names.Contains("ppt/presentation.xml")) return (DocumentFormat.Pptx, null);
         if (names.Contains("xl/workbook.xml")) return (DocumentFormat.Xlsx, null);
@@ -61,6 +62,7 @@ internal static class Formats
 
         static (DocumentFormat?, string?) Damaged(ReadOnlySpan<byte> d) =>
             d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100 ? (DocumentFormat.Odt, null)
+            : d.IndexOf("mimetypeapplication/epub+zip"u8) is >= 0 and < 100 ? (DocumentFormat.Epub, null)
             : d.IndexOf("word/"u8) >= 0 ? (DocumentFormat.Docx, null)
             : d.IndexOf("ppt/"u8) >= 0 ? (DocumentFormat.Pptx, null)
             : d.IndexOf("xl/"u8) >= 0 ? (DocumentFormat.Xlsx, null)
