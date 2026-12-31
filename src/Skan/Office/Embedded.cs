@@ -27,7 +27,7 @@ internal sealed class Embedded(Package package, ReadContext context)
     /// <summary>Puts what people would not see apart from the rest, as text; it stays in its place too when it was asked for.</summary>
     public void Conceal(List<Block> blocks, HiddenReason reason, List<Block> to, int? page = null, Bounds? bounds = null)
     {
-        context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, true).Trim(), reason, page, bounds);
+        context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), reason, page, bounds);
         if (context.KeepHidden) to.AddRange(blocks);
     }
 

@@ -33,9 +33,17 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     {
         var blocks = document.Blocks;
         _limit = Limit();
+        var part = BlockRole.Body;
         for (var i = 0; i < blocks.Count; i++)
         {
-            if (!options.Markdown.PageHeadersAndFooters && blocks[i].Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
+            if (options.Markdown.LeavesOut(blocks[i])) continue;
+            if (blocks[i].Part() != part)
+            {
+                // Old and new text of a mail stay apart however short they are, and the headings of one say nothing about the other.
+                FlushAll();
+                (part, _section) = (blocks[i].Part(), null);
+                _limit = Limit();
+            }
             var group = new List<ChunkPiece>();
             if (blocks[i] is Heading { Text: var title } heading && !string.IsNullOrWhiteSpace(title))
             {
@@ -550,6 +558,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     {
         if (_done.Count < 2 || _least == 0) return;
         var (before, last) = (_done[^2], _done[^1]);
+        if (document.Blocks[before.Pieces[0].Block].Part() != document.Blocks[last.Pieces[0].Block].Part()) return;
         if (Own(last.Pieces) >= _least || Own(last.Pieces) + (long)before.Tokens > options.MaxTokens) return;
         List<ChunkPiece> pieces = [.. before.Pieces, .. last.Pieces];
         var context = ContextOf(pieces).Blocks;
@@ -567,6 +576,8 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var pieces = draft.Pieces;
         var headings = new List<string>();
         for (var s = (pieces.Find(p => !p.IsHeading) ?? pieces[^1]).Section; s is not null; s = s.Parent) headings.Insert(0, s.Title);
+        var role = document.Blocks[pieces[0].Block].Role;
+        if (pieces.Exists(p => document.Blocks[p.Block].Role != role)) role = BlockRole.Body;
         var areas = new List<PageArea>();
         int? page = null, last = null;
         for (var i = 0; i < pieces.Count;)
@@ -586,7 +597,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         }
         return new(index, draft.Text)
         {
-            Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
+            Role = role, Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
         };
     }
 

@@ -78,7 +78,7 @@ internal sealed partial class OdtReader
         for (var i = 0; i < blocks.Count; i++) blocks[i] = blocks[i] with { Page = number };
         if (hidden)
         {
-            _context.Hide(MarkdownWriter.Plain(blocks, true).Trim(), HiddenReason.Marked, number);
+            _context.Hide(MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
             if (!_context.KeepHidden) blocks.Clear();
         }
         to.AddRange(blocks);
@@ -355,7 +355,7 @@ internal sealed partial class OdtReader
         for (var i = 0; i < all.Count; i++) all[i] = all[i] with { Page = number };
         if (hidden)
         {
-            _context.Hide(MarkdownWriter.Plain(all, true).Trim(), HiddenReason.Marked, number);
+            _context.Hide(MarkdownWriter.Plain(all, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
             if (!_context.KeepHidden) all.Clear();
         }
         to.AddRange(all);

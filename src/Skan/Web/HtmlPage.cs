@@ -42,7 +42,8 @@ internal sealed partial class HtmlPage
         public HiddenReason? Muted;
         public string? Link;
         public bool Menu, Block, Dead, Leads;
-        public int Note;
+        public int Note, Part; // the number of the first block of a note, and of a part of a mail, plus one
+        public MailMark Mark;
         public MathPart Math;
         public bool Stands, Over, Closes; // a part of a formula that needs brackets unless it is one word; one that is drawn over a letter; one that a bracket was opened for
         public string? Between, After; // what stands between the parts of this one, and what closes it
@@ -76,7 +77,7 @@ internal sealed partial class HtmlPage
     /// <summary>The book the page is a part of.</summary>
     public HtmlBook? Book { get; init; }
 
-    public IReadOnlyList<Block> Read(string html)
+    public List<Block> Read(string html)
     {
         if (Book is not null) ReadLinkedStyles(html);
         ReadStyles(html);
@@ -327,8 +328,9 @@ internal sealed partial class HtmlPage
 
     private void Pop()
     {
-        var note = _open[_count - 1].Note;
+        var (note, part, mark) = (_open[_count - 1].Note, _open[_count - 1].Part, _open[_count - 1].Mark);
         PopElement();
+        if (part > 0) EndMarked(mark, part - 1);
         if (note == 0) return;
         Flush();
         _context.Work(_blocks.Count - note + 1);
@@ -371,11 +373,12 @@ internal sealed partial class HtmlPage
             case HtmlTag.Caption:
                 Flush();
                 _grids.Peek().EndCaption(_blocks, _context);
+                Forget(_blocks.Count);
                 break;
             case HtmlTag.Table:
                 Flush();
                 FlushMark();
-                _grids.Pop().Finish(_blocks, _context);
+                Finish(_grids.Pop());
                 break;
             default:
                 if (element.Block) Break();

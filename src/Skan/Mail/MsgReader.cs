@@ -94,18 +94,24 @@ internal static class MsgReader
     private static IReadOnlyList<Block> Body(MsgProperties message, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)> attached)
     {
         var html = (message.Binary(0x1013) ?? message.OldBytes(0x1013)) is { Length: > 0 } bytes ? HtmlReader.Decode(bytes, PageCharset(message.Int(0x3FDE))) : message.String(0x1013);
-        return Body(html, html is null ? message.Binary(0x1009) : null, message.String(0x1000), context, attached);
+        // The index of a conversation has 22 bytes, and five more for every answer.
+        var facts = new MailFacts(message.String(0x0037), message.String(0x1042) is not null || message.Binary(0x0071) is { Length: > 22 });
+        return Body(html, html is null ? message.Binary(0x1009) : null, message.String(0x1000), facts, context, attached);
     }
 
     /// <summary>The text of a mail of Outlook: the page, the page packed into RTF, the plain text, or the RTF, whichever comes first and says something.</summary>
-    public static IReadOnlyList<Block> Body(string? html, byte[]? packed, string? plain, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)>? attached)
+    public static IReadOnlyList<Block> Body(string? html, byte[]? packed, string? plain, MailFacts facts, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)>? attached)
     {
         var rtf = html is null && packed is { Length: > 0 } ? new RtfText(CompressedRtf.Unpack(packed, context), context) : null;
-        var page = (html ?? rtf?.Html()) is { } text ? new HtmlPage(context, mail: true, attached).Read(text) : [];
+        var page = (html ?? rtf?.Html()) is { } text ? MailText.ReadPage(text, facts, context, attached) : [];
         if (page.Any(b => b is not Picture)) return page;
-        if (rtf is { IsPlain: false, IsHtml: false } && rtf.Blocks() is { Count: > 0 } rich && (plain is null || rich.Exists(b => b is Table))) return [.. rich, .. page];
+        if (rtf is { IsPlain: false, IsHtml: false } && rtf.Blocks() is { Count: > 0 } rich && (plain is null || rich.Exists(b => b is Table)))
+        {
+            MailParts.Tell(rich, facts, context, []);
+            return [.. rich, .. page];
+        }
         var blocks = new List<Block>();
-        if (plain is not null) MailText.Read(plain, false, false, blocks, context);
+        if (plain is not null) blocks.AddRange(MailText.Read(plain, false, false, facts, context));
         blocks.AddRange(page); // pictures without a word of text
         return blocks;
     }

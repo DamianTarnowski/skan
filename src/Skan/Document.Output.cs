@@ -14,11 +14,15 @@ public sealed partial record Document
 
     /// <summary>The document as plain text: a line for each block and each row of a table, with tabs between its columns.</summary>
     /// <param name="pageHeadersAndFooters">Whether to write what is printed at the top and bottom of every page.</param>
-    public string ToText(bool pageHeadersAndFooters = false) => MarkdownWriter.Plain(Blocks, pageHeadersAndFooters);
+    /// <param name="quotedMails">Whether to write older mails that a mail quotes.</param>
+    /// <param name="signatures">Whether to write the signatures of mails.</param>
+    public string ToText(bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true) =>
+        MarkdownWriter.Plain(Blocks, new() { PageHeadersAndFooters = pageHeadersAndFooters, QuotedMails = quotedMails, Signatures = signatures });
 
     /// <summary>
     /// Cuts the document into parts for search and for a model that cannot take all of it (RAG). The cuts follow the structure: a heading stays with the text under it, a table is cut
     /// between rows with its header repeated, a list is not torn without need, a long paragraph is cut between sentences and a long sentence between words.
+    /// What the sender of a mail wrote, what is quoted or forwarded in it and the signature never share a chunk; <see cref="Chunk.Role"/> tells them apart.
     /// Together the chunks hold the whole text, and nothing twice except headings, headers of tables and the overlap that was asked for.
     /// </summary>
     public IReadOnlyList<Chunk> Chunks(ChunkOptions? options = null)

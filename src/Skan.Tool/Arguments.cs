@@ -20,6 +20,9 @@ internal sealed record Arguments
     public int MaxTokens { get; private init; } = 512;
     public int Overlap { get; private init; }
     public bool PageMarkers { get; private init; }
+    public bool MailMarkers { get; private init; }
+    public bool NoQuoted { get; private init; }
+    public bool NoSignatures { get; private init; }
     /// <summary>Pages to take out into a new PDF, in this order; none when the document is to be read.</summary>
     public IReadOnlyList<int> Take { get; private init; } = [];
 
@@ -53,6 +56,9 @@ internal sealed record Arguments
           --pages 1-5            only these pages, slides or sheets (3, 3-7, 3-)
           --password <password>  for an encrypted file; or set SKAN_PASSWORD, which other users of the machine cannot see
           --page-markers         with Markdown and --chunks: a comment where each page starts
+          --mail-markers         with Markdown and --chunks: a comment where quoted or forwarded mails, a signature and new text start in a mail
+          --no-quoted            with Markdown, --text and --chunks: without older mails that a mail quotes; forwarded ones stay
+          --no-signatures        the same without the signatures of mails
           --max-tokens <n>       with --chunks: the most tokens in one (512), counted by an estimate
           --overlap <n>          with --chunks: tokens repeated from the one before (0)
           --ignore-case          with --find
@@ -101,6 +107,9 @@ internal sealed record Arguments
                 case "--json": made = made with { AsJson = true }; break;
                 case "--ignore-case": made = made with { IgnoreCase = true }; break;
                 case "--page-markers": made = made with { PageMarkers = true }; break;
+                case "--mail-markers": made = made with { MailMarkers = true }; break;
+                case "--no-quoted": made = made with { NoQuoted = true }; break;
+                case "--no-signatures": made = made with { NoSignatures = true }; break;
                 case "--password": made = made with { Password = value }; break;
                 case "--attachments": made = made with { AttachmentsTo = value }; break;
                 case "--output" or "-o": made = made with { OutputPath = value }; break;

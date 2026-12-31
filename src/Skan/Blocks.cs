@@ -33,6 +33,15 @@ public enum BlockRole
     Comment,
     /// <summary>Notes of the speaker under a slide.</summary>
     SpeakerNotes,
+    /// <summary>In a mail: an older one that it answers, with the line above it, such as "On … Anna wrote:". What was written between the quoted lines is <see cref="Body"/>.</summary>
+    Quoted,
+    /// <summary>
+    /// In a mail: another one that it hands on, with the names and dates above it. Unlike <see cref="Quoted"/>, those who got the mail may see it here for the first time, and it is often all
+    /// there is to the mail. Everything that the other mail quotes belongs to it.
+    /// </summary>
+    Forwarded,
+    /// <summary>In a mail: the signature of the sender, or a line such as "Sent from my iPhone".</summary>
+    Signature,
 }
 
 /// <summary>A piece of a document: <see cref="Heading"/>, <see cref="Paragraph"/>, <see cref="ListItem"/>, <see cref="Code"/>, <see cref="Table"/> or <see cref="Picture"/>.</summary>
