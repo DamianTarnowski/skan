@@ -12,6 +12,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Tracked changes and comments; numbers and dates with their place; tables as records | done |
 | Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English and German only on texts we made up |
 | Text of a program for OCR put back into its pages | done |
+| Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
 | Command line tool and MCP server, tools for `Microsoft.Extensions.AI`, reader for `Microsoft.Extensions.DataIngestion` | done |
 | Package on NuGet | previews |
@@ -173,9 +174,13 @@ Which text the sender wrote and which is quoted, forwarded or a signature has no
 
 ### Numbers and dates
 
-A cell of a workbook holds the number behind what it shows. We took the numbers away, read the shown texts as if the table were printed, and compared: in 501 workbooks 1,239,450 numbers are the same, none is another one, 66 are shown in thousands, 123 are left open because they can be read in two ways, and 13,574 cells show more than a number, such as a unit.
+A cell of a workbook holds the number behind what it shows. We took the numbers away, read the shown texts as if the table were printed, and compared: in 516 workbooks 1,239,907 numbers are the same, none is another one, 66 are shown in thousands, 123 are left open because they can be read in two ways, and 13,574 cells show more than a number, such as a unit.
 
-For PDFs, MuPDF gave the words, and a small program of its own drew 505 dates and 1,851 numbers from 72 Polish acts and 100 pages of opendataloader-bench. `LocateDate` finds all 505 dates. `LocateNumber` is sure of 1,632 numbers and unsure of 60; 139 are the number of an item of a list, which is no part of the text and is not searched, 7 it gives only at other places, and 13 it does not find. Of the 11,495 places it gave, that program doubted four. We looked at them, and all four are right: the 6 in "nr 6⁸⁾", the 12 in "nr 12¹¹⁾", and twice a date that is printed up the margin.
+For PDFs, MuPDF gave the words, and a small program of its own drew 505 dates and 1,851 numbers from 72 Polish acts and 100 pages of opendataloader-bench. `LocateDate` finds all 505 dates. `LocateNumber` is sure of 1,630 numbers and unsure of 62, two of them because "million" follows; 139 are the number of an item of a list, which is no part of the text and is not searched, 7 it gives only at other places, and 13 it does not find. Of the 11,495 places it gave, that program doubted four. We looked at them, and all four are right: the 6 in "nr 6⁸⁾", the 12 in "nr 12¹¹⁾", and twice a date that is printed up the margin.
+
+### Signatures
+
+118 signed PDFs from the collections above all open. pyHanko, a program that signs and checks PDFs, sees the same signatures with the same reach in 97 of them. In the other 21 it gives an error, does not see the signature, or judges differently what was added afterwards: for us a line end after the signed part adds nothing. All 6 files that we signed with pyHanko are read the same. Of 14 files made with OpenSSL 11 open, and the other three hold no document. We had no real `.asice`; those are only built in the tests.
 
 ### Provisions of acts
 
@@ -289,7 +294,8 @@ A program compiled ahead of time (NativeAOT) that reads all the formats has 11.0
 - Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. Contracts numbered only "1.", "2." without sections or 1.1, and UK Acts with bare numbers, give no tree; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
 - Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
-- Numbers: "1.2 million" is found as 1.2 and not as 1,200,000. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
+- Signatures are never checked. For a plain XML file the reach is always unknown. An XML signature that comes only with the certificate of an office, or with several possible ones, names nobody. Signatures inside Office, OpenDocument and EPUB files and PGP are not reported; a signed `.msg` keeps its content as an attachment. Data for checking a signature that was added to a PDF later counts as something added.
+- Numbers: an amount in two parts ("1 mln 200 tys.") is not put together, "1.2–1.5 million" gives a million only to the second number, and "5m", "5k" and a header "in thousands" are not taken into account. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
 - In tables without lines whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
 - PDF: signs that are drawn among the letters instead of written are not recognised. U+FFFD stands in their place, with a warning; a sign drawn as a small picture is not noticed.
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.

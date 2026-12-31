@@ -127,7 +127,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
             []),
         new("find_values", "Check numbers and dates",
             "Checks whether amounts, percentages and dates really stand in a document, and where: the page, the words around each, and in a table the names of its row and column. "
-            + "Use it before you state numbers from a document, with all of them in one call. A number is found however it is printed: 1234.5 also in \"1 234,50 zł\" or \"$1,234.50\", and a date also with the name of its month.",
+            + "Use it before you state numbers from a document, with all of them in one call. A number is found however it is printed: 1234.5 also in \"1 234,50 zł\" or \"$1,234.50\", 1200000 in \"1,2 mln zł\", and a date also with the name of its month.",
             [
                 new("values", "array", $"What to look for, at most {Checks.MostValues}: numbers with a point and nothing between the digits, such as 1234.56 or -5, and dates such as 2026-12-31.", Required: true, Most: Checks.MostValues)
             ]),

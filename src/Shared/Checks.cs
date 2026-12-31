@@ -36,7 +36,7 @@ internal static class Checks
             to.WriteEndObject();
         }
         to.WriteEndArray();
-        to.WriteString("note", "\"no\" means that the value is not printed in the document: it may have been worked out, or it is wrong. \"unsure\" can be read in two ways, such as 1,234 or 03/04/2026. "
+        to.WriteString("note", "\"no\" means that the value is not printed in the document: it may have been worked out, or it is wrong. \"unsure\" can be read in two ways, such as 1,234 or 03/04/2026, or is a part of what is printed, such as 1.2 of 1.2 million. "
             + "\"yes\" only says that the value stands there: see from the words around it what it is about."
             + Answers.Besides(document) + " " + FromFile);
         to.WriteEndObject();
