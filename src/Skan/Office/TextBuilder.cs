@@ -27,6 +27,20 @@ internal sealed class TextBuilder
         Mark(from, style, link);
     }
 
+    /// <summary>Whether nothing but white space stands from a place on. The signs are copied out in pieces, because a StringBuilder asked for one after another goes through all it has each time.</summary>
+    public bool IsBlank(int from)
+    {
+        if (from < Text.Length && !char.IsWhiteSpace(Text[from])) return false;
+        Span<char> piece = stackalloc char[1024];
+        for (; from < Text.Length; from += piece.Length)
+        {
+            piece = piece[..Math.Min(piece.Length, Text.Length - from)];
+            Text.CopyTo(from, piece, piece.Length);
+            if (!piece.IsWhiteSpace()) return false;
+        }
+        return true;
+    }
+
     /// <summary>Appends another text with its spans.</summary>
     public void Append(string text, IReadOnlyList<TextSpan> spans)
     {
@@ -36,12 +50,16 @@ internal sealed class TextBuilder
     }
 
     /// <summary>Gives the text without spaces at its ends, and starts anew.</summary>
-    public (string Text, IReadOnlyList<TextSpan> Spans) Take()
+    public (string Text, IReadOnlyList<TextSpan> Spans) Take() => Take(out _);
+
+    /// <param name="start">How many spaces were taken off the front.</param>
+    public (string Text, IReadOnlyList<TextSpan> Spans) Take(out int start)
     {
-        int start = 0, end = Text.Length;
-        while (end > start && char.IsWhiteSpace(Text[end - 1])) end--;
-        while (start < end && char.IsWhiteSpace(Text[start])) start++;
-        var text = end == start ? "" : Text.ToString(start, end - start);
+        var text = Text.ToString();
+        int end = text.Length;
+        for (start = 0; end > start && char.IsWhiteSpace(text[end - 1]);) end--;
+        while (start < end && char.IsWhiteSpace(text[start])) start++;
+        text = text[start..end];
         IReadOnlyList<TextSpan> spans = [];
         if (_spans.Count > 0 && text.Length > 0)
         {

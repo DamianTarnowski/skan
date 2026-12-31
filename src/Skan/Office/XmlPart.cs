@@ -76,7 +76,8 @@ internal sealed class XmlPart : IDisposable
     {
         string? a = null, b = null, c = null;
         for (var more = _xml.MoveToFirstAttribute(); more; more = _xml.MoveToNextAttribute())
-            if (_xml.LocalName == first) a = _xml.Value;
+            if (_xml.Prefix.Length > 0) continue; // none that is asked for has one, but xmlns:r looks like r
+            else if (_xml.LocalName == first) a = _xml.Value;
             else if (_xml.LocalName == second) b = _xml.Value;
             else if (_xml.LocalName == third) c = _xml.Value;
         _xml.MoveToElement();
@@ -135,7 +136,7 @@ internal sealed class XmlPart : IDisposable
 
     private bool IsText => _xml.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace or XmlNodeType.CDATA;
 
-    /// <summary>Appends the text of this element and of everything in it, or the text the reader stands at.</summary>
+    /// <summary>Appends the text of this element and of everything in it, or the text the reader stands at. Text that is not counted yet, because it may be used many times or never, still may not fill the memory.</summary>
     public void CopyText(StringBuilder to, bool count = true)
     {
         if (IsText) { Copy(to, count); return; }
@@ -149,7 +150,9 @@ internal sealed class XmlPart : IDisposable
     {
         try
         {
-            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n)) if (count) _context.Characters(n);
+            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n))
+                if (count) _context.Characters(n);
+                else if (to.Length + n > _context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"A text of the document has more than {_context.LargestPart} characters.");
         }
         catch (Exception e) when (e is XmlException or InvalidDataException) { Break(); }
     }

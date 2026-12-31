@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Skan.Office;
 
@@ -13,7 +14,7 @@ internal static class Formats
     public static (DocumentFormat? Format, string? Unsupported) Detect(ReadOnlyMemory<byte> data, string? fileName)
     {
         var d = data.Span;
-        if (d.StartsWith("PK"u8)) return Zip(data);
+        if (d.StartsWith("PK"u8) && d.Length > 2 && d[2] < 9) return Zip(data); // a text may begin with these letters too
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(d);
         if (d[..Math.Min(d.Length, 1024)].IndexOf("%PDF-"u8) >= 0) return (DocumentFormat.Pdf, null);
         if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
@@ -26,8 +27,31 @@ internal static class Formats
         var start = head.AsSpan().TrimStart(" \t\r\n\uFEFF");
         if (start.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<html", StringComparison.OrdinalIgnoreCase)
             || start.StartsWith('<') && start.Contains("<html", StringComparison.OrdinalIgnoreCase)) return (DocumentFormat.Html, null);
+        if (OldXml(start) is { } advice) return (null, advice);
         if (IsMail(head)) return (DocumentFormat.Eml, null);
         return (DocumentFormat.Text, null);
+    }
+
+    /// <summary>What to do with a document that Office 2003 wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>
+    private static string? OldXml(ReadOnlySpan<char> start)
+    {
+        const string word = "Word documents saved as XML are not read; save it as .docx.", excel = "Workbooks saved as XML are not read; save it as .xlsx.";
+        while (start.StartsWith("<?") || start.StartsWith("<!"))
+        {
+            var end = start.IndexOf(start.StartsWith("<!--") ? "-->" : ">");
+            if (end < 0) return null;
+            if (start.StartsWith("<?mso-application"))
+            {
+                if (start[..end].Contains("\"Word.Document\"", StringComparison.Ordinal)) return word;
+                if (start[..end].Contains("\"Excel.Sheet\"", StringComparison.Ordinal)) return excel;
+            }
+            start = start[(end + 1)..];
+            start = start[Math.Max(0, start.IndexOf('<'))..];
+        }
+        if (!start.StartsWith('<')) return null;
+        var root = start.IndexOf('>') is >= 0 and var close ? start[..close] : start;
+        if (root.StartsWith("<w:wordDocument") && root.Contains("http://schemas.microsoft.com/office/word/2003/wordml", StringComparison.Ordinal)) return word;
+        return (root.StartsWith("<Workbook") || root.StartsWith("<ss:Workbook")) && root.Contains("urn:schemas-microsoft-com:office:spreadsheet", StringComparison.Ordinal) ? excel : null;
     }
 
     private static (DocumentFormat?, string?) Zip(ReadOnlyMemory<byte> data)
@@ -37,7 +61,7 @@ internal static class Formats
         try
         {
             var package = Package.Open(data, new(new(), new(), default));
-            if (package.Has("mimetype") && package.Bytes("mimetype") is { } kind)
+            if (package.Has("mimetype") && package.Start("mimetype") is { } kind)
             {
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.text"u8)) return (DocumentFormat.Odt, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only text (.odt) is read; save it as .xlsx or .pptx.");
@@ -69,13 +93,16 @@ internal static class Formats
 
     private static (DocumentFormat?, string?) Compound(ReadOnlySpan<byte> d)
     {
-        static byte[] Wide(string name) => Encoding.Unicode.GetBytes(name);
-        if (d.IndexOf(Wide("__properties_version1.0")) >= 0) return (DocumentFormat.Msg, null);
-        if (d.IndexOf(Wide("WordDocument")) >= 0) return (DocumentFormat.Doc, null);
-        if (d.IndexOf(Wide("EncryptedPackage")) >= 0) return (null, Encrypted);
-        if (d.IndexOf(Wide("Workbook")) >= 0 || d.IndexOf(Wide("Book")) >= 0) return (null, "The old .xls is not read; save it as .xlsx.");
-        if (d.IndexOf(Wide("PowerPoint Document")) >= 0) return (null, "The old .ppt is not read; save it as .pptx.");
+        // Names lie at even places, two bytes a letter, and may be written in large or small letters ([MS-CFB] 2.6.4).
+        var names = MemoryMarshal.Cast<byte, char>(d);
+        if (Has(names, "__properties_version1.0")) return (DocumentFormat.Msg, null);
+        if (Has(names, "WordDocument")) return (DocumentFormat.Doc, null);
+        if (Has(names, "EncryptedPackage")) return (null, Encrypted);
+        if (Has(names, "PowerPoint Document")) return (null, "The old .ppt is not read; save it as .pptx."); // before "book", which is also a word on slides
+        if (Has(names, "Workbook") || Has(names, "Book")) return (null, "The old .xls is not read; save it as .xlsx.");
         return (null, null);
+
+        static bool Has(ReadOnlySpan<char> names, string name) => names.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     /// <summary>The start of the file as text, or null when it is not text.</summary>

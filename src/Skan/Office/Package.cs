@@ -104,11 +104,14 @@ internal sealed class Package
         if (Open(path) is not { } stream) return null;
         using (stream)
         {
-            var bytes = new byte[Math.Min(stream.Length, _context.UnpackedLeft + 1)];
+            if (stream.Length > _context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"A part of the document takes more than {_context.LargestPart} bytes when unpacked.");
+            // The size is only what the file says, so the memory grows with what really comes out.
+            var bytes = new byte[Math.Min(stream.Length, 1 << 16)];
             var read = 0;
             try
             {
-                for (int n; read < bytes.Length && (n = stream.Read(bytes, read, bytes.Length - read)) > 0;) read += n;
+                for (int n; (n = stream.Read(bytes, read, bytes.Length - read)) > 0;)
+                    if ((read += n) == bytes.Length && read < stream.Length) Array.Resize(ref bytes, (int)Math.Min(stream.Length, read * 2L));
                 stream.ReadByte(); // notices a part that is longer than it says
                 return bytes;
             }
@@ -120,6 +123,18 @@ internal sealed class Package
         }
     }
 
+    /// <summary>The first bytes of a part, for those that only say what the file is; null when there is no such part or it cannot be unpacked.</summary>
+    public byte[]? Start(string path)
+    {
+        if (Open(path) is not { } stream) return null;
+        using (stream)
+        {
+            var bytes = new byte[100];
+            try { return bytes[..stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false)]; }
+            catch (InvalidDataException) { return null; }
+        }
+    }
+
     private PartStream? Open(string path)
     {
         if (!_entries.TryGetValue(path, out var entry)) return null;
@@ -127,7 +142,9 @@ internal sealed class Package
         var d = _data.Span;
         if (entry.Offset < 0 || entry.Offset > d.Length - 30 || !d[(int)entry.Offset..].StartsWith("PK\x03\x04"u8)) throw ReadStopped.Damaged("A part is not where the list of the parts says.");
         var start = entry.Offset + 30 + U16(d, (int)entry.Offset + 26) + U16(d, (int)entry.Offset + 28);
-        if (entry.Packed < 0 || entry.Size < 0 || start + entry.Packed > d.Length) throw ReadStopped.Damaged("A part goes over the end of the file.");
+        if (entry.Packed < 0 || entry.Size < 0 || entry.Packed > d.Length - start) throw ReadStopped.Damaged("A part goes over the end of the file.");
+        // A part that says itself that it is too large need not be unpacked up to the limit first. One that lies about its size is caught on the way.
+        if (entry.Size > _context.UnpackedLeft) _context.Unpacked(entry.Size);
         var packed = Stream(_data.Slice((int)start, (int)entry.Packed));
         return new PartStream(entry.Method switch
         {
@@ -226,7 +243,8 @@ internal sealed class Package
         {
             if (buffer.IsEmpty) return 0;
             // One byte over the limit is enough to know that it was passed.
-            var most = (int)Math.Min(buffer.Length, Math.Min(_left, context.UnpackedLeft) + 1);
+            var left = Math.Min(_left, context.UnpackedLeft);
+            var most = left < buffer.Length ? (int)left + 1 : buffer.Length;
             var read = inner.Read(buffer[..most]);
             context.Unpacked(read);
             _left -= read;

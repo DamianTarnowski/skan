@@ -39,4 +39,32 @@ public class FormatTests
         Assert.Equal(ReadRejection.Password, Assert.IsType<ReadResult.Rejected>(Document.Read(Compound("EncryptedPackage"))).Reason);
         Assert.Equal(ReadRejection.Unsupported, Assert.IsType<ReadResult.Rejected>(Document.Read(Compound("Workbook"))).Reason);
     }
+
+    [Theory]
+    [InlineData("PK,Name\n1,Alice", "users.csv", DocumentFormat.Csv)]
+    [InlineData("PKO wrote to us", null, DocumentFormat.Text)]
+    [InlineData("PK\n1", null, DocumentFormat.Text)]
+    public void A_text_that_begins_like_an_archive_is_a_text(string text, string? name, DocumentFormat format) => Assert.Equal(format, Document.DetectFormat(Encoding.UTF8.GetBytes(text), name));
+
+    private const string Declared = "<?xml version=\"1.0\"?>\r\n";
+
+    [Theory]
+    [InlineData(Declared + "<?mso-application progid=\"Word.Document\"?><w:wordDocument/>", ".docx")]
+    [InlineData(Declared + "<!-- > --><w:wordDocument xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\">", ".docx")]
+    [InlineData(Declared + "<?mso-application progid=\"Excel.Sheet\"?><Workbook/>", ".xlsx")]
+    [InlineData("<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\">", ".xlsx")]
+    public void Documents_that_office_saved_as_xml_are_turned_away_with_advice(string text, string advice)
+    {
+        var rejected = Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.UTF8.GetBytes(text)));
+        Assert.Equal(ReadRejection.Unsupported, rejected.Reason);
+        Assert.Contains(advice, rejected.Message);
+    }
+
+    [Theory]
+    [InlineData(Declared + "<a>Word.Document</a>")]
+    [InlineData(Declared + "<xsl:stylesheet xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"><w:wordDocument/></xsl:stylesheet>")]
+    [InlineData("<?xml")]
+    [InlineData("<?xml version=\"1.0\"?>")]
+    [InlineData("<!-- -->")]
+    public void Other_xml_stays_a_text(string text) => Assert.Equal(DocumentFormat.Text, Document.DetectFormat(Encoding.UTF8.GetBytes(text)));
 }
