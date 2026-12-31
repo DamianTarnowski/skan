@@ -20,7 +20,7 @@ internal static class Formats
         // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
         if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
         if (IsPdf(d)) return (DocumentFormat.Pdf, null);
-        if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
+        if (d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8).StartsWith("{\\rtf"u8)) return (DocumentFormat.Rtf, null);
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
         if (extension is ".pdf") return (DocumentFormat.Pdf, null); // its reader looks for objects, and says so when there are none
         if (extension is ".eml") return (DocumentFormat.Eml, null); // before the look at its bytes: old mails have some that no text should
@@ -78,7 +78,7 @@ internal static class Formats
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.spreadsheet"u8)) return (DocumentFormat.Ods, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.presentation"u8)) return (DocumentFormat.Odp, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only texts, spreadsheets and presentations are read; save it as .odt or .pdf.");
-                if (kind.AsSpan().StartsWith("application/epub"u8)) return (null, "EPUB is not read.");
+                if (kind.AsSpan().StartsWith("application/epub"u8)) return (DocumentFormat.Epub, null);
             }
             names = [.. package.Paths.Select(p => p.ToLowerInvariant())];
         }
@@ -87,6 +87,7 @@ internal static class Formats
             // A damaged list of parts: what the bytes look like decides who gets to say what is wrong with the file.
             return Damaged(data.Span);
         }
+        if (names.Contains("meta-inf/container.xml")) return (DocumentFormat.Epub, null); // a book whose first part is not where it should be
         if (names.Contains("word/document.xml")) return (DocumentFormat.Docx, null);
         if (names.Contains("ppt/presentation.xml")) return (DocumentFormat.Pptx, null);
         if (names.Contains("xl/workbook.xml")) return (DocumentFormat.Xlsx, null);
@@ -100,6 +101,7 @@ internal static class Formats
             d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100 ? (DocumentFormat.Odt, null)
             : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.spreadsheet"u8) is >= 0 and < 100 ? (DocumentFormat.Ods, null)
             : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.presentation"u8) is >= 0 and < 100 ? (DocumentFormat.Odp, null)
+            : d.IndexOf("mimetypeapplication/epub+zip"u8) is >= 0 and < 100 ? (DocumentFormat.Epub, null)
             : d.IndexOf("word/"u8) >= 0 ? (DocumentFormat.Docx, null)
             : d.IndexOf("ppt/"u8) >= 0 ? (DocumentFormat.Pptx, null)
             : d.IndexOf("xl/"u8) >= 0 ? (DocumentFormat.Xlsx, null)

@@ -64,6 +64,7 @@ public sealed record ReadLimits
     private static readonly FrozenSet<DocumentFormat> All =
     [
         DocumentFormat.Pdf, DocumentFormat.Docx, DocumentFormat.Xlsx, DocumentFormat.Xls, DocumentFormat.Pptx, DocumentFormat.Odt, DocumentFormat.Ods, DocumentFormat.Odp, DocumentFormat.Doc,
+        DocumentFormat.Rtf, DocumentFormat.Epub,
         DocumentFormat.Html, DocumentFormat.Csv, DocumentFormat.Eml, DocumentFormat.Msg, DocumentFormat.Text,
     ];
 

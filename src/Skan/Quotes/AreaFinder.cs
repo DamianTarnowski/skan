@@ -12,6 +12,7 @@ internal sealed class AreaFinder(Document document)
 
     // Looking up which words lie in a block goes through the page. A page of a million words with ten thousand blocks would take too long, so in the end whole blocks are given.
     private long _steps = 200_000_000;
+    private const int WordSteps = 5; // folding a word costs more than looking at a letter, even when nothing is left of it
     private Dictionary<int, DocumentPage>? _pages;
     private readonly Dictionary<int, Letters> _letters = [];
     private (int Block, int? Cell, Letters OnPage, Letters InText) _last = (-1, null, Letters.None, Letters.None);
@@ -46,7 +47,7 @@ internal sealed class AreaFinder(Document document)
         if (_steps <= 0) return false;
         if (_last.Block != block || _last.Cell != cell)
         {
-            _steps -= _pages![page].Words.Count + text.Length;
+            _steps -= (long)WordSteps * _pages![page].Words.Count + text.Length;
             _last = (block, cell, bounds is { } area ? Of(_pages[page].Words.Where(w => Inside(w.Bounds, area))) : Letters.None, OfText(text));
         }
         var (from, end) = (IndexOf(_last.InText.From, start), IndexOf(_last.InText.From, stop));
@@ -111,7 +112,7 @@ internal sealed class AreaFinder(Document document)
     {
         if (_letters.TryGetValue(number, out var known)) return known;
         if (_letters.Count > 8) _letters.Clear();
-        _steps -= _pages![number].Words.Count;
+        _steps -= (long)WordSteps * _pages![number].Words.Count;
         return _letters[number] = Of(_pages![number].Words);
     }
 

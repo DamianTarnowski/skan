@@ -115,7 +115,7 @@ internal sealed class DocxStyles
     }
 
     // Word writes the names of its own styles in English in every language; the Polish ones come from other programs.
-    private static int? Heading(string? name)
+    public static int? Heading(string? name)
     {
         if (name is null) return null;
         if (name.Equals("title", StringComparison.OrdinalIgnoreCase) || name.Equals("tytuł", StringComparison.OrdinalIgnoreCase)) return 1;

@@ -17,7 +17,7 @@ internal sealed partial class HtmlPage
     private readonly ReadContext _context;
     private readonly bool _mail, _keep;
     private readonly Func<string, (string? Type, ReadOnlyMemory<byte> Data)>? _attached;
-    private readonly HtmlStyleSheet _sheet = new();
+    private HtmlStyleSheet _sheet = new();
     private readonly Element[] _open = new Element[MostOpen + 1];
     private readonly int[] _counts = new int[(int)HtmlTag.Xmp + 1];
     private readonly Stack<List> _lists = new();
@@ -42,6 +42,7 @@ internal sealed partial class HtmlPage
         public HiddenReason? Muted;
         public string? Link;
         public bool Menu, Block, Dead, Leads;
+        public int Note;
         public State Before;
     }
 
@@ -68,11 +69,15 @@ internal sealed partial class HtmlPage
 
     public DocumentInfo Info { get; private set; } = new();
 
+    /// <summary>The book the page is a part of.</summary>
+    public HtmlBook? Book { get; init; }
+
     public IReadOnlyList<Block> Read(string html)
     {
+        if (Book is not null) ReadLinkedStyles(html);
         ReadStyles(html);
         _open[_count++] = new() { Look = HtmlLook.Start(!_sheet.Incomplete), Block = true };
-        var tokens = new HtmlTokens(html, _context);
+        var tokens = new HtmlTokens(html, _context, Book is not null);
         while (true)
         {
             switch (tokens.Next())
@@ -165,7 +170,7 @@ internal sealed partial class HtmlPage
         _context.Characters(text.Length);
         // Mails fill the space after a preview line with characters that have no shape; they are not a text.
         foreach (var c in text)
-            if (char.IsLetterOrDigit(c)) { _context.Hide(text, _hiddenReason); return; }
+            if (char.IsLetterOrDigit(c)) { _context.Hide(text, _hiddenReason, Book?.Page); return; }
     }
 
     private void NewLine()
@@ -250,7 +255,7 @@ internal sealed partial class HtmlPage
     private void End(HtmlTokens token)
     {
         var tag = token.Tag;
-        if (tag == HtmlTag.Br) { NewLine(); return; }
+        if (tag == HtmlTag.Br) { if (Book is null) NewLine(); return; }
         if (tag is HtmlTag.Html or HtmlTag.Body or HtmlTag.Head) return; // what comes after them still belongs to the page
         var name = tag == HtmlTag.Other ? Hash(token.Span) : 0;
         if (_beyond.TryGetValue((tag, name), out var more))
@@ -299,6 +304,16 @@ internal sealed partial class HtmlPage
     }
 
     private void Pop()
+    {
+        var note = _open[_count - 1].Note;
+        PopElement();
+        if (note == 0) return;
+        Flush();
+        _context.Work(_blocks.Count - note + 1);
+        for (var i = note - 1; i < _blocks.Count; i++) if (_blocks[i].Role != BlockRole.Footnote) _blocks[i] = _blocks[i] with { Role = BlockRole.Footnote };
+    }
+
+    private void PopElement()
     {
         ref var element = ref _open[--_count];
         if (element.Dead) return;

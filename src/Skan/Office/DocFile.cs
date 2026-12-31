@@ -443,11 +443,13 @@ internal sealed class DocFile
                 var sign = U16(from, text + 2 + i * 2);
                 if (sign < 9) written.Append('%').Append((char)('1' + sign)); else written.Append((char)sign);
             }
-            var format = kind switch { 0 => "decimal", 1 => "upperRoman", 2 => "lowerRoman", 3 => "upperLetter", 4 => "lowerLetter", 5 => "ordinal", 22 => "decimalZero", 23 => "bullet", 255 => "none", _ => "decimal" };
-            if (id is not null) numbering.Define(id, level, start, format, written.ToString(), restart, (flags & 4) != 0);
+            if (id is not null) numbering.Define(id, level, start, NumberFormat(kind), written.ToString(), restart, (flags & 4) != 0);
             return text + 2 + U16(from, text) * 2;
         }
     }
+
+    /// <summary>The name of a kind of numbers in newer files.</summary>
+    public static string NumberFormat(int kind) => kind switch { 0 => "decimal", 1 => "upperRoman", 2 => "lowerRoman", 3 => "upperLetter", 4 => "lowerLetter", 5 => "ordinal", 22 => "decimalZero", 23 => "bullet", 255 => "none", _ => "decimal" };
 
     public static int U16(ReadOnlySpan<byte> data, int at) => at >= 0 && at + 2 <= data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(data[at..]) : 0;
 

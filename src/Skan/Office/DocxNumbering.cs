@@ -53,6 +53,12 @@ internal sealed class DocxNumbering
         if (level is >= 0 and < Levels) definition.Levels[level] = new(start, format, Short(text), null, restart, legal);
     }
 
+    /// <summary>Gives a definition another name.</summary>
+    public void Define(string id, string same)
+    {
+        if (_definitions.TryGetValue(same, out var definition)) _definitions.TryAdd(id, definition);
+    }
+
     /// <summary>Adds a list that is numbered as its definition says.</summary>
     public void Add(string id, string definition) => _instances.TryAdd(id, new(definition));
 

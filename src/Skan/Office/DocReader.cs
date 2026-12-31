@@ -110,13 +110,10 @@ internal sealed class DocReader
         }
     }
 
-    /// <summary>A row of a table with the edges of its cells.</summary>
-    private sealed record Row(List<(string Text, IReadOnlyList<TextSpan> Spans)> Cells, int[]? Edges, int[]? Merged, bool Header);
-
     /// <summary>A table that is being read.</summary>
     private sealed class Open
     {
-        public List<Row> Rows { get; } = [];
+        public List<EdgeRow> Rows { get; } = [];
         public List<(string Text, IReadOnlyList<TextSpan> Spans)> Cells { get; set; } = [];
         public List<Block> Cell { get; } = [];
         public bool AfterCell { get; set; }
@@ -325,7 +322,7 @@ internal sealed class DocReader
             if (_setting.RowEnd || sign == '\a' && !_setting.InTable && table.AfterCell && text.Length == 0)
             {
                 if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
-                table.Rows.Add(new(table.Cells, _setting.Edges, _setting.Merged, _setting.Header));
+                table.Rows.Add(new(table.Cells, _setting.Edges, OneWay(table.Cells, _setting.Merged), _setting.Header));
                 (table.Cells, table.AfterCell) = ([], false);
             }
             else
@@ -370,7 +367,7 @@ internal sealed class DocReader
                 if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
                 if (table.Cells.Count > 0) table.Rows.Add(new(table.Cells, null, null, false));
                 var target = _tables.Count > 0 ? _tables[^1].Cell : to;
-                if (Build(table.Rows) is { } made)
+                if (EdgeTable.Build(table.Rows, _context, role) is { } made)
                 {
                     // A table of one cell is a frame around text.
                     if (made is { RowCount: 1, ColumnCount: 1 }) target.Add(new Paragraph(made.Cells[0].Text) { Spans = made.Cells[0].Spans, Role = role });
@@ -382,49 +379,24 @@ internal sealed class DocReader
             }
         }
 
-        /// <summary>Puts rows together by the edges of their cells, which differ by a hair from row to row.</summary>
-        private Table? Build(List<Row> rows)
+        /// <summary>
+        /// The specification marks the first cell of a merged set with 2 and the others with 1, and Word is said to write it the other way round. Either way the others are not shown: here they all get the same mark, and their text is set apart.
+        /// </summary>
+        private IReadOnlyList<int>? OneWay(List<(string Text, IReadOnlyList<TextSpan> Spans)> cells, int[]? merged)
         {
-            const int Hair = 20; // twentieths of a point
-            var edges = new List<int>();
-            foreach (var row in rows) if (Fits(row)) edges.AddRange(row.Edges!);
-            _context.Work(edges.Count);
-            edges.Sort();
-            var kept = 0;
-            for (var i = 0; i < edges.Count; i++) if (kept == 0 || edges[i] - edges[kept - 1] > Hair) edges[kept++] = edges[i];
-            edges.RemoveRange(kept, edges.Count - kept);
-            var table = new TableBuilder(_context);
-            var headers = 0;
-            foreach (var row in rows)
+            if (merged is null || merged.Length != cells.Count || !merged.Any(m => (m & 3) != 0)) return merged;
+            var same = new int[merged.Length];
+            for (var i = 0; i < same.Length; i++)
             {
-                table.Row();
-                if (row.Header && headers == table.Rows - 1) headers++;
-                if (!Fits(row))
+                var set = merged[i] & 3;
+                same[i] = merged[i] & ~3;
+                for (; set != 0 && i + 1 < same.Length && (merged[i + 1] & 3) is not 0 and var next && next == 1 != (set == 1); i++)
                 {
-                    foreach (var (text, spans) in row.Cells) table.Add(text, spans);
-                    continue;
-                }
-                table.Skip(Column(row.Edges![0]));
-                for (var i = 0; i < row.Cells.Count; i++)
-                {
-                    int first = i, columns, merged = row.Merged?[i] ?? 0;
-                    var (text, spans) = row.Cells[i];
-                    // The specification marks the first cell of a merged set with 2 and the others with 1, and Word is said to write it the other way round. Either way the others are not shown.
-                    for (var set = merged & 3; set != 0 && i + 1 < row.Cells.Count && (row.Merged![i + 1] & 3) is not 0 and var next && next == 1 != (set == 1); i++)
-                        _context.Hide(row.Cells[i + 1].Text, HiddenReason.Marked);
-                    columns = Column(row.Edges[i + 1]) - Column(row.Edges[first]);
-                    if ((merged >> 5 & 3) == 1 && text.Length == 0) table.Below(columns); else table.Add(text, spans, columns);
+                    same[i + 1] = merged[i + 1] & ~3 | EdgeRow.WithBefore;
+                    _context.Hide(cells[i + 1].Text, HiddenReason.Marked);
                 }
             }
-            return table.Build(headers: headers, role: role);
-
-            static bool Fits(Row row) => row.Edges is { } e && e.Length == row.Cells.Count + 1;
-
-            int Column(int edge)
-            {
-                var at = edges.BinarySearch(edge);
-                return at >= 0 ? at : Math.Max(0, ~at - 1);
-            }
+            return same;
         }
     }
 

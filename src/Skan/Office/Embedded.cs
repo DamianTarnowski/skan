@@ -53,7 +53,7 @@ internal sealed class Embedded(Package package, ReadContext context)
         static int? Positive(int value) => value > 0 ? value : null;
     }
 
-    private static string? OfExtension(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    public static string? OfExtension(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".bmp" => "image/bmp", ".tif" or ".tiff" => "image/tiff",
         ".emf" => "image/emf", ".wmf" => "image/wmf", ".svg" => "image/svg+xml", ".webp" => "image/webp",
