@@ -127,9 +127,9 @@ internal sealed partial class OdtReader
                 {
                     if (value.Formula is not null) _context.Characters(value.Formula.Length);
                     cells.Add(row, first + j, value, style, false);
+                    value.IsCounted = false; // what stands in more than one place is counted for each
                 }
-                // What stands in more than one place is counted for each.
-                if (value.IsCounted) found[i] = found[i] with { Value = value with { IsCounted = false } };
+                found[i] = found[i] with { Value = value };
             }
         }
         if (again > 0) _context.Warn(WarningKind.LeftOut, "Rows below the last one that a sheet can have were left out.");
