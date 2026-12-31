@@ -2,7 +2,7 @@
 
 Skan reads documents from strangers and gives back text with its structure and its place, in plain C#. State and order of work: `docs/roadmap.md`.
 
-1. **Write from specifications** (ISO 32000, ECMA-376, OASIS ODF, [MS-DOC], [MS-CFB], [MS-OXMSG], RFC 5322 and 2045–2047, WHATWG HTML). Do not copy or port code from other libraries. If anything ever comes from somewhere else, say so in `NOTICE`.
+1. **Write from specifications** (ISO 32000, ECMA-376, OASIS ODF, RTF 1.9.1, EPUB 3, [MS-DOC], [MS-XLS], [MS-CFB], [MS-OXMSG], RFC 5322 and 2045–2047, WHATWG HTML). Do not copy or port code from other libraries. If anything ever comes from somewhere else, say so in `NOTICE`.
 2. **No `unsafe`, `Unsafe.*` or `MemoryMarshal.GetReference`.** What a file says never causes an exception: the answer is a document or a refusal with a reason. `Readers` catches what slips through, but that is the last net and not a way to work: tests and judges run with `Readers.Strict`, where it lets everything out.
 3. **Every loop, buffer and depth has a bound.** Work whose length the file decides is counted with `ReadContext.Work`, bytes that come out of something packed with `Unpacked`, text with `Characters` (copies too: one shared string may be used by a million cells). No recursion that follows the file without a depth limit; a stack overflow cannot be caught.
 4. **Nothing is lost quietly.** What cannot be read is a `Warning`, what goes over a limit is a refusal, what people would not see goes to `Document.Hidden`.

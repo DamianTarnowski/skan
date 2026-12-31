@@ -1,6 +1,6 @@
 # Skan.DataIngestion
 
-Lets a pipeline of [Microsoft.Extensions.DataIngestion](https://learn.microsoft.com/dotnet/ai/conceptual/data-ingestion) read PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail with Skan, in the process and without any service.
+Lets a pipeline of [Microsoft.Extensions.DataIngestion](https://learn.microsoft.com/dotnet/ai/conceptual/data-ingestion) read PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail with Skan, in the process and without any service.
 
 ```csharp
 using Skan.DataIngestion;

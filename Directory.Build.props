@@ -11,7 +11,7 @@
     <Copyright>Copyright 2026 Damian Tarnowski</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/DamianTarnowski/skan</PackageProjectUrl>
-    <PackageTags>pdf;docx;xlsx;pptx;eml;msg;text-extraction;markdown;rag;ai;mcp;nativeaot</PackageTags>
+    <PackageTags>pdf;docx;xlsx;pptx;rtf;epub;eml;msg;text-extraction;markdown;rag;ai;mcp;nativeaot</PackageTags>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/DamianTarnowski/skan</RepositoryUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>

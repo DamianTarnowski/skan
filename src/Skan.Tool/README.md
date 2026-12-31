@@ -1,6 +1,6 @@
 # Skan.Tool
 
-Reads documents from the command line, and for AI assistants over the Model Context Protocol: PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV, mail and text. Plain C#, on Windows, Linux and macOS, with .NET 10 or later. Nothing leaves your computer.
+Reads documents from the command line, and for AI assistants over the Model Context Protocol: PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail and text. Plain C#, on Windows, Linux and macOS, with .NET 10 or later. Nothing leaves your computer.
 
 ```
 dnx Skan.Tool report.pdf                      # Markdown, without installing anything

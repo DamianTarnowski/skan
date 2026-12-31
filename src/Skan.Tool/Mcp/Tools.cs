@@ -67,7 +67,7 @@ internal sealed class Tools(Folders folders)
     private static readonly Tool[] All =
     [
         new("read_document", "Read a document",
-            "Reads a PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV, mail (.eml, .msg) or text file and returns its text as Markdown, with tables, headings and a comment like <!-- page 3 --> where each page starts. "
+            "Reads a PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail (.eml, .msg) or text file and returns its text as Markdown, with tables, headings and a comment like <!-- page 3 --> where each page starts. "
             + "A long document comes in parts: the answer says which part this is and how to get the next one. For one fact in a long document, find_quote or a page range is quicker than reading all of it. "
             + "Text hidden from people is left out and only reported.",
             [

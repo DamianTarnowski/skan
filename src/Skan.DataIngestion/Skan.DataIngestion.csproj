@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail for the pipelines of Microsoft.Extensions.DataIngestion, with pages, headings, tables cell by cell and places on the page. An adapter for the Skan library.</Description>
+    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail for the pipelines of Microsoft.Extensions.DataIngestion, with pages, headings, tables cell by cell and places on the page. An adapter for the Skan library.</Description>
     <PackageTags>$(PackageTags);dataingestion;microsoft-extensions-ai</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>

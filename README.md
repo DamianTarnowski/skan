@@ -2,7 +2,7 @@
 
 [![NuGet](https://img.shields.io/nuget/vpre/Skan)](https://www.nuget.org/packages/Skan) [![Downloads](https://img.shields.io/nuget/dt/Skan)](https://www.nuget.org/packages/Skan) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/skan/blob/main/LICENSE)
 
-Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
+Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
 
 ```
 dotnet add package Skan --prerelease
@@ -23,7 +23,7 @@ switch (await Document.ReadFileAsync("contract.pdf"))
             Console.WriteLine($"{string.Join(" > ", chunk.Headings)}, page {chunk.Page}: {chunk.Tokens} tokens");
 
         foreach (var match in contract.Locate("within fourteen days"))        // does it really say so, and where
-            Console.WriteLine($"page {match.Page}, {match.Areas[0].Bounds}");
+            Console.WriteLine($"page {match.Page}, {string.Join(" and ", match.Areas.Select(a => a.Bounds))}");
         break;
 
     case ReadResult.Rejected { Reason: var reason, Message: var message }:    // Password: The PDF is encrypted...
@@ -54,7 +54,7 @@ It does not recognise letters in pictures. A page that is only a scan says so (`
 ## For AI
 
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
-- `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so what is not found was made up.
+- `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
 - **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.
 - **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
