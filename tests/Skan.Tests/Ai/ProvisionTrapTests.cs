@@ -11,11 +11,11 @@ public class ProvisionTrapTests
     private static Provision One(Document document, string address) => Assert.Single(document.Provisions().Find(address));
 
     [Theory]
-    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] “podmiocie” – rozumie się przez to spółkę.", "Art. 6. Przepis nie jest długi.”")]
-    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] ”podmiocie” – rozumie się przez to spółkę.", "Art. 6. Przepis nie jest długi.”")]
-    [InlineData("“Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] „podmiocie” – rozumie się przez to spółkę.", "Art. 6. Przepis nie jest długi.”")]
-    [InlineData(",,Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] ,,podmiocie'' – rozumie się przez to spółkę.", "Art. 6. Przepis nie jest długi.''")]
-    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] „podmiocie“ – rozumie się przez to spółkę.", "Art. 6. Przepis nie jest długi.“")]
+    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] spółce, nie jest ona “podmiocie”", "Art. 6. Przepis nie jest długi.”")]
+    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] spółce, nie jest ona ”podmiocie”", "Art. 6. Przepis nie jest długi.”")]
+    [InlineData("“Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] spółce, nie jest ona „podmiocie”", "Art. 6. Przepis nie jest długi.”")]
+    [InlineData(",,Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] spółce, nie jest ona ,,podmiocie''", "Art. 6. Przepis nie jest długi.''")]
+    [InlineData("„Art. 5. Ilekroć w ustawie jest mowa o:", "[1)] spółce, nie jest ona „podmiocie“", "Art. 6. Przepis nie jest długi.“")]
     public void Quotation_marks_of_all_kinds_are_paired(string first, string second, string third)
     {
         var document = Lines($"Art. 1. W ustawie o latarniach dodaje się art. 5 i 6 w brzmieniu:\n{first}\n{second}\n{third}\nArt. 2. Ustawa wchodzi w życie jutro.\nArt. 3. Koniec.");
@@ -63,15 +63,15 @@ public class ProvisionTrapTests
             Załącznik do obwieszczenia Marszałka Sejmu
             USTAWA
             Art. 1. Ustawa określa, co się nie świeci.
-            Art. 2. Latarnie są wymienione w załączniku nr 1.
-            Załącznik nr 1
+            Art. 2. Latarnie są wymienione w załączniku.
+            Załącznik do ustawy z dnia 5 maja 2031 r.
             Wykaz latarni
             [1.] Latarnia w Gdyni.
             [2.] Latarnia w Sopocie.
             """);
         Assert.Equal("art. 1", One(document, "art. 1").Address);
-        Assert.Equal("załącznik nr 1 ust. 2", One(document, "załącznik nr 1 ust. 2").Address);
-        Assert.Equal(["ust. 1", "załącznik nr 1 ust. 1"], document.Provisions().Find("ust. 1").Select(p => p.Address));
+        Assert.Equal("załącznik ust. 2", One(document, "załącznik ust. 2").Address);
+        Assert.Equal(["ust. 1", "załącznik ust. 1"], document.Provisions().Find("ust. 1").Select(p => p.Address));
     }
 
     [Fact]
