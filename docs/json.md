@@ -34,7 +34,7 @@
 | Property | Type | |
 |---|---|---|
 | `skan` | number | Version of the shape: 1. Always there, except in a document inside an attachment. |
-| `format` | text | `pdf`, `docx`, `xlsx`, `xls`, `pptx`, `odt`, `ods`, `odp`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`, `xml`. Always there. |
+| `format` | text | `pdf`, `docx`, `xlsx`, `xls`, `pptx`, `odt`, `ods`, `odp`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`, `xml`, `signed` (a file that holds others together with their electronic signatures). Always there. |
 | `pageCount` | number | Pages of the file, read or not. Missing in formats without pages. |
 | `encrypted` | true | The file is encrypted, also when it opened without a password. |
 | `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |
@@ -42,6 +42,7 @@
 | `blocks` | array | The text in reading order, see below. |
 | `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`, `drawing` (only shapes); `scannedParts`: parts of the page that look like scanned writing, each `[left, top, right, bottom]` (all of the page, when it was a scan or a drawing that got its text from another program); `recognized`: `true` when text from another program was put in; `words`: each `[text, left, top, right, bottom]`, and for a recognised word perhaps a sixth element, how sure that program was of it, from 0 to 1. |
 | `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
+| `signatures` | array | What electronic signatures in the file claim, see below. Nobody has checked them. |
 | `changes` | array | What was changed while changes were tracked, in the order of the text, see below. |
 | `comments` | array | The comments with their authors and places, see below. |
 | `hidden` | array | Text people would not see: `text`, `reason` (`invisible`, `sameColour`, `tooSmall`, `outsidePage`, `marked`, `covered`, `clipped`, `notDrawn`), `page`, `bounds`. |
@@ -70,6 +71,13 @@ A **part** says where a piece of a text stands when the end of a page or a colum
 
 A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text, in a sheet; it may have more digits than a double holds), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
 Cells come row by row; empty ones are left out.
+
+## Signatures
+
+**Skan does not check signatures.** These are the claims of the file, and anyone can write any name into one.
+
+A **signature** has `kind` (`pdf`, `cms`, `xml`, `timestamp`), and may have `claimedSigner`, `claimedOrganization`, `claimedIssuer` (texts from the certificate that comes with it), `claimedDate` (ISO 8601), `reason`, `location`, `page`,
+`files` (names of the attachments it says it was made over) and `coverage`: `unknown` (default), `wholeFile`, `earlierVersion` (something was added to the file after it), `partOfFile`.
 
 ## Changes and comments
 

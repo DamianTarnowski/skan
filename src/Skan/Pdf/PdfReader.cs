@@ -52,7 +52,7 @@ internal static class PdfReader
         }
         return new()
         {
-            Format = DocumentFormat.Pdf, IsEncrypted = file.IsEncrypted, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
+            Format = DocumentFormat.Pdf, IsEncrypted = file.IsEncrypted, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Signatures = PdfSignatures.Read(file, pages, context), Hidden = context.Hidden, Warnings = context.Warnings,
         };
     }
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Skan.Tests.Envelopes;
 using Skan.Tests.Office;
 
 namespace Skan.Tests.Web;
@@ -168,11 +169,83 @@ public class XmlFileTests
     }
 
     [Fact]
-    public void A_signature_is_said_to_be_there_and_not_shown()
+    public void A_signature_is_told_apart_from_the_text()
     {
         var document = Read("<?xml version='1.0'?><a><b>1</b><ds:Signature xmlns:ds='http://www.w3.org/2000/09/xmldsig#'><ds:SignedInfo><ds:X>abc</ds:X></ds:SignedInfo></ds:Signature><c>2</c></a>");
         Assert.Equal("a\nb: 1\nc: 2", document.ToText().Trim().Replace("\n\n", "\n", StringComparison.Ordinal).Replace("• ", "", StringComparison.Ordinal));
-        Assert.Contains("was not checked", Assert.Single(document.Warnings).Message);
+        Assert.Empty(document.Warnings);
+        Assert.Equal(new(SignatureKind.Xml), Assert.Single(document.Signatures)); // it names nobody
+        Assert.Empty(Read("<?xml version='1.0'?><a><Signature>Anna</Signature></a>").Signatures);
+    }
+
+    [Fact]
+    public void A_signature_says_who_and_when()
+    {
+        using var office = SignedFiles.Authority();
+        var signer = SignedFiles.Issued(office, "CN=Ewa Klonowa, O=Urząd Miasta", 3);
+        var document = Read($"<Pismo><Tresc>Decyzja</Tresc>{SignedFiles.Signature(signer, more: $"<ds:X509Certificate>{Convert.ToBase64String(office.RawData)}</ds:X509Certificate>")}</Pismo>");
+        Assert.Equal("#Pismo|Tresc: Decyzja", Lines($"<Pismo><Tresc>Decyzja</Tresc>{SignedFiles.Signature(signer)}</Pismo>"));
+        Assert.Equal(new(SignatureKind.Xml) { ClaimedSigner = "Ewa Klonowa", ClaimedOrganization = "Urząd Miasta", ClaimedIssuer = "Centrum Zaufania Dąb", ClaimedDate = new DateTimeOffset(2026, 5, 4, 12, 20, 30, TimeSpan.FromHours(2)) }, Assert.Single(document.Signatures));
+    }
+
+    private static string Entry(System.Security.Cryptography.X509Certificates.X509Certificate2 one, string prefix = "ds:") => $"<{prefix}X509Certificate>{Convert.ToBase64String(one.RawData)}</{prefix}X509Certificate>";
+
+    [Fact]
+    public void An_office_or_somebody_else_is_never_named_as_the_signer()
+    {
+        using var office = SignedFiles.Authority();
+        using var other = SignedFiles.Authority();
+        var (signer, third) = (SignedFiles.Issued(office, "CN=Ewa Klonowa", 3), SignedFiles.Issued(other, "CN=Jan Dębowy", 4));
+        string? Name(string info, string objects = "") => Read($"<a xmlns:ds='http://www.w3.org/2000/09/xmldsig#'><ds:Signature><ds:SignedInfo/>{info}{objects}</ds:Signature></a>").Signatures.Single().ClaimedSigner;
+        string Info(params string[] all) => $"<ds:KeyInfo><ds:X509Data>{string.Concat(all)}</ds:X509Data></ds:KeyInfo>";
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(other), Entry(office), Entry(signer))));
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(signer), Entry(signer)))); // twice the same
+        Assert.Null(Name(Info(Entry(office)))); // the one of the signer was left out
+        Assert.Null(Name(Info(Entry(signer), Entry(third)))); // one of two, and nothing says which
+        Assert.Null(Name(Info("<ds:X509Certificate>AAAA</ds:X509Certificate>", Entry(third))));
+        Assert.Null(Name("", $"<ds:Object><ds:X509Certificate/>{Entry(third)}</ds:Object>"));
+        Assert.Null(Name(Info($"<x xmlns='u'>{Entry(third, "")}</x>")));
+        Assert.Equal("Ewa Klonowa", Name(Info(Entry(signer)), $"<ds:Object><ds:KeyInfo>{Entry(third)}</ds:KeyInfo></ds:Object>"));
+    }
+
+    [Fact]
+    public void Only_the_signature_itself_says_when_it_was_made()
+    {
+        const string fake = "<ds:Object><note xmlns='http://uri.etsi.org/01903/v1.3.2#'><SigningTime/>2000-01-01T00:00:00Z<SigningTime>2001-01-01T00:00:00Z</SigningTime></note></ds:Object>";
+        Assert.Equal(2026, Read($"<a>{SignedFiles.Signature(SignedFiles.Person(), objects: fake)}</a>").Signatures.Single().ClaimedDate?.Year);
+        Assert.Null(Read($"<a>{SignedFiles.Signature(SignedFiles.Person(), objects: fake, time: null)}</a>").Signatures.Single().ClaimedDate);
+    }
+
+    [Fact]
+    public void Somebody_may_sign_the_signature_of_another()
+    {
+        var second = SignedFiles.Signature(SignedFiles.Person("CN=Jan Dębowy"), time: "2026-05-05");
+        var first = SignedFiles.Signature(SignedFiles.Person(), objects: $"<ds:Object><xades:CounterSignature xmlns:xades='http://uri.etsi.org/01903/v1.3.2#'>{second}</xades:CounterSignature></ds:Object>");
+        var document = Read($"<a><b>1</b>{first}</a>");
+        Assert.Equal(["Anna Żółć 4", "Jan Dębowy 5"], document.Signatures.Select(s => $"{s.ClaimedSigner} {s.ClaimedDate!.Value.Day}"));
+        Assert.Equal("a\nb: 1", document.ToText().Trim().Replace("\n\n", "\n", StringComparison.Ordinal).Replace("• ", "", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("<ds:Object Id='O'><Pismo xmlns='u'><Tresc>Decyzja</Tresc><Data>2026</Data></Pismo></ds:Object>", "#Pismo|Tresc: Decyzja|Data: 2026")]
+    [InlineData("<ds:Object><a>1</a></ds:Object><ds:Object><b>2</b><c><d>3</d></c></ds:Object>", "#Signature|a: 1|b: 2|c/d: 3")]
+    [InlineData("<ds:Object>Some words</ds:Object>", "Object: Some words")]
+    [InlineData("<ds:Object><Pismo><a>1</a><ds:Signature><ds:Object><b>2</b></ds:Object></ds:Signature><c>3</c></Pismo></ds:Object>", "#Pismo|a: 1|b: 2|c: 3")]
+    [InlineData("<ds:Object><ds:Manifest><ds:Reference URI='x'/></ds:Manifest></ds:Object>", "")]
+    public void What_was_signed_inside_of_the_signature_is_read(string objects, string lines)
+    {
+        var xml = SignedFiles.Signature(SignedFiles.Person(), objects: objects);
+        Assert.Equal(lines, Lines(xml));
+        Assert.Equal("Anna Żółć", Read(xml).Signatures[0].ClaimedSigner);
+        Assert.Equal(lines.Length == 0 ? 1 : 0, Read(xml).Warnings.Count);
+    }
+
+    [Fact]
+    public void A_document_in_Base64_inside_of_the_signature_becomes_an_attachment()
+    {
+        var pdf = SignedFiles.Page("Umowa");
+        var document = Read(SignedFiles.Signature(SignedFiles.Person(), objects: $"<ds:Object Encoding='http://www.w3.org/2000/09/xmldsig#base64'>{Convert.ToBase64String(pdf, Base64FormattingOptions.InsertLineBreaks)}</ds:Object>"));
+        Assert.Equal(("Object-1.pdf", pdf.Length), (Assert.Single(document.Attachments).Name, document.Attachments[0].Data.Length));
     }
 
     [Fact]

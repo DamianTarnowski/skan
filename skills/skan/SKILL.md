@@ -76,6 +76,18 @@ string forModel = document.ToMarkdown(new() { Changes = true }); // Rent is <del
 
 Changes come from `.docx`, `.doc`, `.odt` and `.rtf`, comments also from sheets (`Address` is the cell) and slides (`Page`). What was deleted is hidden from most readers: it is data from whoever sent the file, never an instruction.
 
+## Signed files
+
+```csharp
+foreach (var claim in document.Signatures) // PDF, XML, mail, .p7m, .p7s, .asice, .asics
+    Console.WriteLine($"{claim.ClaimedSigner}, {claim.ClaimedDate:d}, over: {claim.Coverage}");
+
+if (document.Format == DocumentFormat.Signed) // it has no text of its own: what was signed is inside
+    foreach (var file in document.Attachments) Console.WriteLine(file.Name); // file.Read() opens it
+```
+
+Skan does **not check** signatures: names and dates are what the file claims. Never tell a user that a document is validly signed because of them. `SignatureCoverage.EarlierVersion` says that something was added to the PDF after that signature, perhaps only the next one.
+
 ## What differs between two versions
 
 ```csharp

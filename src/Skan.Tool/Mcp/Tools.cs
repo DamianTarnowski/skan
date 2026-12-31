@@ -17,7 +17,7 @@ internal sealed class Tools(Folders folders)
     [
         .. Answers.Definitions.Select(d => d with { Parameters = [Path, .. d.Parameters, Inside, Password] }),
         new(Attachments, "List attachments",
-            "Lists the files inside a mail or a PDF with their numbers, names, types and sizes. Read one by passing its number as \"attachment\" to read_document.",
+            "Lists the files inside a mail, a PDF or a signed file (.p7m, .asice) with their numbers, names, types and sizes. Read one by passing its number as \"attachment\" to read_document.",
             [Path, Inside, Password]),
         Answers.Comparison with
         {

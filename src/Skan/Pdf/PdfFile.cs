@@ -29,6 +29,9 @@ internal sealed class PdfFile
     /// <summary>An object stream: many small objects packed together.</summary>
     private sealed record Pack(byte[] Data, int Length, int[] Numbers, int[] Offsets, int First);
 
+    /// <summary>The whole file as it is.</summary>
+    public ReadOnlySpan<byte> Bytes => _data.AsSpan(0, _length);
+
     public Dict Trailer { get; } = new();
 
     /// <summary>Whether the places of the objects had to be found by looking at the whole file.</summary>
@@ -298,7 +301,9 @@ internal sealed class PdfFile
 
     private Dict DecryptDict(Dict dict, int number, int generation, int depth)
     {
-        foreach (var (key, value) in dict.Items) if (value is byte[] or List<object?> or Dict) dict[key] = Decrypt(value, number, generation, depth + 1);
+        // An electronic signature is the one text that is not encrypted (7.6.2).
+        var isSignature = dict.Has("ByteRange") && dict.Has("Filter");
+        foreach (var (key, value) in dict.Items) if (value is byte[] or List<object?> or Dict && !(isSignature && key == "Contents")) dict[key] = Decrypt(value, number, generation, depth + 1);
         return dict;
     }
 

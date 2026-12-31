@@ -35,7 +35,7 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
     }
 
     /// <summary>"D:20260131120000+01'00'", of which everything after the year may be missing (7.9.4).</summary>
-    private static DateTimeOffset? Date(string? text)
+    public static DateTimeOffset? Date(string? text)
     {
         if (text is null) return null;
         var s = text.AsSpan().Trim();

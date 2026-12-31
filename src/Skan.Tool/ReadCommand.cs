@@ -31,6 +31,7 @@ internal static class ReadCommand
                 return Commands.Refused;
             }
             foreach (var warning in document.Warnings) output.Say(warning.Page is { } page && !warning.Message.Contains("age ") ? $"Page {page}: {warning.Message}" : warning.Message);
+            if (document is { Format: DocumentFormat.Signed, Attachments.Count: > 0 } && arguments is { AttachmentsTo: null, AsJson: false }) output.Say("The file holds others that were signed. Use --attachments to save them.");
             if (arguments.AttachmentsTo is { } folder)
                 foreach (var line in AttachmentFiles.Save(document, folder)) output.Say(line);
             if (arguments.OutputPath is { } path) output.ToFile(path);

@@ -33,8 +33,14 @@ public sealed partial record Document
     /// <summary>Who wrote to whom, when the document is a mail.</summary>
     public MailInfo? Mail { get; init; }
 
-    /// <summary>Files inside: attachments of a mail or a PDF.</summary>
+    /// <summary>Files inside: attachments of a mail or a PDF, or what was signed in a <see cref="DocumentFormat.Signed"/> file.</summary>
     public IReadOnlyList<Attachment> Attachments { get; init; } = [];
+
+    /// <summary>
+    /// What the electronic signatures in the file claim: who signed, when, and whether something was added to the file afterwards. <b>Nobody has checked them</b>, and anyone can write any name into a
+    /// file: see <see cref="SignatureClaim"/>. Found in PDF, in files of XML, in signed mails and in <see cref="DocumentFormat.Signed"/> files.
+    /// </summary>
+    public IReadOnlyList<SignatureClaim> Signatures { get; init; } = [];
 
     /// <summary>
     /// What was put in, taken out and moved while changes were tracked, in the order of the text, as far as the file says it (.docx, .doc, .odt, .rtf). A sentence that one person took out is one

@@ -1,4 +1,5 @@
 using System.Text;
+using Skan.Envelopes;
 using Skan.Reading;
 using Skan.Web;
 
@@ -27,6 +28,7 @@ internal sealed class EmlParts(ReadContext context)
     }
 
     private readonly List<Attachment> _attachments = [];
+    private readonly List<SignatureClaim> _signatures = [];
     private readonly List<Block> _packed = []; // the text in a winmail.dat, for mails that have no other
     private readonly Dictionary<string, int> _identified = new(StringComparer.Ordinal);
     private int _parts;
@@ -55,7 +57,7 @@ internal sealed class EmlParts(ReadContext context)
         if (blocks.Count == 0 && _attachments.Count == 0 && mail == new MailInfo()) throw ReadStopped.Damaged("There is neither a header nor a text in the mail.");
         return new Document
         {
-            Format = DocumentFormat.Eml, Blocks = blocks, Mail = mail, Attachments = _attachments,
+            Format = DocumentFormat.Eml, Blocks = blocks, Mail = mail, Attachments = _attachments, Signatures = _signatures,
             Info = new() { Title = mail.Subject, Created = mail.Date, Producer = headers.Text("x-mailer") ?? headers.Text("user-agent") },
         };
     }
@@ -105,6 +107,7 @@ internal sealed class EmlParts(ReadContext context)
             return Text(type, parameters, Decoded(headers, body), headers);
         }
         if (type == "text/x-amp-html" && alternative) return []; // the same text once more, for programs that run it
+        if (type is "application/pkcs7-mime" or "application/x-pkcs7-mime" && Signed(headers, parameters, body, depth) is { } signed) return signed;
         Attach(headers, type, parameters, disposition, name, body);
         return [];
     }
@@ -122,6 +125,7 @@ internal sealed class EmlParts(ReadContext context)
         foreach (var part in Split(body, boundary))
         {
             var headers = MimeHeaders.Read(part.Span, context, out var start);
+            if (type == "multipart/signed" && headers.Structured("content-type").Value is "application/pkcs7-signature" or "application/x-pkcs7-signature") Claim(Cms.Open(Cms.Plain(Decoded(headers, part[start..]), context), context));
             var before = _hasText;
             var shown = Part(headers, part[start..], depth + 1, otherwise, alternative);
             if (!alternative) { all.AddRange(shown); continue; }
@@ -216,6 +220,34 @@ internal sealed class EmlParts(ReadContext context)
         return kept == 0 ? text : to.Append(text, kept, text.Length - kept).ToString();
     }
 
+    /// <summary>
+    /// The text of a mail that is packed inside its signature (RFC 8551, 3.5.2); null when there is none in it, and it stays an attachment: a signed document that somebody attached, or a mail that is encrypted.
+    /// </summary>
+    private List<Shown>? Signed(MimeHeaders headers, Dictionary<string, string> parameters, ReadOnlyMemory<byte> body, int depth)
+    {
+        var data = Cms.Plain(Decoded(headers, body), context);
+        if (Cms.KindOf(data.Span) == CmsKind.Signed && Cms.Open(data, context, withContent: true) is { } message)
+        {
+            if (message.Content is not { } content) return null;
+            var inner = MimeHeaders.Read(content, context, out var start);
+            if (inner["content-type"] is null) return null;
+            if (depth < MostDepth)
+            {
+                Claim(message);
+                return Part(inner, content.AsMemory(start), depth + 1, "text/plain", false);
+            }
+        }
+        context.Warn(WarningKind.LeftOut, parameters.GetValueOrDefault("smime-type")?.StartsWith("signed", StringComparison.OrdinalIgnoreCase) == true ? "The text of the mail is packed inside its signature." : "The text of the mail is encrypted.");
+        return null;
+    }
+
+    /// <summary>Notes the signatures of a mail. They are over its text and its attachments, and not over what stands above them: who, to whom, when and about what.</summary>
+    private void Claim(Cms? message)
+    {
+        if (message is null) SignedReader.Unreadable(context);
+        else _signatures.AddRange(message.Over(SignatureCoverage.PartOfFile));
+    }
+
     private void Attach(MimeHeaders headers, string type, Dictionary<string, string> parameters, string disposition, string? name, ReadOnlyMemory<byte> body)
     {
         var data = Decoded(headers, body);
@@ -233,8 +265,6 @@ internal sealed class EmlParts(ReadContext context)
             name ??= Name(MimeHeaders.Read(data.Span, context, out _).Text("subject")) ?? Named(type);
             if (!name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)) name += ".eml"; // the name decides how it is read later
         }
-        if (type is "application/pkcs7-mime" or "application/x-pkcs7-mime")
-            context.Warn(WarningKind.LeftOut, parameters.GetValueOrDefault("smime-type")?.StartsWith("signed", StringComparison.OrdinalIgnoreCase) == true ? "The text of the mail is packed inside its signature." : "The text of the mail is encrypted.");
         if (type == "message/partial") context.Warn(WarningKind.LeftOut, "The mail is a piece of a longer one that was sent in several.");
         if (headers["content-id"] is { } identifier) _identified.TryAdd(identifier.Trim().Trim('<', '>'), _attachments.Count);
         _attachments.Add(new(name ?? Named(type), data) { ContentType = type, Description = headers.Text("content-description"), IsInline = disposition == "inline" });

@@ -44,7 +44,7 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 | `read_tables` | The tables, or the rows of one as records in which every value has the name of its column |
 | `list_changes` | Tracked changes and comments: who, when, what and where |
 | `compare_documents` | What changed between two versions of a document, also between a Word file and a PDF, with the places where a number or a date differs marked |
-| `list_attachments` | Files inside a mail or a PDF, which the other tools can open |
+| `list_attachments` | Files inside a mail, a PDF or a signed file (`.p7m`, `.asice`), which the other tools can open |
 | `document_info` | Format, pages, title, headings, pages that are only a scan, and text hidden from people |
 | `view_scanned_pages` | The pages of a PDF that are only pictures, as PNG or JPEG, for a model that can see |
 

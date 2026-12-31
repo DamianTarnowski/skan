@@ -16,7 +16,7 @@ internal static class JsonShape
     [
         (DocumentFormat.Pdf, "pdf"), (DocumentFormat.Docx, "docx"), (DocumentFormat.Xlsx, "xlsx"), (DocumentFormat.Xls, "xls"), (DocumentFormat.Pptx, "pptx"), (DocumentFormat.Odt, "odt"),
         (DocumentFormat.Ods, "ods"), (DocumentFormat.Odp, "odp"), (DocumentFormat.Doc, "doc"), (DocumentFormat.Rtf, "rtf"), (DocumentFormat.Epub, "epub"),
-        (DocumentFormat.Html, "html"), (DocumentFormat.Csv, "csv"), (DocumentFormat.Eml, "eml"), (DocumentFormat.Msg, "msg"), (DocumentFormat.Text, "text"), (DocumentFormat.Xml, "xml"),
+        (DocumentFormat.Html, "html"), (DocumentFormat.Csv, "csv"), (DocumentFormat.Eml, "eml"), (DocumentFormat.Msg, "msg"), (DocumentFormat.Text, "text"), (DocumentFormat.Xml, "xml"), (DocumentFormat.Signed, "signed"),
     ];
 
     public static readonly (BlockRole Value, string Name)[] Roles =
@@ -48,6 +48,16 @@ internal static class JsonShape
     public static readonly (ChangeKind Value, string Name)[] Changes =
     [
         (ChangeKind.Inserted, "inserted"), (ChangeKind.Deleted, "deleted"), (ChangeKind.MovedFrom, "movedFrom"), (ChangeKind.MovedTo, "movedTo"),
+    ];
+
+    public static readonly (SignatureKind Value, string Name)[] Signatures =
+    [
+        (SignatureKind.Pdf, "pdf"), (SignatureKind.Cms, "cms"), (SignatureKind.Xml, "xml"), (SignatureKind.Timestamp, "timestamp"),
+    ];
+
+    public static readonly (SignatureCoverage Value, string Name)[] Coverages =
+    [
+        (SignatureCoverage.Unknown, "unknown"), (SignatureCoverage.WholeFile, "wholeFile"), (SignatureCoverage.EarlierVersion, "earlierVersion"), (SignatureCoverage.PartOfFile, "partOfFile"),
     ];
 
     public static string NameOf<T>((T Value, string Name)[] names, T value) where T : struct, Enum

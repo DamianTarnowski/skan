@@ -61,6 +61,7 @@ internal ref struct JsonIn
         List<Block> blocks = [];
         List<DocumentPage> pages = [];
         List<Attachment> attachments = [];
+        List<SignatureClaim> signatures = [];
         List<Change> changes = [];
         List<Comment> comments = [];
         List<HiddenText> hidden = [];
@@ -89,6 +90,7 @@ internal ref struct JsonIn
                     }
                     break;
                 case "attachments": Start(JsonTokenType.StartArray); while (Item()) attachments.Add(Attachment(inside)); break;
+                case "signatures": Start(JsonTokenType.StartArray); while (Item()) signatures.Add(Signature()); break;
                 case "changes": Start(JsonTokenType.StartArray); while (Item()) changes.Add(Change()); break;
                 case "comments": Start(JsonTokenType.StartArray); while (Item()) comments.Add(Comment()); break;
                 case "hidden": Start(JsonTokenType.StartArray); while (Item()) hidden.Add(Hidden()); break;
@@ -108,7 +110,7 @@ internal ref struct JsonIn
         }
         return new()
         {
-            Format = format ?? throw Missing("format"), PageCount = pageCount, IsEncrypted = isEncrypted, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Changes = changes, Comments = comments, Hidden = hidden, Warnings = warnings,
+            Format = format ?? throw Missing("format"), PageCount = pageCount, IsEncrypted = isEncrypted, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Signatures = signatures, Changes = changes, Comments = comments, Hidden = hidden, Warnings = warnings,
         };
     }
 
@@ -381,6 +383,34 @@ internal ref struct JsonIn
         // The promise that it holds no folders is kept here too.
         if (string.IsNullOrEmpty(fileName) || fileName.AsSpan().ContainsAny('/', '\\')) throw Wrong("The name of an attachment is missing or holds a folder.");
         return attachment with { Name = fileName };
+    }
+
+    private SignatureClaim Signature()
+    {
+        SignatureKind? kind = null;
+        var claim = new SignatureClaim(default(SignatureKind));
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "kind": kind = Name(JsonShape.Signatures); break;
+                case "claimedSigner": claim = claim with { ClaimedSigner = Text() }; break;
+                case "claimedOrganization": claim = claim with { ClaimedOrganization = Text() }; break;
+                case "claimedIssuer": claim = claim with { ClaimedIssuer = Text() }; break;
+                case "claimedDate": claim = claim with { ClaimedDate = Date() }; break;
+                case "reason": claim = claim with { Reason = Text() }; break;
+                case "location": claim = claim with { Location = Text() }; break;
+                case "coverage": claim = claim with { Coverage = Name(JsonShape.Coverages) }; break;
+                case "page": claim = claim with { Page = PageNumber() }; break;
+                case "files":
+                    var files = new List<string>();
+                    Start(JsonTokenType.StartArray);
+                    while (Item()) files.Add(Text());
+                    claim = claim with { Files = files };
+                    break;
+                default: _from.Skip(); break;
+            }
+        return claim with { Kind = kind ?? throw Missing("kind") };
     }
 
     private Change Change()
