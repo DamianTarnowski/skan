@@ -94,13 +94,13 @@ internal static class Inline
     {
         // Marks must touch the letters: "** x**" is not bold.
         var body = text.Trim();
-        if (body.IsEmpty) { to.Append(text); return; }
+        if (body.IsEmpty) { Escaped(to, text, cell); return; }
         var lead = text.IndexOf(body[0]);
-        to.Append(text[..lead]);
+        Escaped(to, text[..lead], cell);
         var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
         var link = styles ? Address(span) : null;
         if (link is not null) to.Append('[');
-        if (style.HasFlag(TextStyle.Code)) to.Append('`').Append(body).Append('`');
+        if (style.HasFlag(TextStyle.Code)) Code(to, body, cell);
         else
         {
             var marks = (style.HasFlag(TextStyle.Bold) ? "**" : "") + (style.HasFlag(TextStyle.Italic) ? "*" : "") + (style.HasFlag(TextStyle.Strikethrough) ? "~~" : "");
@@ -115,7 +115,29 @@ internal static class Inline
             for (var i = marks.Length - 1; i >= 0; i--) to.Append(marks[i]);
         }
         if (link is not null) to.Append("](").Append(link.Replace("(", "%28").Replace(")", "%29").Replace(" ", "%20").Replace("<", "%3C").Replace("|", "%7C")).Append(')');
-        to.Append(text[(lead + body.Length)..]);
+        Escaped(to, text[(lead + body.Length)..], cell);
+    }
+
+    /// <summary>Code between more ticks than there are together in it, or it would end early and the rest would be read as tags.</summary>
+    private static void Code(StringBuilder to, ReadOnlySpan<char> text, bool cell)
+    {
+        var ticks = LongestRun(text, '`') + 1;
+        var apart = text[0] == '`' || text[^1] == '`';
+        to.Append('`', ticks);
+        if (apart) to.Append(' ');
+        foreach (var c in text)
+            if (cell && c == '|') to.Append("\\|");
+            else to.Append(c is '\n' or '\r' ? ' ' : c);
+        if (apart) to.Append(' ');
+        to.Append('`', ticks);
+    }
+
+    /// <summary>How many of this character stand together, at most.</summary>
+    public static int LongestRun(ReadOnlySpan<char> text, char of)
+    {
+        int longest = 0, run = 0;
+        foreach (var c in text) longest = Math.Max(longest, run = c == of ? run + 1 : 0);
+        return longest;
     }
 
     private static bool Digits(StringBuilder to, ReadOnlySpan<char> text, TextStyle style)
@@ -126,7 +148,7 @@ internal static class Inline
         return true;
     }
 
-    /// <summary>Text that can neither start a tag of HTML nor end a cell.</summary>
+    /// <summary>Text that can neither start a tag of HTML, nor end a cell, nor be a link: where links lead is looked at, and a text must not get around it.</summary>
     private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell)
     {
         for (var i = 0; i < text.Length; i++)
@@ -134,8 +156,13 @@ internal static class Inline
             var c = text[i];
             if (c == '<' && i + 1 < text.Length && (char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?')) to.Append("&lt;");
             else if (cell && c == '|') to.Append("\\|");
+            else if (c == '(' && i > 0 && text[i - 1] == ']') to.Append("\\(");
             else if (c == '\n' && cell) to.Append("<br>");
-            else if (c == '\n') to.Append("  \n");
+            else if (c == '\n')
+            {
+                to.Append("  \n");
+                if (i + 1 < text.Length && text[i + 1] is '#' or '>') to.Append('\\'); // a line of a text is no heading either
+            }
             else if (c != '\r') to.Append(c);
         }
     }

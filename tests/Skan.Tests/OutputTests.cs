@@ -16,8 +16,21 @@ public class OutputTests
     public void Text_cannot_become_a_tag_a_heading_or_a_column()
     {
         Assert.Equal("\\# not a heading\n", Markdown(new Paragraph("# not a heading")));
+        Assert.Equal("text  \n\\# not a heading\n", Markdown(new Paragraph("text\n# not a heading")));
         Assert.Equal("&lt;script>x\n", Markdown(new Paragraph("<script>x")));
         Assert.Equal("| a\\|b |\n|---|\n", Markdown(new Table(1, 1, [new(0, 0, "a|b")])));
+    }
+
+    [Fact]
+    public void Text_does_not_get_out_of_code_and_is_no_link()
+    {
+        static TextSpan[] Whole(string text) => [new(0, text.Length, TextStyle.Code)];
+        const string tag = "a`<img src=x>", bars = "a|b\nc";
+        Assert.Equal("``a`<img src=x>``\n", Markdown(new Paragraph(tag) { Spans = Whole(tag) }));
+        Assert.Equal("| `a\\|b c` |\n|---|\n", Markdown(new Table(1, 1, [new(0, 0, bars) { Spans = Whole(bars) }])));
+        Assert.Equal("| x**y**<br>z |\n|---|\n", Markdown(new Table(1, 1, [new(0, 0, "xy\nz") { Spans = [new(1, 2, TextStyle.Bold)] }])));
+        Assert.StartsWith(new string('`', 101) + "\n", Markdown(new Code(new string('`', 100) + "\n<img src=x>")));
+        Assert.Equal("![x]\\(https://example.com/?all)\n", Markdown(new Paragraph("![x](https://example.com/?all)")));
     }
 
     [Fact]

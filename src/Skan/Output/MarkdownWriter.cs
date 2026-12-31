@@ -51,9 +51,8 @@ internal static class MarkdownWriter
                 Inline.Markdown(to, item.Text, item.Spans, options.Styles);
                 break;
             case Code code:
-                var fence = "```";
-                while (code.Text.Contains(fence, StringComparison.Ordinal) && fence.Length < 64) fence += "`";
-                to.Append(fence).Append('\n').Append(code.Text.TrimEnd('\n')).Append('\n').Append(fence);
+                var fence = Math.Max(3, Inline.LongestRun(code.Text, '`') + 1);
+                to.Append('`', fence).Append('\n').Append(code.Text.TrimEnd('\n')).Append('\n').Append('`', fence);
                 break;
             case TextBlock text:
                 if (block.Role == BlockRole.Comment) to.Append("> ");
