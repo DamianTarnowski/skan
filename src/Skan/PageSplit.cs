@@ -120,7 +120,8 @@ internal sealed class PageSplit
 
     private static void Cut(Table table, int origin, List<(int?, Piece)> to)
     {
-        var header = table.Cells.Where(c => c.Row < table.HeaderRows).ToList();
+        // A cell without a page is on the first one of the table, which it has to say itself once it stands on another.
+        var header = table.Cells.Where(c => c.Row < table.HeaderRows).Select(c => c with { Page = c.Page ?? table.Page }).ToList();
         foreach (var cells in table.Cells.GroupBy(c => c.Page ?? table.Page).OrderBy(g => g.Key))
         {
             var own = cells.ToList();

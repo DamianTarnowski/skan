@@ -81,7 +81,7 @@ public class ByPageTests
     [Fact]
     public void Each_page_has_the_rows_of_a_table_that_are_on_it_under_the_header()
     {
-        TableCell Cell(int row, int column, string text, int page) => new(row, column, text) { Page = page, Bounds = new(column, row, column + 1, row + 1) };
+        TableCell Cell(int row, int column, string text, int page) => new(row, column, text) { Page = page == 1 ? null : page, Bounds = new(column, row, column + 1, row + 1) };
         var table = new Table(5, 2,
         [
             Cell(0, 0, "Item", 1), Cell(0, 1, "Price", 1), Cell(1, 0, "Rent", 1), Cell(1, 1, "10", 1), Cell(2, 0, "Water", 2), Cell(2, 1, "20", 2), Cell(3, 1, "30", 2), Cell(4, 0, "Light", 3), Cell(4, 1, "40", 3),
@@ -92,6 +92,7 @@ public class ByPageTests
         var second = Assert.IsType<Table>(Assert.Single(pages[1].Blocks));
         Assert.Equal((3, 1, 2, (int?)null, new Bounds(0, 2, 2, 4)), (second.RowCount, second.HeaderRows, second.Page, second.LastPage, second.Bounds));
         Assert.Equal(["Item", "Price"], second.Records()[0].Fields.Select(f => f.Name));
+        Assert.Equal((1, 2), (Assert.Single(pages[1].Locate("Price")).Page, Assert.Single(pages[1].Locate("Water")).Page)); // the header is printed on the first page only
     }
 
     [Fact]
