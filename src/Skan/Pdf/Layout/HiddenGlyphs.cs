@@ -80,7 +80,7 @@ internal static class HiddenGlyphs
     private static bool IsPaintedLater(PageDrawing page, int glyph, double x, double y, ReadContext context)
     {
         context.Work(1 + page.Fills.Count / 8);
-        for (var i = page.Fills.Count - 1; i >= 0 && page.Fills[i].Before > glyph; i--) if (Holds(page.Fills[i].Bounds, x, y, 2)) return true;
+        for (var i = page.Fills.Count - 1; i >= 0 && page.Fills[i].Before > glyph; i--) if (Holds(page.Fills[i].Bounds, x, y, 2) && !page.Fills[i].IsOpenAt(x, y, context)) return true;
         return false;
     }
 
@@ -88,7 +88,7 @@ internal static class HiddenGlyphs
     private static int Under(PageDrawing page, int glyph, double x, double y, ReadContext context)
     {
         context.Work(1 + page.Fills.Count / 8);
-        for (var i = page.Fills.Count - 1; i >= 0; i--) if (page.Fills[i] is var fill && fill.Before <= glyph && Holds(fill.Bounds, x, y, 0.5)) return fill.Colour;
+        for (var i = page.Fills.Count - 1; i >= 0; i--) if (page.Fills[i] is var fill && fill.Before <= glyph && Holds(fill.Bounds, x, y, 0.5) && !fill.IsOpenAt(x, y, context)) return fill.Colour;
         return White;
     }
 
@@ -129,7 +129,7 @@ internal static class HiddenGlyphs
                 if (!Holds(band[i].Bounds, x, y, half)) continue;
                 for (var part = -1; part <= 1; part++)
                 {
-                    if (!Holds(band[i].Bounds, x, y + part * half, 0)) continue;
+                    if (!Holds(band[i].Bounds, x, y + part * half, 0) || band[i].IsOpenAt(x, y + part * half, _context)) continue;
                     covered |= 1 << (part + 1);
                     if (band[i].Cover == Cover.Paint) painted |= 1 << (part + 1);
                 }

@@ -63,15 +63,19 @@ internal static class DrawnSigns
                 double size = g.Size, middle = (g.X0 + g.X1) / 2;
                 if (figure.Height < 0.25 * size || figure.Height > 1.1 * size || figure.Width > 2 * size || figure.Top < g.Y0 - 1.15 * size || figure.Bottom > g.Y0 + 0.3 * size) continue;
                 if (middle > figure.Left && middle < figure.Right) return null; // a letter is written there too
-                if (figure.Left - g.X1 is var left && left > -0.1 * size && left < 0.25 * size && g.X0 < figure.Left) before = i;
+                // What is raised may hang over the letter before it.
+                var over = figure.Bottom < g.Y0 - 0.3 * size ? 0.3 : 0.1;
+                if (figure.Left - g.X1 is var left && left > -over * size && left < 0.25 * size && g.X0 < figure.Left) before = i;
                 if (g.X0 - figure.Right is var right && right > -0.1 * size && right < 0.35 * size && g.X1 > figure.Right) after = i;
             }
         }
         if (before < 0 || after < 0) return null;
         ref readonly var a = ref glyphs[before];
         if (Math.Abs(a.Y0 - glyphs[after].Y0) > 0.1 * a.Size || !char.IsLetterOrDigit(a.Text[^1])) return null;
-        var isRaised = figure.Bottom < a.Y0 - 0.2 * a.Size;
-        var line = isRaised ? figure.Bottom : a.Y0;
-        return a with { Text = Unknown, X0 = figure.Left, X1 = figure.Right, Y0 = line, Y1 = line, Size = isRaised ? Math.Min(a.Size, figure.Height / 0.72) : a.Size };
+        // Whoever drew it left room for it, and what is raised stands at the end of a word. The lines of a chart run over any letters.
+        var isRaised = figure.Bottom < a.Y0 - 0.3 * a.Size;
+        if (glyphs[after].X0 - a.X1 < Math.Max(0.05 * a.Size, isRaised ? 0 : 0.5 * figure.Width) || isRaised && char.IsLetterOrDigit(glyphs[after].Text[0])) return null;
+        // On the line of the letters, also when it is raised: there it stands between the two whatever it hangs over.
+        return a with { Text = Unknown, X0 = a.X1, X1 = Math.Max(a.X1, glyphs[after].X0), Y1 = a.Y0 };
     }
 }

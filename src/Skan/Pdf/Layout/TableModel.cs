@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Skan.Pdf.Layout;
 
 /// <summary>
@@ -71,8 +73,10 @@ internal static partial class TableModel
                 var words = text.Count(char.IsLetter);
                 if (words == 0) wordless++;
                 if (words >= 3 && char.IsAsciiDigit(text[^1])) ends++; // the entry of an index and its pages
-                if (text.Length <= 2) tiny++;
-                foreach (var t in text) if (!char.IsLetterOrDigit(t) && t != ' ') symbols++;
+                if (text.Length <= 2 && text[0] < '\u2E80') tiny++;
+                foreach (var t in text)
+                    if (t >= '\u2E80') letters[c]++; // a sign of Chinese says as much as several letters
+                    else if (!char.IsLetterOrDigit(t) && t != ' ' && char.GetUnicodeCategory(t) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)) symbols++;
                 if (open[c]) continue;
                 open[c] = true;
                 cells++;

@@ -180,7 +180,7 @@ internal sealed class PageLayout(ReadContext context)
         static bool IsColumn(IEnumerable<Item> side)
         {
             var count = 0;
-            foreach (var item in side) if (item.Table is not null || ++count >= 3) return true;
+            foreach (var item in side) if (item.Line is null || ++count >= 3) return true;
             return false;
         }
     }
@@ -251,7 +251,7 @@ internal sealed class PageLayout(ReadContext context)
                 var next = Merge(lanes, rows[k]);
                 // Several columns that all go on under a wider gap are one table still.
                 var gap = k > from ? rows[k].Min(l => l.Top) - rows[k - 1].Max(l => l.Bottom) : 0;
-                if (gap > 2.2 * _body && !(gap < 5 * _body && lanes.Count >= 4 && next.Count == lanes.Count && rows[k].Count >= 3)) break;
+                if (gap > 2.2 * _body && !(gap < 5 * _body && lanes.Count >= 4 && next.Count == lanes.Count && rows[k].Count >= 3 && !IsHeading(rows, k))) break;
                 // The text of one cell may go on for some lines beside empty ones, as long as it keeps to its column.
                 if (rows[k].Count >= 2) alone = 0; else if (++alone > (lanes.Count >= 3 && next.Count == lanes.Count && (many >= 2 || lanes.Count >= 5) ? 12 : 1)) break;
                 if (next.Count < 2 || next.Count < lanes.Count - 1 && k > from + 1) break;
@@ -278,6 +278,15 @@ internal sealed class PageLayout(ReadContext context)
             return (rest.FindAll(i => i.Box.Top < table.Bounds.Top), table, rest.FindAll(i => i.Box.Top >= table.Bounds.Top));
         }
         return null;
+    }
+
+    /// <summary>Whether a row begins another table: titles, with numbers or something less bold in the rows before and after it.</summary>
+    private static bool IsHeading(List<List<LayoutLine>> rows, int at)
+    {
+        if (at == 0 || at + 1 >= rows.Count || rows[at].Exists(l => l.Text.Any(char.IsAsciiDigit) && !l.IsBold || !char.IsLetter(l.Text[0]))) return false;
+        return rows[at].TrueForAll(l => l.IsBold) && !rows[at - 1].Exists(l => l.IsBold) && !rows[at + 1].TrueForAll(l => l.IsBold) || HasNumbers(rows[at - 1]) && HasNumbers(rows[at + 1]);
+
+        static bool HasNumbers(List<LayoutLine> row) => row.Exists(l => l.Text.Any(char.IsAsciiDigit));
     }
 
     /// <summary>Two rows make a table when four or more titles stand each over its own value, and most of the values are numbers.</summary>

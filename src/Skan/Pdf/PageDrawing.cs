@@ -1,4 +1,5 @@
 using System.Text;
+using Skan.Reading;
 
 namespace Skan.Pdf;
 
@@ -43,7 +44,38 @@ internal readonly record struct Rule(double X0, double Y0, double X1, double Y1)
 internal enum Cover : byte { None, Paint, Picture }
 
 /// <summary>A filled area. <paramref name="Before"/> is the number of glyphs drawn before it, so it lies under those that come later, and over the others when it covers them.</summary>
-internal readonly record struct Fill(Bounds Bounds, int Colour, int Before, Cover Cover);
+internal readonly record struct Fill(Bounds Bounds, int Colour, int Before, Cover Cover)
+{
+    /// <summary>The openings of a frame: what stands in them is not under the paint.</summary>
+    public Holes? Holes { get; init; }
+
+    /// <summary>Whether a point lies in one of its openings.</summary>
+    public bool IsOpenAt(double x, double y, ReadContext context) => Holes is not null && Holes.Has(x, y, context);
+}
+
+/// <summary>Figures within a filled figure that leave it open. Only their true shape counts: the box around a thin slanted one would let text through that is painted over.</summary>
+internal sealed class Holes(bool isEvenOdd)
+{
+    private readonly List<(Bounds Box, (double X, double Y)[] Edge)> _all = [];
+
+    public void Add(Bounds box, (double X, double Y)[] edge) => _all.Add((box, edge));
+
+    public bool Has(double x, double y, ReadContext context)
+    {
+        context.Work(1 + _all.Count / 8);
+        var around = 0; // how many of them go around the point: within one it is open, within two it is painted again
+        foreach (var (box, edge) in _all)
+        {
+            if (x < box.Left || x > box.Right || y < box.Top || y > box.Bottom) continue;
+            context.Work(1 + edge.Length / 4);
+            var isInside = false;
+            for (int i = 0, k = edge.Length - 1; i < edge.Length; k = i++)
+                if (edge[i].Y > y != edge[k].Y > y && x < edge[i].X + (y - edge[i].Y) / (edge[k].Y - edge[i].Y) * (edge[k].X - edge[i].X)) isInside = !isInside;
+            if (isInside) around++;
+        }
+        return isEvenOdd ? around % 2 == 1 : around == 1;
+    }
+}
 
 internal readonly record struct DrawnPicture(Bounds Bounds, PdfStream? Stream, Dict Dict, ReadOnlyMemory<byte> Inline, int Mark, int Before);
 

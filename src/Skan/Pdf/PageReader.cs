@@ -48,7 +48,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     private readonly State[] _saved = new State[MostSaved];
     private readonly HashSet<int> _hiddenLayers = HiddenLayers(file, context);
     private readonly Dictionary<Dict, bool> _groups = new(ReferenceEqualityComparer.Instance); // of layers, and whether they are hidden
-    private int _savedCount, _forms, _kept, _mark, _hiddenDepth, _number, _meanings;
+    private int _savedCount, _forms, _kept, _mark, _hiddenDepth, _number, _meanings, _openings;
     private bool _clips;
     private PageDrawing _page = new(0, 0);
     private State _s;
@@ -65,6 +65,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var isTurned = page.Turns % 2 == 1;
         var glyphs = _page.Glyphs.Capacity <= MostKept ? _page.Glyphs : [];
         glyphs.Clear();
+        _openings = 0;
         _page = isTurned ? new(top - bottom, right - left, glyphs) : new(right - left, top - bottom, glyphs);
         // From the units of the page, which grow upwards, to those of a reader, which grow downwards from the corner seen as the upper left one.
         var start = page.Turns switch
@@ -368,7 +369,16 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     AddPoint(_s.Ctm.At(N(2), N(1)));
                     break;
                 case Op.PathCurve or Op.PathCurveV or Op.PathCurveY:
-                    AddPoint(_s.Ctm.At(N(2), N(1)), isCurve: true);
+                    var last = _s.Ctm.At(N(2), N(1));
+                    if (_path.Count > 0)
+                    {
+                        // The middle of the curve too: its ends alone say little about how much room it takes.
+                        var from = (_path[^1].X, _path[^1].Y);
+                        var first = op == Op.PathCurveV ? from : op == Op.PathCurveY ? _s.Ctm.At(N(4), N(3)) : _s.Ctm.At(N(6), N(5));
+                        var second = op == Op.PathCurveY ? last : _s.Ctm.At(N(4), N(3));
+                        AddPoint(((from.X + 3 * first.X + 3 * second.X + last.X) / 8, (from.Y + 3 * first.Y + 3 * second.Y + last.Y) / 8), isCurve: true);
+                    }
+                    AddPoint(last, isCurve: true);
                     break;
                 case Op.PathClose:
                     AddPoint(begin);
@@ -687,11 +697,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         AddFill(place, Unknown, isWhole ? Cover.Picture : Cover.None);
     }
 
-    private void AddFill(Bounds place, int colour, Cover cover = Cover.None)
+    private void AddFill(Bounds place, int colour, Cover cover = Cover.None, Holes? holes = null)
     {
         if (_page.Fills.Count >= MostFills) return;
         place = Common(place, _s.Clip);
-        if (place.Width > 0 && place.Height > 0) _page.Fills.Add(new(place, colour, _page.Glyphs.Count, _s.IsRough ? Cover.None : cover));
+        if (place.Width > 0 && place.Height > 0) _page.Fills.Add(new(place, colour, _page.Glyphs.Count, _s.IsRough ? Cover.None : cover) { Holes = holes });
     }
 
     private void AddPoint((double X, double Y) at, bool isMove = false, bool isCurve = false)
@@ -711,6 +721,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var isDark = _s.Seen is Unknown or < 0xFEFEFE;
         if (_path.Count is >= 3 and < 600 && (fill && isDark || stroke && _s.Stroke is Unknown or < 0xFEFEFE)) Figure();
         (Bounds Box, double Area, bool HasCurve)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
+        Holes? holes = null; // those found in it so far
         for (var i = 0; i < _path.Count;)
         {
             var end = i + 1;
@@ -739,10 +750,16 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 {
                     if (!isRound || around.Width > 30 && around.Height > 10) // and not a letter drawn as a figure
                     {
-                        Frame(around);
+                        if (holes is null) Frame(around);
                         if (x0 - around.Left > 3 || y0 - around.Top > 3) Frame(box);
                     }
-                    outer = null;
+                    holes ??= new(evenOdd);
+                    if ((_openings += end - i) <= MostPoints)
+                    {
+                        var edge = new (double X, double Y)[end - i];
+                        for (var k = i; k < end; k++) edge[k - i] = (_path[k].X, _path[k].Y);
+                        holes.Add(box, edge);
+                    }
                     i = end;
                     continue;
                 }
@@ -781,8 +798,8 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
 
         void Settle()
         {
-            if (outer is var (box, area, isRound)) AddFill(box, isRound && _s.Seen == 0xFFFFFF ? Unknown : _s.Seen, Math.Abs(area) > 0.9 * box.Width * box.Height ? over : Cover.None);
-            outer = null;
+            if (outer is var (box, area, isRound)) AddFill(box, isRound && _s.Seen == 0xFFFFFF ? Unknown : _s.Seen, Math.Abs(area) > 0.9 * box.Width * box.Height ? over : Cover.None, holes);
+            (outer, holes) = (null, null);
         }
 
         void Frame(Bounds b)

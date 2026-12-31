@@ -48,7 +48,7 @@ internal sealed class TableFinder(ReadContext context)
         foreach (var fill in page.Fills)
         {
             var f = frame.In(fill.Bounds);
-            if (fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
+            if (fill.Holes is null && fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
         }
         _grounds.Clear();
         _isPainted = false;
@@ -91,7 +91,7 @@ internal sealed class TableFinder(ReadContext context)
             var drawn = new List<LayoutWord>(); // "-----+-----"
             for (; to < rows.Count && rows[to][0].Base - rows[to - 1][0].Base < 3 * rows[to][0].Size; to++)
                 if (rows[to].TrueForAll(w => w.Text.Length > 1 && w.Text.AsSpan().IndexOfAnyExcept("-=_+|:") < 0)) drawn.AddRange(rows[to]);
-                else if (rows[to].Count(IsBar) == bars) found.Add(rows[to]);
+                else if (rows[to].Count(IsBar) == bars && Math.Abs(rows[to][0].Left - rows[from][0].Left) < 8 * rows[to][0].Size) found.Add(rows[to]); // a row that stands elsewhere is not under these headings
                 else break;
             if (found.Count < 2) continue;
             // Bars around the whole row part nothing.
@@ -164,7 +164,30 @@ internal sealed class TableFinder(ReadContext context)
             }
             else output.Add((new(word.Left, word.Base, word.Right, word.Base), [word]));
         output.RemoveAll(o => Leads(o.Line, words));
+        if (output.Count == 0) return output;
+        // It parts rows only when texts of several columns stand over or under it. Under one text or none it is a place to fill in.
+        var rows = LineBuilder.Rows(words.FindAll(w => !IsPoints(w)), context);
+        var heights = rows.ConvertAll(r => r[0].Base);
+        output.RemoveAll(o => Upper(heights, o.Line.Y0 + 1) is var below && !Strokes(o.Words).Exists(s => HasColumns(below - 1, s) || HasColumns(below, s)));
         return output;
+
+        // Two places side by side are not one line.
+        static List<Rule> Strokes(List<LayoutWord> points)
+        {
+            var strokes = new List<Rule>();
+            foreach (var p in points)
+                if (strokes.Count > 0 && strokes[^1] is var s && p.Left - s.X1 < 1.1 * p.Size) strokes[^1] = s with { X1 = Math.Max(s.X1, p.Right) };
+                else strokes.Add(new(p.Left, p.Base, p.Right, p.Base));
+            return strokes;
+        }
+
+        bool HasColumns(int row, Rule line)
+        {
+            if (row < 0 || row >= rows.Count || Math.Abs(rows[row][0].Base - line.Y0) > 3.5 * rows[row][0].Size) return false;
+            context.Work(1 + rows[row].Count / 4);
+            var inside = rows[row].FindAll(w => w.Middle > line.X0 - 5 && w.Middle < line.X1 + 5);
+            return inside.Count > 1 && !IsSingle(inside, 1.1);
+        }
     }
 
     private static bool IsPoints(LayoutWord word) => word.Text.AsSpan().IndexOfAnyExcept('.', '…', '·') < 0;
@@ -1050,7 +1073,7 @@ internal sealed class TableFinder(ReadContext context)
     private List<List<LayoutWord>> Next(List<LayoutWord> words, Bounds bounds, PlacedTable table, bool isAbove)
     {
         var output = new List<List<LayoutWord>>();
-        var near = LineBuilder.Rows(words.FindAll(w => w.Angle == 0 && w.Middle >= bounds.Left - 5 && w.Middle <= bounds.Right + 5 && (isAbove ? w.Bottom <= bounds.Top + 3 && w.Bottom > bounds.Top - 60 : w.Top >= bounds.Bottom - 3)), context);
+        var near = LineBuilder.Rows(words.FindAll(w => w.Angle == 0 && w.Middle >= bounds.Left - 5 && w.Middle <= bounds.Right + 5 && Math.Min(3, 0.5 * w.Size) is var slack && (isAbove ? w.Bottom <= bounds.Top + slack && w.Bottom > bounds.Top - 60 : w.Top >= bounds.Bottom - slack)), context);
         context.Work(words.Count / 4 + 1);
         if (isAbove) near.Reverse();
         var edge = isAbove ? bounds.Top : bounds.Bottom;
@@ -1412,6 +1435,8 @@ internal sealed class TableFinder(ReadContext context)
         if (!placed.Exists(p => p.Piece.Words.Exists(w => w.Text.Any(char.IsLetter)))) return true;
         // The index of a book: in every column most of the entries end with the numbers of their pages.
         if (rows.Count >= 6 && Enumerable.Range(0, lanes.Count).All(c => placed.Where(p => p.First == c && p.Last == c).ToList() is { Count: >= 4 } own && own.Count(p => IsEntry(p.Piece.Words)) * 2 > own.Count)) return true;
+        // One whose entries name sections: "Air changes 10.6", "See also Ventilation".
+        if (rows.Count >= 6 && placed.Count(p => p.Piece.Words is [{ Text: "See" or "see" }, _, ..]) is >= 2 and var see && placed.Count(p => IsReference(p.Piece.Words)) + see is var all && all * 3 > placed.Count) return true;
         // The marks of a list, or the dots of a table of contents.
         var marks = placed.Count(p => p.First == 0 && p.Last == 0 && Lists.IsMark(p.Piece.Words));
         if (marks * 10 > 6 * rows.Count) return true;
@@ -1437,7 +1462,8 @@ internal sealed class TableFinder(ReadContext context)
                 foreach (var c in word.Text)
                 {
                     all++;
-                    if (!char.IsLetterOrDigit(c) && !char.IsSurrogate(c) && !Usual.Contains(c)) strange++;
+                    // The vowels and tones of Hindi or Thai are marks and not letters.
+                    if (!char.IsLetterOrDigit(c) && !char.IsSurrogate(c) && !Usual.Contains(c) && char.GetUnicodeCategory(c) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)) strange++;
                 }
         context.Work(all / 4);
         return strange * 5 > all * 2;
@@ -1445,9 +1471,12 @@ internal sealed class TableFinder(ReadContext context)
 
     private static readonly System.Buffers.SearchValues<char> Usual = System.Buffers.SearchValues.Create(" .,:;-+%$€£()[]{}±*/~<>='\"’‘“”„–−&#|_•·…✓✔✗✘×� ");
 
+    /// <summary>"Effect on escape routes 2.8": words, and then a section.</summary>
+    private static bool IsReference(List<LayoutWord> words) => words.Count >= 2 && char.IsLetter(words[0].Text[0]) && words[^1].Text is var last && char.IsAsciiDigit(last[0]) && !last.AsSpan().ContainsAnyExcept("0123456789.,-\u2013");
+
     /// <summary>"landlord, duties of, 12, 45–47": words, and then the numbers of pages.</summary>
     private static bool IsEntry(List<LayoutWord> words) =>
-        words.Count >= 2 && words[0].Text.Any(char.IsLetter) && words[^1].Text is var last && char.IsAsciiDigit(last[0]) && !last.AsSpan().ContainsAnyExcept("0123456789.,-\u2013n") && (words[^2].Text[^1] == ',' || last[^1] == ',');
+        words.Count >= 2 && words[0].Text.Any(char.IsLetter) && words[^1].Text is var last && char.IsAsciiDigit(last[0]) && (!last.AsSpan().ContainsAnyExcept("0123456789.,-\u2013n") && (words[^2].Text[^1] == ',' || last[^1] == ',') || last.TrimEnd(',')[^1] == ')' && last.Contains('(') && last.Contains('.')); // or "7.6(273)"
 
     /// <summary>For each row of words, the row of the table it belongs to: texts in cells may take more than one line.</summary>
     private int[] Merged(List<List<LayoutWord>> rows, List<(Piece Piece, int First, int Last)> placed, List<Lane> lanes, List<double> cuts)

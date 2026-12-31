@@ -8,11 +8,13 @@ public class DrawnTextTests
     // The figure 2 as two curves and a line, 3 wide and 5 high.
     private static string Two(double x, double y) => FormattableString.Invariant($"q 1 0 0 1 {x} {y} cm 0.45 w 0 3.4 m 0.1 5 2.7 5 2.7 3.2 c 2.7 2.6 1.5 1.5 0 0.4 c 2.8 0.4 l S Q ");
 
-    [Fact]
-    public void A_raised_number_that_is_drawn_is_not_lost_quietly()
+    [Theory]
+    [InlineData(0.2)]
+    [InlineData(-2)] // over the last digit
+    public void A_raised_number_that_is_drawn_is_not_lost_quietly(double by)
     {
-        var end = 72 + Width("See art. 109", 10);
-        var document = Strict.Read(OnePage(At(72, 700, "See art. 109") + Two(end + 0.2, 703.5) + At(end + 3.6, 700, ". A clause under an upper index.")));
+        var end = 72 + Width("See art. 109", 10) + by;
+        var document = Strict.Read(OnePage(At(72, 700, "See art. 109") + Two(end, 703.5) + At(end + 3.4, 700, ". A clause under an upper index.")));
         var text = Assert.Single(document.Blocks.OfType<TextBlock>()).Text;
         Assert.StartsWith("See art. 109\uFFFD", text);
         Assert.EndsWith("A clause under an upper index.", text);
@@ -67,6 +69,13 @@ public class DrawnTextTests
         var document = Strict.Read(OnePage(Lines(72, 700, 12, "Code | Price | Year", "-----+-------+------", "KLT | 42.50 | 2026", "ABC | 7.10 | 2024")));
         Assert.Equal((3, 3), Assert.Single(document.Blocks.OfType<Table>()) is var table ? (table.RowCount, table.ColumnCount) : default);
         Assert.DoesNotContain("---", document.ToText());
+    }
+
+    [Fact]
+    public void A_row_that_stands_far_to_the_side_does_not_belong_to_the_headings()
+    {
+        var document = Strict.Read(OnePage(Lines(40, 700, 12, "Code | Price in 2026 | Price in 2024") + Lines(315, 680, 12, "KLT | 42.50 PLN | 63.00 EUR")));
+        Assert.Empty(document.Blocks.OfType<Table>());
     }
 
     [Theory]
