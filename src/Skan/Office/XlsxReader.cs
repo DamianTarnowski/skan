@@ -118,7 +118,17 @@ internal sealed class XlsxReader
             if (old.Name == "commentList")
                 for (var list = old.Enter(); old.Next(list);)
                     if (old.Name == "comment" && old["ref"] is var address && !seen.Contains(address ?? ""))
-                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Rich(old, true).Text);
+                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Seen(Rich(old, true)));
+
+        string Seen(Words words)
+        {
+            if (words.Parts is null || _context.KeepHidden || !words.Parts.Exists(p => p.Look.Size is <= 2)) return words.Text;
+            var text = new StringBuilder();
+            foreach (var part in words.Parts)
+                if (part.Look.Size is <= 2) _context.Hide(words.Text.Substring(part.Start, part.Length).Trim(), HiddenReason.TooSmall, number);
+                else text.Append(words.Text, part.Start, part.Length);
+            return text.ToString().Trim();
+        }
 
         // The model has no place for the cell a comment belongs to, so it is said in the text.
         void Add(string address, string text)
@@ -164,7 +174,7 @@ internal sealed class XlsxReader
                         if (text.Length == from) continue;
                         text.Mark(from, look.Style);
                         (parts ??= []).Add(new(from, text.Length - from, look));
-                        judged |= look.Colour is not null || look.Size is <= 2;
+                        judged |= look.Colour is not null || look.Size is not null;
                     }
             }
         var (all, spans) = text.Take(out var start);
@@ -277,6 +287,8 @@ internal sealed class XlsxReader
                 if (xml.Is("hidden") || IsZero(xml["width"])) _cells.HideColumns(xml.Int("min") ?? 0, xml.Int("max") ?? 0);
         }
 
+        private const string Outside = "Cells beyond the last row or column that a sheet can have were left out.";
+
         private void Rows(XmlPart xml)
         {
             var row = 0;
@@ -284,7 +296,13 @@ internal sealed class XlsxReader
             {
                 if (xml.Name != "row") continue;
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
-                row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= SheetCells.LastRow ? said : row + 1;
+                if (!int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said)) said = index is { Length: > 9 } && !index.AsSpan().ContainsAnyExceptInRange('0', '9') ? int.MaxValue : 0;
+                row = said is > 0 and <= SheetCells.LastRow ? said : row + 1;
+                if (said > SheetCells.LastRow)
+                {
+                    _context.Warn(WarningKind.LeftOut, Outside, number);
+                    continue;
+                }
                 if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
                 if (hidden is "1" or "true" || IsZero(height)) _cells.HideRow(row);
                 var column = 0;
@@ -294,11 +312,11 @@ internal sealed class XlsxReader
                     var (reference, style, type) = xml.Three("r", "s", "t");
                     var (ownRow, ownColumn) = reference is null ? default : SheetCells.Place(reference);
                     // An address outside of every sheet must not put its text into the cell beside the last one.
-                    var isOutside = ownColumn == 0 && reference is not null && reference.AsSpan().TrimStart('$') is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ..];
+                    var isOutside = reference is not null && (ownColumn == 0 && reference.AsSpan().TrimStart('$') is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ..] || ownRow == 0 && reference.AsSpan().ContainsAnyInRange('1', '9'));
                     if (!isOutside) column = ownColumn > 0 ? ownColumn : column + 1;
                     if (isOutside || column > SheetCells.LastColumn)
                     {
-                        _context.Warn(WarningKind.LeftOut, "Cells to the right of the last column that a sheet can have were left out.", number);
+                        _context.Warn(WarningKind.LeftOut, Outside, number);
                         continue;
                     }
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
@@ -322,6 +340,7 @@ internal sealed class XlsxReader
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
+                        cell.IsCounted = false; // whatever stood before it
                         switch (type)
                         {
                             case "s":
@@ -343,7 +362,7 @@ internal sealed class XlsxReader
                         break;
                 }
             if (value is not null && iso && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
-                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
+                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : value < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
             (cell.Text, cell.Number) = (text, value);
             _cells.Add(row, column, cell, style, book._since1904 && !iso);
         }

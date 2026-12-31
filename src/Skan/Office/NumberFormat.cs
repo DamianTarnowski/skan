@@ -50,6 +50,11 @@ internal sealed class NumberFormat
     /// <summary>How many signs the format has, all of which a number may go through.</summary>
     public int Length { get; }
 
+    /// <summary>How often a text comes in what it is shown as: a format may be made of a thousand @.</summary>
+    public int Repeats => ForText is { } section ? section.Tokens.Count(t => t.Kind == Kind.Text) : 1;
+
+    private Section? ForText => _sections.Count == MostSections ? _sections[3] : _sections[^1].HasText ? _sections[^1] : null;
+
     public NumberFormat(string code)
     {
         if (code.Length > LongestCode) code = "General";
@@ -73,6 +78,7 @@ internal sealed class NumberFormat
     /// <summary>A number without a format, in at most eleven signs, as a cell that is wide enough shows it.</summary>
     public static string General(double value)
     {
+        if (!double.IsFinite(value)) return "#NUM!";
         var size = Math.Abs(value);
         if (value == Math.Floor(value) && size < 1e11) return ((long)value).ToString(CultureInfo.InvariantCulture);
         if (size is < 1e-9 or >= 1e11) return value.ToString("0.#####E+00", CultureInfo.InvariantCulture);
@@ -236,7 +242,7 @@ internal sealed class NumberFormat
     /// <summary>A text in this format, which may put something around it.</summary>
     public string Text(string text)
     {
-        var section = _sections.Count == MostSections ? _sections[3] : _sections[^1].HasText ? _sections[^1] : null;
+        var section = ForText;
         if (section is null || section.Tokens is [{ Kind: Kind.Text }]) return text;
         _out.Clear();
         foreach (var token in section.Tokens) if (token.Kind == Kind.Text) _out.Append(text); else if (token.Kind != Kind.General) _out.Append(token.Text);
@@ -249,7 +255,8 @@ internal sealed class NumberFormat
         if (IsPlain || !double.IsFinite(value)) return General(value);
         var section = Choose(value, out var signed);
         if (section is null) return General(value);
-        if (section.IsDate) return Date(section, value, since1904) ?? General(value);
+        if (section.IsDate) return Date(section, value, since1904, signed) ?? General(value);
+        if (Math.Abs(value) * Math.Pow(100, section.Percents) >= double.MaxValue) return General(value); // more percent signs than any number bears
         _out.Clear();
         if (signed && value < 0) _out.Append('-');
         value = Math.Abs(value);
@@ -290,12 +297,12 @@ internal sealed class NumberFormat
         var exponent = 0;
         if (section.ExponentDigits > 0 && value > 0)
         {
-            var step = Math.Max(1, section.Whole);
+            var step = Math.Clamp(section.Whole, 1, 27);
             exponent = (int)Math.Floor(Math.Log10(value));
             exponent = step == 1 ? exponent : (int)Math.Floor((double)exponent / step) * step;
-            value /= Math.Pow(10, exponent);
+            value = exponent < -300 ? value * 1e300 / Math.Pow(10, exponent + 300) : value / Math.Pow(10, exponent); // the power itself may be smaller than any number
             // The same rounding as below: 9.995 is 1.00E+01 and not 10.00E+00.
-            if (decimal.Round(Digits15(value), Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero) >= (decimal)Math.Pow(10, Math.Min(step, 27))) (value, exponent) = (value / Math.Pow(10, step), exponent + step);
+            if (decimal.Round(Digits15(value), Math.Min(section.Decimals, 28), MidpointRounding.AwayFromZero) >= (decimal)Math.Pow(10, step)) (value, exponent) = (value / Math.Pow(10, step), exponent + step);
         }
         var digits = Fixed(value, section.Decimals);
         var point = digits.IndexOf('.');
@@ -392,7 +399,7 @@ internal sealed class NumberFormat
         for (; i < tokens.Count; i++) if (tokens[i].Kind is Kind.Literal or Kind.Percent) _out.Append(tokens[i].Text);
     }
 
-    private string? Date(Section section, double value, bool since1904)
+    private string? Date(Section section, double value, bool since1904, bool signed)
     {
         var tokens = section.Tokens;
         if (tokens.Exists(t => t.Kind is Kind.Hours or Kind.Minutes or Kind.Seconds))
@@ -416,7 +423,7 @@ internal sealed class NumberFormat
         var total = Math.Round(Math.Abs(value) * 86_400_000) / 1000;
         var half = tokens.Exists(t => t.Kind == Kind.HalfDay);
         _out.Clear();
-        if (value < 0) _out.Append('-');
+        if (signed && value < 0) _out.Append('-');
         foreach (var (kind, text) in tokens)
             switch (kind)
             {
@@ -462,6 +469,7 @@ internal sealed class NumberFormat
         if (!isDate && !(text.Length >= 5 && text[2] == ':') || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.NoCurrentDateDefault, out var date)) return null;
         if (date.Year == 1) return date.TimeOfDay.TotalDays;
         var days = (date - new DateTime(1899, 12, 30)).TotalDays;
-        return days < 0 ? null : days < 61 ? days - 1 : days;
+        // Other programs count from this day, and write a time without a day as one of it.
+        return days <= 0 ? null : days is >= 1 and < 61 ? days - 1 : days;
     }
 }

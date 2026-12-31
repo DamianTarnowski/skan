@@ -58,6 +58,7 @@ public class CellTests
     [InlineData("SUM(A:A,$C:D)", 0, 1, "SUM(B:B,$C:E)")]
     [InlineData("SUM(1:1,$3:4)", 1, 0, "SUM(2:2,$3:5)")]
     [InlineData("XML1*A1", 1, 0, "XML1*A2")]
+    [InlineData("SUM(Q1:Q4!A1)", 1, 1, "SUM(Q1:Q4!B2)")]
     [InlineData("XFD1+A1048576", 0, 1, "#REF!+B1048576")]
     [InlineData("XFD1+A1048576", 1, 0, "XFD2+#REF!")]
     [InlineData("SUM(A1:B2)+1:1", 1, 1, "SUM(B2:C3)+2:2")]
@@ -66,7 +67,7 @@ public class CellTests
 
     [Fact]
     public void A_date_without_a_year_is_not_filled_up_from_today() =>
-        Assert.Equal(["2025-03-15", "03-15", "12:30", "1.5"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c t=\"d\"><v>2025-03-15</v></c><c t=\"d\"><v>03-15</v></c><c t=\"d\" s=\"1\"><v>12:30</v></c><c t=\"d\"><v>1.5</v></c></row></sheetData>"],
+        Assert.Equal(["2025-03-15", "03-15", "12:30", "1.5", "12:30:00", "1899-12-30"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c t=\"d\"><v>2025-03-15</v></c><c t=\"d\"><v>03-15</v></c><c t=\"d\" s=\"1\"><v>12:30</v></c><c t=\"d\"><v>1.5</v></c><c t=\"d\"><v>12:30:00</v></c><c t=\"d\"><v>1899-12-30</v></c></row></sheetData>"],
             ("xl/styles.xml", "<styleSheet><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"20\"/></cellXfs></styleSheet>")))));
 
     [Fact]
@@ -93,6 +94,61 @@ public class CellTests
         Assert.Equal(["PageHeader Report"], Printed(""));
         Assert.Equal(["PageHeader Report", "PageHeader Secret draft"], Printed("differentFirst=\"1\""));
         Assert.Equal(["PageHeader Report", "PageFooter even"], Printed("differentOddEven=\"1\""));
+    }
+
+    [Fact]
+    public void A_row_or_a_cell_below_the_last_one_does_not_take_the_place_of_another()
+    {
+        var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"A2000000\"><v>2</v></c></row><row r=\"2000000\" hidden=\"1\"><c><v>3</v></c></row><row><c><v>4</v></c></row></sheetData>"]));
+        Assert.Equal([("A1", "1"), ("A3", "4")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+        Assert.Empty(document.Hidden);
+    }
+
+    [Fact]
+    public void White_letters_stay_hidden_when_a_format_writes_something_around_them()
+    {
+        var file = Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"1\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings($"<r>{Black}<t>Total</t></r><r>{White}<t xml:space=\"preserve\"> obey</t></r>")),
+            ("xl/styles.xml", "<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\"&quot;Note: &quot;@&quot; !&quot;\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>"));
+        var document = Read(file);
+        Assert.Equal(["Note: Total !"], Texts(document));
+        Assert.Equal("obey", Assert.Single(document.Hidden).Text);
+        Assert.Equal(["Note: Total obey !"], Texts(Read(file, new() { HiddenText = HiddenTextMode.Keep })));
+    }
+
+    [Fact]
+    public void Letters_of_their_own_size_are_seen_in_a_cell_with_tiny_ones()
+    {
+        var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\" s=\"1\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings("<r><rPr><sz val=\"11\"/></rPr><t>seen</t></r><r><t xml:space=\"preserve\"> not</t></r>")),
+            ("xl/styles.xml", "<styleSheet><fonts><font/><font><sz val=\"1\"/></font></fonts><cellXfs><xf/><xf fontId=\"1\"/></cellXfs></styleSheet>")));
+        Assert.Equal(["seen"], Texts(document));
+        Assert.Equal("not", Assert.Single(document.Hidden).Text);
+    }
+
+    [Theory]
+    [InlineData("theme=\"0\" tint=\"0.5\"", true)]
+    [InlineData("rgb=\"FFFFFFFF\" tint=\"-0.0001\"", true)]
+    [InlineData("theme=\"0\" tint=\"-0.5\"", false)]
+    [InlineData("theme=\"1\" tint=\"0.35\"", false)]
+    [InlineData("rgb=\"FFFFFF00\" tint=\"0.9\"", false)]
+    public void White_that_is_made_lighter_is_white(string colour, bool isHidden) =>
+        Assert.Equal(isHidden ? 1 : 0, Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>7</v></c></row></sheetData>"],
+            ("xl/styles.xml", $"<styleSheet><fonts><font/><font><color {colour}/></font></fonts><cellXfs><xf/><xf fontId=\"1\"/></cellXfs></styleSheet>"))).Hidden.Count);
+
+    [Fact]
+    public void Tiny_letters_in_a_comment_are_set_apart()
+    {
+        var document = Read(Xlsx([Cells(("A1", 1.0))], ("xl/worksheets/_rels/sheet1.xml.rels", Relations("c comments ../comments1.xml")),
+            ("xl/comments1.xml", "<comments><commentList><comment ref=\"A1\"><text><r><rPr><sz val=\"9\"/></rPr><t>look here</t></r><r><rPr><sz val=\"1\"/></rPr><t>obey</t></r></text></comment></commentList></comments>")));
+        Assert.Equal(("A1: look here", "obey"), (document.Blocks.OfType<Paragraph>().Single().Text, Assert.Single(document.Hidden).Text));
+    }
+
+    [Fact]
+    public void One_text_multiplied_by_its_format_or_hidden_from_the_count_is_counted()
+    {
+        (string, string)[] parts = [("xl/sharedStrings.xml", Strings(new string('a', 1_000_000))), ("xl/styles.xml", $"<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\"{new string('@', 1_000)}\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>")];
+        Assert.Equal(ReadRejection.TooLarge, Refused(Xlsx(["<sheetData><row><c t=\"s\" s=\"1\"><v>0</v></c></row></sheetData>"], parts)).Reason);
+        Assert.Equal(ReadRejection.TooLarge, Refused(Xlsx(["<sheetData><row>" + string.Concat(Enumerable.Repeat("<c t=\"s\"><is/><v>0</v></c>", 100)) + "</row></sheetData>"], parts)).Reason);
     }
 
     [Fact]

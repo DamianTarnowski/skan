@@ -100,6 +100,15 @@ internal sealed class XlsxStyles
     }
 
     // The first two colours of the theme are white paper and black ink in every workbook but a few, and so are these places of the palette.
-    private static int Colour(XmlPart xml) => xml["tint"] is { } tint && !XlsxReader.IsZero(tint) ? Look.Unknown
-        : Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
+    private static int Colour(XmlPart xml)
+    {
+        var colour = Plain();
+        if (xml["tint"] is not { } text || XlsxReader.IsZero(text)) return colour;
+        // A tint makes a colour lighter or darker (18.8.19). For greys that is easily said: white that is made lighter stays white. Others change in ways that depend on their hue.
+        var grey = colour & 255;
+        if (colour == Look.Unknown || colour != grey * 0x010101 || !double.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var tint) || !(Math.Abs(tint) <= 1)) return Look.Unknown;
+        return (int)Math.Round(tint > 0 ? grey + (255 - grey) * tint : grey * (1 + tint)) * 0x010101;
+
+        int Plain() => Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
+    }
 }

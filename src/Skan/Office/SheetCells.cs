@@ -88,6 +88,7 @@ internal sealed class SheetCells(ReadContext context, int number)
     {
         context.Work(CellWork + style.Format.Length / 2);
         var (text, spans, parts, value, formula) = (cell.Text, cell.Spans, cell.Parts, cell.Number, cell.Formula);
+        if (!cell.IsShown && value is null && text is not null && style.Format.Repeats is > 1 and var times) context.Characters((int)Math.Min((times - 1L) * text.Length, int.MaxValue));
         var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!);
         if (string.IsNullOrEmpty(shown))
         {
@@ -107,13 +108,30 @@ internal sealed class SheetCells(ReadContext context, int number)
             }
         }
         if (!cell.IsCounted) context.Characters(shown!.Length);
-        if (!ReferenceEquals(shown, text)) (spans, parts) = ([], null);
+        if (!ReferenceEquals(shown, text)) (spans, parts) = ([], parts is null || value is not null ? null : Around(parts, text!, shown!, context));
+        // Only letters too small to read in the cell make it matter that a part has larger ones.
+        if (parts is not null && style.Look.Size is not <= 2 && !parts.Exists(p => p.Look.Colour is not null || p.Look.Size is <= 2)) parts = null;
         if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
         if (_cells.Count > 0 && Key(_cells[_cells.Count - 1]) >= Key(row, column)) _sorted = false;
         if (parts is not null) _parts[(row, column)] = (parts, style); else if (_parts.Count > 0) _parts.Remove((row, column));
         var unseen = style.Look.Unseen(0xFFFFFF);
         _anyUnseen |= unseen is not null;
         _cells.Add(new(row, column, shown!, spans, value, formula, unseen));
+    }
+
+    /// <summary>The parts of a text where a format has put it, with what the format writes around it.</summary>
+    private static List<TextPart> Around(List<TextPart> parts, string text, string shown, ReadContext context)
+    {
+        var all = new List<TextPart>();
+        var end = 0;
+        for (int at; text.Length > 0 && (at = shown.IndexOf(text, end, StringComparison.Ordinal)) >= 0; end = at + text.Length)
+        {
+            context.Work(1 + parts.Count);
+            if (at > end) all.Add(new(end, at - end, default));
+            foreach (var part in parts) all.Add(part with { Start = part.Start + at });
+        }
+        if (end < shown.Length) all.Add(new(end, shown.Length - end, default));
+        return all;
     }
 
     /// <summary>The tables of the sheet, when all of it was read.</summary>
