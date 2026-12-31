@@ -52,6 +52,9 @@ internal readonly record struct Mark(Digits Digits, Around Around, string Number
     /// <summary>Whether an opening quotation mark stands before it.</summary>
     public bool Quoted { get; init; }
 
+    /// <summary>Whether the paragraph or letter stands right after the number, "Section 7(b)(iv)".</summary>
+    public bool IsGlued { get; init; }
+
     public bool IsGroup => Word is >= ProvisionKind.Part and <= ProvisionKind.Subchapter;
     public bool IsMain => Word is ProvisionKind.Article or ProvisionKind.Section or ProvisionKind.Clause;
     public bool SameForm(Mark other) => Digits == other.Digits && Around == other.Around;
@@ -70,10 +73,16 @@ internal sealed class Lead
 
     /// <summary>A line of a table of contents.</summary>
     public bool IsContents;
+
+    /// <summary>The name of an annex printed as the header of a page.</summary>
+    public bool IsHeader;
     public bool EndsWithColon, EndsWithComma, EndsSentence, StartsLower, StartsWithDash, IsSignature;
 
     /// <summary>Whether it ends with a closing quotation mark, and how many are open more than closed in it.</summary>
     public bool EndsQuote, EndsStraight, StartsQuote;
+
+    /// <summary>Whether the first character is a quotation mark that opens, also when the text closes it again.</summary>
+    public bool StartsWithMark;
     public int Open;
 
     public int Length => To - From;

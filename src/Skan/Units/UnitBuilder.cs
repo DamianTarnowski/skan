@@ -24,6 +24,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     /// <summary>What was so before the quotation.</summary>
     private readonly Stack<(int Quote, int Marks, int Number, bool IsLoose, Provision? First, Order? Article, Order? Section)> _outside = [];
 
+    private bool _isGlued; // "Section 7(b)" says itself where (b) lies
     private bool _isAnnouncement, _wasAnnouncement, _sectionsHoldArticles;
     private int[] _mains = [];
     private int _nextMain, _nextAnnex, _lastMainInScope;
@@ -46,6 +47,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
 
     private void Look()
     {
+        Letters();
         Contents();
         _mains = [.. Enumerable.Range(0, leads.Count).Where(i => leads[i].Marks is [{ IsMain: true, Quoted: false }, ..])];
         // A title "Załącznik nr 1 – Cennik" right before "Załącznik nr 2 – …" is a line of a list, not an annex.
@@ -81,6 +83,23 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         bool IsAnnex(int i) => leads[i].Marks is [{ Word: ProvisionKind.Annex, Quoted: false }, ..];
     }
 
+    /// <summary>Tells Exhibit C from Article C, a hundred, by the one before it.</summary>
+    private void Letters()
+    {
+        var before = new Dictionary<(ProvisionKind, bool), Mark>();
+        foreach (var lead in leads)
+        {
+            if (lead.Marks is not [{ Word: { } word } mark, ..]) continue;
+            if (mark is { Roman: > 0, Number.Length: 1 } && before.TryGetValue((word, mark.Quoted), out var last))
+            {
+                var letter = mark with { Digits = Digits.UpperLetter, Order = new(mark.Number[0] - 'A' + 1) };
+                if (last.Digits == Digits.UpperLetter && letter.Order.Follows(last.Order)) lead.Marks[0] = letter;
+                else if (last.Digits == Digits.UpperRoman && mark.Roman == last.Order.Main + 1) lead.Marks[0] = mark with { Digits = Digits.UpperRoman, Order = new(mark.Roman) };
+            }
+            before[(word, mark.Quoted)] = lead.Marks[0];
+        }
+    }
+
     /// <summary>Takes the marks from a table of contents: its lines name the units but do not start them.</summary>
     private void Contents()
     {
@@ -90,13 +109,16 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         {
             if (leads[i].Rest is not { Length: < 24 } title || leads[i].Marks.Length > 0) continue;
             if (title.Trim(' ', ':', '.').ToUpperInvariant() is not ("SPIS TREŚCI" or "CONTENTS" or "TABLE OF CONTENTS" or "INHALTSVERZEICHNIS" or "INHALT" or "INHALTSÜBERSICHT")) continue;
+            // Or it is the title of § 1, which says what the contract is about.
+            if (i > 0 && leads[i - 1] is { Marks: [{ IsMain: true }, ..], Rest: "" }) continue;
             times++;
             var first = i + 1;
             while (first < leads.Count && leads[first].Marks.Length == 0) first++;
             if (first >= leads.Count) return;
             var mark = leads[first].Marks[0];
+            if (mark.Quoted || mark.Word is null && (mark.Around is Around.Bracket or Around.Brackets || mark.Digits is not (Digits.Number or Digits.Dotted))) continue;
             var again = first + 1;
-            while (again < leads.Count && !(leads[again].Marks is [var other, ..] && other.Word == mark.Word && other.Order == mark.Order && other.Digits == mark.Digits)) again++;
+            while (again < leads.Count && !(leads[again].Marks is [var other, ..] && other.Word == mark.Word && other.Order == mark.Order && other.Digits == mark.Digits && other.Around == mark.Around)) again++;
             if (again == leads.Count) continue;
             for (var k = first; k < again; k++) leads[k].Marks = [];
             i = again;
@@ -119,17 +141,23 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         var lead = leads[i];
         while (_nextMain < _mains.Length && _mains[_nextMain] <= i) _nextMain++;
+        if (lead.IsHeader && Array.BinarySearch(_annexes, i) < 0) return;
+        _isGlued = false;
         while (_quote > 0 && Ended(lead, i)) CloseQuote();
         var placed = false;
+        // In English every paragraph of a quotation starts with a quotation mark, and only the last one ends with one.
+        var goesOn = _quote > 0 && tongue == Tongue.English && _last is { EndsQuote: false };
         foreach (var mark in lead.Marks)
         {
-            if (mark.Quoted && mark.Word is not ProvisionKind.Annex && _open.Count > 1 && !(_quote > 0 && placed))
+            if (placed) _end = (lead.Block, mark.Start); // of what the mark before started, if this one ends it
+            if (mark.Quoted && _open.Count == 1 && mark.Word is not ProvisionKind.Annex) break; // what a preamble quotes
+            if (mark.Quoted && !goesOn && mark.Word is not ProvisionKind.Annex && _open.Count > 1 && !(_quote > 0 && placed))
             {
                 // „Art. 10. In the act … art. 5 reads: „Art. 5. …” …” is one in another; without the colon the end of the one before was lost.
                 if (_quote > 0 && !(_last is { EndsWithColon: true } && _outside.Count < MostQuotes)) CloseQuote();
                 OpenQuote(loose: false);
             }
-            var done = mark.Word is { } word ? PlaceWord(word, mark, lead, i) : PlaceBare(mark, lead, placed);
+            var done = mark.Word is { } word ? PlaceWord(word, mark, lead, i) : PlaceBare(mark, lead, i, placed);
             if (!done) break;
             placed = true;
         }
@@ -149,7 +177,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         {
             if (_quote > 0)
             {
-                _marks += lead.Open;
+                _marks += goesOn && lead.StartsWithMark ? Math.Max(lead.Open - 1, -_marks) : lead.Open;
                 if (lead.EndsQuote && (_marks <= 0 || _isLoose && lead.Open < 0) || lead.EndsStraight && _marks <= 1) _marks = Math.Min(_marks, 0);
                 else _marks = Math.Max(_marks, 1);
             }
@@ -213,8 +241,21 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         else if (lead.IsHeading || !(lead.Left is { } left && _open[^1].Mark.Start == 0 && _open[^1].Left is { } own && left > own + 6))
         {
             if (_last.EndsWithColon) return;
-            while (_open.Count > floor && IsOfList(_open[^1])) Pop();
+            var next = _last.EndsWithComma ? null : Next(i); // after "a lamp;" there is no more of the same point
+            var level = _open.Count - 1;
+            while (level >= floor && IsOfList(_open[level]) && !(next is { Word: null, Quoted: false } mark && Continues(mark, _open[level].Mark))) level--;
+            PopTo(level + 1); // more text of (a) when (b) comes next, or of what the list lies in
         }
+    }
+
+    private static bool Continues(Mark mark, Mark last) =>
+        mark.SameForm(last) && mark.Order.Follows(last.Last) || mark.Roman > 0 && last.Digits is Digits.Roman or Digits.UpperRoman && mark.Around == last.Around && mark.Roman == last.Order.Main + 1;
+
+    /// <summary>The mark that comes after a block, when it is not far.</summary>
+    private Mark? Next(int i)
+    {
+        for (var k = i + 1; k < leads.Count && k <= i + 12; k++) if (leads[k].Marks is [var mark, ..]) return mark;
+        return null;
     }
 
     private static bool IsOfList(Provision unit) => unit.Kind >= ProvisionKind.Point;
@@ -258,10 +299,24 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         if (lead.Marks is not [var mark, ..] || mark.Quoted) return false;
         if (mark.Word is ProvisionKind.Annex) return Array.BinarySearch(_annexes, i) >= 0;
-        if (mark.IsMain) return !_isLoose && (mark.Word == ProvisionKind.Article ? _outside.Peek().Article : _outside.Peek().Section) is { } last && mark.Order.Follows(last) && !((mark.Word == ProvisionKind.Article ? _lastArticle : _lastSection) is { } own && mark.Order.Follows(own));
+        if (mark.IsMain) return !_isLoose && (mark.Word == ProvisionKind.Article ? _outside.Peek().Article : _outside.Peek().Section) is { } last && mark.Order.Follows(last) && !IsRepeated(mark, i) && !((mark.Word == ProvisionKind.Article ? _lastArticle : _lastSection) is { } own && mark.Order.Follows(own));
         if (mark.Word is not null || !_last!.EndsQuote) return false;
         for (var level = _quote - 1; level >= 0; level--)
-            if (_open[level].Inside is [.., var last] && last.Quote == _outside.Peek().Number && last.Mark.SameForm(mark) && last.Mark.Word is null && mark.Order.Follows(last.Mark.Last)) return true;
+            if (LastPart(_open[level], _outside.Peek().Number) is { } last && last.Mark.SameForm(mark) && last.Mark.Word is null && mark.Order.Follows(last.Mark.Last)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the same number comes again after the end of a quotation: then this one is still quoted. „Chapter 2 … Art. 2 … Art. 3 …” in art. 1 goes on just as the act does, which has an art. 2 too.
+    /// </summary>
+    private bool IsRepeated(Mark mark, int i)
+    {
+        for (int k = _nextMain, looked = 0; k < _mains.Length && looked < 20; k++, looked++)
+        {
+            if (leads[_mains[k]].Marks is not [var other, ..] || other.Word != mark.Word || other.Order != mark.Order) continue;
+            for (var at = i; at < _mains[k] && at < i + 400; at++) if (leads[at].EndsQuote || leads[at].EndsStraight) return true;
+            return false;
+        }
         return false;
     }
 
@@ -275,7 +330,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             PopTo(1);
             (_lastArticle, _lastSection) = (null, null);
             _lastMainInScope = LastMain(i);
-            _wasAnnouncement |= _isAnnouncement;
+            _wasAnnouncement = _isAnnouncement;
             _isAnnouncement = false;
             return Push(kind, mark, lead);
         }
@@ -292,6 +347,13 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             PopTo(level);
             return Push(kind, mark, lead);
         }
+        // "Section 7(c)" after "Section 7(b)" goes on in the same section.
+        _isGlued = mark.IsGlued;
+        if (_isGlued && _open.FindLastIndex(u => u.Kind == kind && u.Quote == _number && u.Mark.Word == mark.Word && u.Mark.Order == mark.Order) is > 0 and var known)
+        {
+            PopTo(known + 1);
+            return true;
+        }
         // An announcement has no articles of its own: it lists those of others that are not in the text it announces.
         if (_quote == 0 && _isAnnouncement && _open.Count > 1) OpenQuote(loose: true);
         var floor = _quote > 0 ? _quote : 1;
@@ -300,8 +362,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         ref var last = ref kind == ProvisionKind.Article ? ref _lastArticle : ref _lastSection;
         if (under)
         {
-            if (last is { } before ? !(mark.Order.ComesAfter(before, 20) || mark.Noted && mark.Order == before) && mark.Digits != Digits.Dotted : _quote == 0 && !Fits(mark, null)) return false;
-            PopTo(article + 1);
+            if (last is { } before ? !(mark.Order.ComesAfter(before, 20) || mark.Noted && mark.Order == before) && mark.Digits != Digits.Dotted || mark.Digits == Digits.Dotted && _quote == 0 && !Fits(mark, before) : _quote == 0 && !Fits(mark, null)) return false;
+            PopTo(Above(mark, article + 1));
         }
         else
         {
@@ -309,8 +371,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             var level = floor;
             while (level < _open.Count && _open[level].Kind < ProvisionKind.Article) level++;
             // Section 4.2 lies in Section 4.
-            while (level < _open.Count && _open[level].Kind >= ProvisionKind.Article && mark.Order.Before.Length > 0 && _open[level].Number == mark.Order.Before) level++;
-            PopTo(level);
+            PopTo(Above(mark, level));
         }
         if (_quote == 0)
         {
@@ -322,13 +383,22 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         return Push(kind, mark, lead);
     }
 
+    /// <summary>How much of the stack stays: to the section whose number the dotted one starts with.</summary>
+    private int Above(Mark mark, int floor)
+    {
+        for (var level = _open.Count - 1; mark.Order.Before.Length > 0 && level >= floor; level--)
+            if (_open[level].Kind >= ProvisionKind.Article && _open[level].Number == mark.Order.Before) return level + 1;
+        return floor;
+    }
+
     /// <summary>Whether an article can stand here, by the numbers before it and after it. One that is out of line is a reference or a quotation, unless a new act starts.</summary>
     private bool Fits(Mark mark, Order? last)
     {
         if (last is { } before && (mark.Order.Follows(before) || mark.Noted && mark.Order == before)) return true;
         var next = Next(mark, 0);
-        if (last is not { } so) return mark.Order.IsFirst || next is null || next.Value.Follows(mark.Last) || Next(mark, 1)?.Follows(mark.Last) == true;
-        if (mark.Order.Before != so.Before) return true;
+        if (last is not { } so) return mark.Order.IsFirst || next is null || next.Value.Follows(mark.Last) || next.Value.Before == mark.Number || Next(mark, 1)?.Follows(mark.Last) == true;
+        // 4.2.1 after 4.2 goes down, and 3.1 after 2.9 goes on; but 5.3 between 2.1 and 2.2 is a reference.
+        if (mark.Order.Before != so.Before) return _open.Exists(u => u.Number == mark.Order.Before && u.Number.Length > 0 && u.Mark.Digits == Digits.Dotted) || !(next is { } after && after.Follows(so)) && !(Next(mark, 1) is { } later && later.Follows(so));
         if (mark.Order.CompareTo(so) > 0) return !(next is { } n && n.Follows(so)) && !(Next(mark, 1) is { } m && m.Follows(so));
         return mark.Order.IsFirst && next is { } second && second.Follows(mark.Order);
     }
@@ -354,7 +424,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
 
     // ---- Units with a number alone
 
-    private bool PlaceBare(Mark mark, Lead lead, bool chained)
+    private bool PlaceBare(Mark mark, Lead lead, int i, bool chained)
     {
         var floor = _quote > 0 ? _quote : 1;
         if (mark.Digits == Digits.Dash)
@@ -363,14 +433,26 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         }
         if (mark.Digits is Digits.UpperRoman or Digits.UpperLetter && (tongue != Tongue.English || mark.Around == Around.Dot || _open.Count <= 1)) return false;
         if (mark is { Digits: Digits.Number, Around: Around.None } && !(byNumbers && lead.IsHeading && lead.Rest is { Length: > 0 })) return false;
-        var asRoman = mark.Roman > 0 && mark.Digits is Digits.Letter or Digits.UpperLetter
-            ? mark with { Digits = mark.Digits == Digits.Letter ? Digits.Roman : Digits.UpperRoman, Order = new(mark.Roman) } : (Mark?)null;
+        var asRoman = mark.Roman > 0 && mark.Digits is Digits.Letter or Digits.Double or Digits.UpperLetter
+            ? mark with { Digits = mark.Digits == Digits.UpperLetter ? Digits.UpperRoman : Digits.Roman, Order = new(mark.Roman) } : (Mark?)null;
         if (mark.Digits == Digits.Dotted) return PlaceDotted(mark, lead, floor);
+        if (_isGlued)
+        {
+            var chosen = asRoman is { } one2 && (one2.Order.IsFirst || _open[^1].Mark.Digits == Digits.Letter) ? one2 : mark;
+            if (_open[^1].LastOwn is { } open && open.Mark.SameForm(chosen) && open.Mark.Order == chosen.Order)
+            {
+                _open.Add(open); // (a)(ii) after (a)(i): it goes on
+                return true;
+            }
+            return Push(KindOf(chosen, _open[^1]), chosen, lead);
+        }
+        // "(h) …: (i) …; (ii) …" is a list in (h), though i comes after h too.
+        if (asRoman is { Order.IsFirst: true } start && (chained || (Next(i) is { } next ? next.Roman == 2 && next.Around == mark.Around : _last is { EndsWithColon: true })) && !(_quote > 0 && _quoteFirst is null)) return First(start);
         if (chained && _quoteFirst is null && _quote > 0 || chained && mark.Order.IsFirst) return First(asRoman is { Order.IsFirst: true } r ? r : mark);
         if (_quote > 0 && _quoteFirst is null) return First(mark);
         for (var pass = 0; pass < 2; pass++)
         {
-            var level = Sibling(mark, floor - 1, _open.Count - 1, pass == 0);
+            var level = pass == 1 && mark is { Roman: > 0, Number.Length: 2 } ? -1 : Sibling(mark, floor - 1, _open.Count - 1, pass == 0);
             var chosen = mark;
             if (asRoman is { } roman && Sibling(roman, floor - 1, _open.Count - 1, pass == 0) is var other && other > level) (level, chosen) = (other, roman);
             if (level < 0) continue;
@@ -413,12 +495,14 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         for (var level = to; level >= from; level--)
         {
-            if (_open[level].Inside is not [.., var last] || !last.Mark.SameForm(mark) || last.Mark.Word is not null) continue;
-            if (last.Quote != _number) continue;
+            if (LastPart(_open[level], _number) is not { Mark.Word: null } last || !last.Mark.SameForm(mark)) continue;
             if (exact ? mark.Order.Follows(last.Mark.Last) || mark.Noted && mark.Order == last.Mark.Order : mark.Order.ComesAfter(last.Mark.Last, MostMissing)) return level;
         }
         return -1;
     }
+
+    /// <summary>The last part of a unit that is quoted as deep as it says; those of a quotation that has ended stand between and do not count.</summary>
+    private static Provision? LastPart(Provision unit, int quote) => unit.Quote == quote ? unit.LastOwn : unit.Inside is [.., var last] && last.Quote == quote ? last : null;
 
     /// <summary>4.2 lies in 4, or stands after 4.1.</summary>
     private bool PlaceDotted(Mark mark, Lead lead, int floor)
@@ -431,7 +515,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             if (!byNumbers && _open.Count == 1) return false;
             level = floor - 1;
             while (level + 1 < _open.Count && _open[level + 1].Mark.Digits != Digits.Dotted && _open[level + 1].Mark.Word is not null) level++;
-            if (_open[level].Inside is [.., { Mark.Digits: Digits.Dotted } other] ? !(mark.Order.IsFirst || mark.Order.ComesAfter(other.Mark.Order, MostMissing)) : !mark.Order.IsFirst) return false;
+            if (_quote > 0 && _quoteFirst is null) { }
+            else if (LastPart(_open[level], _number) is { Mark.Digits: Digits.Dotted } other ? !(mark.Order.IsFirst || mark.Order.ComesAfter(other.Mark.Order, MostMissing)) : !mark.Order.IsFirst) return false;
         }
         else if (_open[level].LastDotted is { } last ? !mark.Order.ComesAfter(last.Mark.Order, MostMissing) : mark.Order.Main > 1 + MostMissing) return false;
         PopTo(level + 1);
