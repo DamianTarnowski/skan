@@ -132,7 +132,7 @@ public class EpubTests
         (string Name, byte[] Book)[] books =
         [
             // A picture made of nothing but the starts of its parts.
-            ("one picture a hundred thousand times", With(Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page(Many("<img src=\"p.jpg\"/>", 100_000)))), "OPS/p.jpg", [0xFF, 0xD8, 0xFF, 0xE1, 0, 4], [.. Enumerable.Repeat((byte[])[0, 0, 0xFF, 0xE1, 0, 4], 1_000).SelectMany(p => p)], 1_000)),
+            ("one picture a hundred thousand times", With(Book(Package(one, "<itemref idref=\"a\"/>"), ("OPS/a.html", Page(Many("<img src=\"shown.jpg\"/>", 100_000)))), "OPS/shown.jpg", [0xFF, 0xD8, 0xFF, 0xE1, 0, 4], [.. Enumerable.Repeat((byte[])[0, 0, 0xFF, 0xE1, 0, 4], 1_000).SelectMany(p => p)], 1_000)),
             ("a bomb", With(Book(Package(one, "<itemref idref=\"a\"/>")), "OPS/a.html", [], [.. Enumerable.Repeat((byte)' ', 1_000_000)], 600)),
             ("sheets named in a hundred ways", Book(Package(string.Concat(Enumerable.Range(0, 100).Select(i => Item("a" + i, i + ".html"))), string.Concat(Enumerable.Range(0, 100).Select(i => $"<itemref idref=\"a{i}\"/>"))),
                 [("OPS/s.css", letters), .. Enumerable.Range(0, 100).Select(i => ($"OPS/{i}.html", Page("<p>x</p>", $"<link rel=\"stylesheet\" href=\"s.css\"/><link rel=\"stylesheet\" href=\"{i}.css\"/>")))])),
