@@ -18,6 +18,12 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
     /// </summary>
     public Action<string, Document>? OnRead { get; init; }
 
+    /// <summary>
+    /// Whether to keep what is printed at the top and bottom of every page, as <see cref="IngestionDocumentFooter"/>. The chunkers of the pipeline do not tell it from the text,
+    /// so it would stand in the middle of sentences.
+    /// </summary>
+    public bool PageHeadersAndFooters { get; init; }
+
     /// <summary>Reads a document from a stream.</summary>
     /// <param name="source">The stream, read to its end.</param>
     /// <param name="identifier">What the document is known by, such as its path. Its ending tells apart formats that are plain text.</param>
@@ -36,13 +42,14 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
             throw new DocumentRejectedException(rejected.Reason, rejected.Message);
         }
         OnRead?.Invoke(identifier, document);
-        return Convert(document, identifier);
+        return Convert(document, identifier, PageHeadersAndFooters);
     }
 
     /// <summary>Gives a document that was read already the shape a pipeline takes.</summary>
     /// <param name="document">The document.</param>
     /// <param name="identifier">What it is known by.</param>
-    public static IngestionDocument Convert(Document document, string identifier)
+    /// <param name="pageHeadersAndFooters">Whether to keep what is printed at the top and bottom of every page.</param>
+    public static IngestionDocument Convert(Document document, string identifier, bool pageHeadersAndFooters = false)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrEmpty(identifier);
@@ -50,6 +57,7 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
         IngestionDocumentSection? section = null;
         foreach (var block in document.Blocks)
         {
+            if (!pageHeadersAndFooters && block.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
             // A block without a page belongs with the one before it.
             if (section is null || block.Page is { } page && page != section.PageNumber)
             {

@@ -123,5 +123,14 @@ public class ToolTests
     }
 
     [Fact]
+    public void The_entry_for_registries_has_the_version_of_the_package()
+    {
+        using var entry = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "server.json")));
+        Assert.Equal(AppVersion.Text, entry.RootElement.GetProperty("version").GetString());
+        Assert.Equal(AppVersion.Text, entry.RootElement.GetProperty("packages")[0].GetProperty("version").GetString());
+        Assert.True(entry.RootElement.GetProperty("description").GetString()!.Length <= 100); // the registry takes no more
+    }
+
+    [Fact]
     public void A_terminal_gets_no_commands() => Assert.Equal("a\uFFFD]0;title\uFFFDb\tc\nż", Skan.Tool.Output.Harmless("a\u001B]0;title\u0007b\tc\nż"));
 }

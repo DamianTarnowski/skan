@@ -40,7 +40,8 @@ public class DataIngestionTests
                 new Table(2, 2, [new(0, 0, "Name") { ColumnSpan = 2 }, new(1, 0, "x"), new(1, 1, "7 | 8")]) { HeaderRows = 1 }, new Picture { Data = new byte[] { 1 }, ContentType = "image/png" }, new Picture { Description = "a cat" },
             ],
         };
-        var section = Assert.Single(SkanDocumentReader.Convert(document, "r").Sections);
+        var section = Assert.Single(SkanDocumentReader.Convert(document, "r", pageHeadersAndFooters: true).Sections);
+        Assert.DoesNotContain(SkanDocumentReader.Convert(document, "r").EnumerateContent(), e => e is IngestionDocumentFooter);
         Assert.Null(section.PageNumber);
         Assert.Equal("Report", section.Metadata["title"]);
         Assert.Equal(["Header", "Paragraph", "Paragraph", "Footer", "Paragraph", "Table", "Image", "Image"], section.Elements.Select(e => e.GetType().Name["IngestionDocument".Length..]));
