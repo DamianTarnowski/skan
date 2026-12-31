@@ -83,6 +83,16 @@ public class OdsTests
         Assert.Equal(("seen", "not"), (One(document).Cells[0].Text, Assert.Single(document.Hidden).Text));
     }
 
+    [Fact]
+    public void Letters_with_a_colour_of_their_own_are_seen_in_a_cell_whose_letters_are_not()
+    {
+        const string styles = "<style:style style:name=\"W\" style:family=\"table-cell\"><style:text-properties fo:color=\"#ffffff\"/></style:style><style:style style:name=\"B\" style:family=\"text\"><style:text-properties fo:color=\"#000000\"/></style:style>";
+        var document = Read(Ods(Row(Cell("<text:span text:style-name=\"B\">seen</text:span> not", "table:style-name=\"W\"") + Cell("  <text:span text:style-name=\"B\">one</text:span></text:p><text:p>white</text:p><text:p><text:span text:style-name=\"B\">two</text:span>", "table:style-name=\"W\"")
+            + Cell("nothing", "table:style-name=\"W\"")), styles));
+        Assert.Equal(["seen", "one\n\ntwo"], One(document).Cells.Select(c => c.Text));
+        Assert.Equal(["not", "white", "nothing"], document.Hidden.Select(h => h.Text));
+    }
+
     [Theory]
     [InlineData("rows")]
     [InlineData("columns")]

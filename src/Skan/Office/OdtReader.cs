@@ -172,6 +172,7 @@ internal sealed partial class OdtReader
         var level = _xml.Name == "h" ? Math.Max(1, _xml.Int("outline-level") ?? 1) : (int?)null;
         var counted = !_xml.Is("is-list-header");
         var line = new Line(_context) { Look = style.Look, Behind = style.Behind is { } own and not Look.Clear ? own : place.Behind };
+        if (_parts is not null) line.Seen.Parts = [];
         if (_mark is not null)
         {
             line.Seen.Text.Append(_mark, TextStyle.Superscript);
@@ -180,7 +181,13 @@ internal sealed partial class OdtReader
         }
         Inline(line, place);
         line.Seen.Reveal();
-        var (text, spans) = line.Seen.Text.Take();
+        var (text, spans) = line.Seen.Text.Take(out var start);
+        if (text.Length > 0 && line.Seen.Parts is { } parts)
+        {
+            if (_partsEnd > 0) _parts!.Add(new(_partsEnd++, 1, default)); // the end of the line before
+            foreach (var part in TextPart.Moved(parts, start, text.Length)) _parts!.Add(part with { Start = part.Start + _partsEnd });
+            _partsEnd += text.Length;
+        }
 
         string? mark = null;
         var item = false;

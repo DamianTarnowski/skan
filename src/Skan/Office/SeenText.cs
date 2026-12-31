@@ -11,6 +11,9 @@ internal sealed class SeenText(ReadContext context)
 
     public TextBuilder Text { get; } = new();
 
+    /// <summary>Takes how each part of the text looks, for a reader that has yet to learn what the letters look like around it.</summary>
+    public List<TextPart>? Parts { get; set; }
+
     /// <summary>Decides about the text appended since <paramref name="from"/>: it stays with its style, or goes to what people do not see.</summary>
     public void Judge(int from, in Look look, int? behind, bool hidden, string? link)
     {
@@ -30,6 +33,7 @@ internal sealed class SeenText(ReadContext context)
         }
         else if (!blank) Reveal();
         Text.Mark(from, look.Style, link);
+        Parts?.Add(new(from, text.Length - from, look));
     }
 
     /// <summary>Ends a stretch of text that people do not see.</summary>

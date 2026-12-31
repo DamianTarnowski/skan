@@ -16,6 +16,8 @@ internal sealed partial class OdtReader
     private readonly List<DocumentPage> _pages = [];
     private readonly Dictionary<string, (double Width, double Height)> _sizes = new(StringComparer.Ordinal); // of the pages, by the names of their masters
     private int _pageCount;
+    private List<TextPart>? _parts; // of the text of a cell, when its own letters could not be seen
+    private int _partsEnd;
 
     /// <summary>A cell of a row, before it is known in how many rows it stands.</summary>
     private readonly record struct Found(int Column, int Again, int Columns, int Rows, CellValue Value, XlsxStyles.Style Style);
@@ -148,10 +150,19 @@ internal sealed partial class OdtReader
 
         var cell = new CellValue();
         List<Block>? texts = null;
+        // Some of the letters may have another colour than those of the cell. When all text is kept, there is nothing to part.
+        var isMixed = !_context.KeepHidden && style.Look.Unseen(0xFFFFFF) is HiddenReason.SameColour or HiddenReason.TooSmall;
+        List<TextPart>? parts = isMixed ? [] : null;
+        _partsEnd = 0;
         for (var at = _xml.Enter(); _xml.Next(at);)
             switch (_xml.Name)
             {
-                case "p" or "h" or "list": Flow(texts ??= [], new(BlockRole.Body, style.Look.Behind ?? 0xFFFFFF)); cell.IsCounted = cell.IsShown = true; break;
+                case "p" or "h" or "list":
+                    _parts = parts;
+                    Flow(texts ??= [], new(BlockRole.Body, style.Look.Behind ?? 0xFFFFFF));
+                    _parts = null;
+                    cell.IsCounted = cell.IsShown = true;
+                    break;
                 case "annotation":
                     var from = _comments.Count;
                     Comment(new(BlockRole.Comment, 0xFFFFFF));
@@ -166,6 +177,7 @@ internal sealed partial class OdtReader
                 default: Flow(drawn, new(BlockRole.Body, null)); break;
             }
         if (texts is not null) (cell.Text, cell.Spans) = TableBuilder.Flat(texts, _context, drawn);
+        if (parts is { Count: > 0 } && cell.Text?.Length == _partsEnd) cell.Parts = parts;
         Value(ref cell, said);
         if (said[6] is { } formula) cell.Formula = Formula(formula);
         int columns = Whole(said[9]), rows = Whole(said[10]);
