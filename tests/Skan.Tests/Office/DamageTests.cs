@@ -10,7 +10,7 @@ public class DamageTests
 {
     private static readonly string[] Odd = ["-1", "0", "2147483647", "-2147483648", "99999999999999999999", "1e308", "NaN", "", "x", "A1:XFD1048576", "ZZZZZZZ9999999999", "0.5", "%", "../../../a", "true"];
 
-    public static TheoryData<string> Kinds => ["docx", "xlsx", "pptx", "odt"];
+    public static TheoryData<string> Kinds => ["docx", "xlsx", "pptx", "odt", "ods"];
 
     private static byte[] Sample(string kind) => kind switch
     {
@@ -22,6 +22,8 @@ public class DamageTests
             ("xl/sharedStrings.xml", Strings("text")), ("xl/styles.xml", "<styleSheet><numFmts><numFmt numFmtId=\"170\" formatCode=\"#,##0.00\"/></numFmts><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"22\"/><xf numFmtId=\"170\"/></cellXfs></styleSheet>")),
         "pptx" => Pptx([Shape(A("title"), "<p:ph type=\"title\" idx=\"1\"/>", "<a:xfrm rot=\"60\"><a:off x=\"127000\" y=\"254000\"/><a:ext cx=\"1270000\" cy=\"127000\"/></a:xfrm>") + Shape(A("item", "<a:pPr lvl=\"2\"><a:buAutoNum type=\"arabicPeriod\" startAt=\"4\"/></a:pPr>"))
             + "<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc gridSpan=\"2\" rowSpan=\"2\"><a:txBody>" + A("x") + "</a:txBody></a:tc><a:tc hMerge=\"1\"/></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"]),
+        "ods" => Ods("<table:table-column table:number-columns-repeated=\"2\" table:visibility=\"collapse\"/><table:table-row table:number-rows-repeated=\"2\"><table:table-cell office:value-type=\"float\" office:value=\"1.5\" table:number-columns-spanned=\"2\" table:number-rows-spanned=\"1\" table:formula=\"of:=SUM([.A1:.B2])\"><text:p>1.5</text:p></table:table-cell>"
+            + "<table:covered-table-cell table:number-columns-repeated=\"1\"/><table:table-cell office:value-type=\"date\" office:date-value=\"2024-05-05\"/><table:table-cell office:value-type=\"time\" office:time-value=\"PT12H30M\"/></table:table-row>"),
         _ => Odt("<text:h text:outline-level=\"2\">head<text:s text:c=\"3\"/></text:h><text:list text:style-name=\"L\"><text:list-item text:start-value=\"4\"><text:p>item</text:p></text:list-item></text:list><table:table><table:table-column table:number-columns-repeated=\"2\"/><table:table-row table:number-rows-repeated=\"2\"><table:table-cell table:number-columns-spanned=\"2\" table:number-rows-spanned=\"2\"><text:p>x</text:p></table:table-cell><table:covered-table-cell table:number-columns-repeated=\"1\"/></table:table-row></table:table>",
             "<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\" text:display-levels=\"1\" text:start-value=\"2\"/></text:list-style>"),
     };

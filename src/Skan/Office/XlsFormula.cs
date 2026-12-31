@@ -15,7 +15,11 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
 
     private static readonly string[] Signs = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>", " ", ",", ":"]; // steps 3 to 17
 
-    private readonly List<string> _stack = [];
+    // The results on the stack stand in one buffer, one after another, so a sum of a thousand parts is written once and not a thousand times.
+    private readonly char[] _text = new char[Longest];
+    private readonly List<int> _starts = [];
+    private int _length;
+    private bool _isFull;
 
     /// <summary>The formula of a cell, or null.</summary>
     /// <param name="steps">The steps.</param>
@@ -26,93 +30,87 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     public string? Text(ReadOnlySpan<byte> steps, ReadOnlySpan<byte> after, int row, int column, int sheet)
     {
         if (book.IsOld || steps.IsEmpty) return null;
-        _stack.Clear();
+        _starts.Clear();
+        (_length, _isFull) = (0, false);
         for (var at = 0; at < steps.Length;)
         {
-            int step = steps[at++], size;
+            context.Work(2);
+            int step = steps[at++], size, from = _length;
             if (step >= 0x40) step = step & 0x1F | 0x20; // the same with another class of results
             var rest = steps[at..];
-            string? made;
+            bool isRight = true, isNew = true;
             switch (step)
             {
-                case >= 0x03 and <= 0x11:
-                    if (_stack.Count < 2) return null;
-                    (size, made) = (0, Join(2, "", Signs[step - 3], ""));
-                    break;
+                case >= 0x03 and <= 0x11: (size, isNew, isRight) = (0, false, Around(2, "", Signs[step - 3], "")); break;
                 case 0x12 or 0x13 or 0x14 or 0x15:
-                    if (_stack.Count < 1) return null;
-                    var last = Pop();
-                    (size, made) = (0, step switch { 0x12 => "+" + last, 0x13 => "-" + last, 0x14 => last + "%", _ => "(" + last + ")" });
+                    (size, isNew, isRight) = (0, false, Around(1, step switch { 0x12 => "+", 0x13 => "-", 0x15 => "(", _ => "" }, "", step switch { 0x14 => "%", 0x15 => ")", _ => "" }));
                     break;
-                case 0x16: (size, made) = (0, ""); break;
+                case 0x16: size = 0; break; // nothing, between two commas
                 case 0x17:
                     if (rest.Length < 2) return null;
                     var wide = (rest[1] & 1) != 0;
                     size = 2 + rest[0] * (wide ? 2 : 1);
                     if (rest.Length < size) return null;
-                    made = Quoted((wide ? Encoding.Unicode : Encoding.Latin1).GetString(rest[2..size]));
+                    Add(Quoted((wide ? Encoding.Unicode : Encoding.Latin1).GetString(rest[2..size])));
                     break;
                 case 0x19:
                     if (rest.Length < 3) return null;
                     size = 3;
                     if ((rest[0] & 4) != 0) size += (XlsRecords.U16At(rest, 1) + 1) * 2; // where the choices start
-                    if ((rest[0] & 0x10) == 0) { at += size; continue; } // spaces, and hints for the machine
-                    if (_stack.Count < 1) return null;
-                    made = "SUM(" + Pop() + ")";
+                    isNew = false;
+                    if ((rest[0] & 0x10) != 0) isRight = Around(1, "SUM(", "", ")"); // the others are spaces, and hints for the machine
                     break;
-                case 0x1C: (size, made) = (1, rest.Length > 0 ? Error(rest[0]) : null); break;
-                case 0x1D: (size, made) = (1, rest.Length > 0 ? rest[0] != 0 ? "TRUE" : "FALSE" : null); break;
-                case 0x1E: (size, made) = (2, ListNumbers.Plain(XlsRecords.U16At(rest, 0))); break;
+                case 0x1C: size = 1; if (rest.Length > 0) Add(Error(rest[0])); break;
+                case 0x1D: size = 1; if (rest.Length > 0) Add(rest[0] != 0 ? "TRUE" : "FALSE"); break;
+                case 0x1E: size = 2; Add(XlsRecords.U16At(rest, 0)); break;
                 case 0x1F:
                     if (rest.Length < 8) return null;
-                    (size, made) = (8, Number(rest));
+                    size = 8;
+                    Add(Number(rest));
                     break;
-                case 0x20: (size, made) = (7, Array(ref after)); break;
+                case 0x20: size = 7; isRight = Add(Array(ref after)); break;
                 case 0x21:
                     var fix = Function(XlsRecords.U16At(rest, 0));
-                    if (fix.Arguments < 0 || _stack.Count < fix.Arguments) return null;
-                    (size, made) = (2, Join(fix.Arguments, fix.Name + "(", ",", ")"));
+                    (size, isNew, isRight) = (2, false, fix.Arguments >= 0 && Call(fix.Arguments, fix.Name));
                     break;
                 case 0x22:
                     if (rest.Length < 3) return null;
                     int count = rest[0] & 0x7F, number = XlsRecords.U16At(rest, 1);
-                    if (_stack.Count < count) return null;
-                    size = 3;
-                    if (number == 255)
-                    {
-                        // A function of an add-in, or one newer than the file; its name lies under what it is given.
-                        if (count < 1 || _stack[^count] is not { Length: > 0 } name) return null;
-                        if (name.StartsWith("_xlfn.", StringComparison.Ordinal)) name = name[6..];
-                        made = Join(count - 1, name + "(", ",", ")");
-                        if (made is not null) Pop();
-                    }
-                    else made = Function(number).Name is { Length: > 0 } known ? Join(count, known + "(", ",", ")") : null;
+                    (size, isNew) = (3, false);
+                    isRight = number == 255 ? Call(count) : Function(number).Name is { Length: > 0 } known && Call(count, known);
                     break;
-                case 0x23: (size, made) = (4, NameOf(XlsRecords.U32At(rest, 0), sheet)); break;
-                case 0x24 or 0x2C: (size, made) = (4, Place(XlsRecords.U16At(rest, 0), XlsRecords.U16At(rest, 2), step == 0x2C)); break;
-                case 0x25 or 0x2D: (size, made) = (8, Area(rest, step == 0x2D)); break;
+                case 0x23: size = 4; isRight = Add(NameOf(XlsRecords.U32At(rest, 0), sheet)); break;
+                case 0x24 or 0x2C: size = 4; Place(XlsRecords.U16At(rest, 0), XlsRecords.U16At(rest, 2), step == 0x2C); break;
+                case 0x25 or 0x2D: size = 8; Area(rest, step == 0x2D); break;
                 case 0x26 or 0x27 or 0x28:
                     // Says that the steps after it make an area that was worked out before; the rectangles stand after the steps.
                     if (step == 0x26) after = after[Math.Min(after.Length, 2 + XlsRecords.U16At(after, 0) * 8)..];
-                    at += 6;
-                    continue;
-                case 0x29: at += 2; continue;
-                case 0x2A: (size, made) = (4, "#REF!"); break;
-                case 0x2B: (size, made) = (8, "#REF!"); break;
-                case 0x39: (size, made) = (6, Outside(rest)); break;
-                case 0x3A: (size, made) = (6, Sheet(rest) is { } one ? one + Place(XlsRecords.U16At(rest, 2), XlsRecords.U16At(rest, 4), false) : null); break;
-                case 0x3B: (size, made) = (10, rest.Length >= 10 && Sheet(rest) is { } sheets ? sheets + Area(rest[2..], false) : null); break;
-                case 0x3C or 0x3D: (size, made) = (step == 0x3C ? 6 : 10, Sheet(rest) is { } gone ? gone + "#REF!" : null); break;
+                    (size, isNew) = (6, false);
+                    break;
+                case 0x29: (size, isNew) = (2, false); break;
+                case 0x2A: size = 4; Add("#REF!"); break;
+                case 0x2B: size = 8; Add("#REF!"); break;
+                case 0x39: size = 6; isRight = Add(Outside(rest)); break;
+                case 0x3A:
+                    size = 6;
+                    isRight = Add(Sheet(rest));
+                    Place(XlsRecords.U16At(rest, 2), XlsRecords.U16At(rest, 4), false);
+                    break;
+                case 0x3B:
+                    size = 10;
+                    isRight = Add(Sheet(rest));
+                    if (rest.Length >= size) Area(rest[2..], false);
+                    break;
+                case 0x3C or 0x3D: size = step == 0x3C ? 6 : 10; isRight = Add(Sheet(rest)); Add("#REF!"); break;
                 default: return null;
             }
-            if (made is null || made.Length > Longest || rest.Length < size) return null;
-            context.Work(1 + made.Length / 16);
-            _stack.Add(made);
+            if (!isRight || _isFull || rest.Length < size) return null;
+            if (isNew) _starts.Add(from);
             at += size;
         }
-        return _stack.Count == 1 && _stack[0].Length > 0 ? "=" + _stack[0] : null;
+        return _starts.Count == 1 && _length > 0 ? string.Concat("=", _text.AsSpan(0, _length)) : null;
 
-        string Place(int r, int c, bool isShared)
+        void Place(int r, int c, bool isShared)
         {
             var (at, to) = (r, c & 0x3FFF);
             if (isShared)
@@ -120,23 +118,108 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                 if ((c & 0x8000) != 0) at = row + r & 0xFFFF;
                 if ((c & 0x4000) != 0) to = column + c & 0xFF;
             }
-            return Column(to, c) + Row(at, c);
+            Column(to, c);
+            Row(at, c);
         }
 
-        string? Area(ReadOnlySpan<byte> rest, bool isShared)
+        void Area(ReadOnlySpan<byte> rest, bool isShared)
         {
-            if (rest.Length < 8) return null;
             int top = XlsRecords.U16At(rest, 0), bottom = XlsRecords.U16At(rest, 2), left = XlsRecords.U16At(rest, 4), right = XlsRecords.U16At(rest, 6);
-            if (isShared) return Place(top, left, true) + ":" + Place(bottom, right, true);
-            if (top == 0 && bottom == 0xFFFF) return Column(left & 0x3FFF, left) + ":" + Column(right & 0x3FFF, right);
-            if ((left & 0x3FFF) == 0 && (right & 0x3FFF) == 0xFF) return Row(top, left) + ":" + Row(bottom, right);
-            return Place(top, left, false) + ":" + Place(bottom, right, false);
+            if (!isShared && top == 0 && bottom == 0xFFFF)
+            {
+                Column(left & 0x3FFF, left);
+                Add(":");
+                Column(right & 0x3FFF, right);
+            }
+            else if (!isShared && (left & 0x3FFF) == 0 && (right & 0x3FFF) == 0xFF)
+            {
+                Row(top, left);
+                Add(":");
+                Row(bottom, right);
+            }
+            else
+            {
+                Place(top, left, isShared);
+                Add(":");
+                Place(bottom, right, isShared);
+            }
         }
     }
 
     // Two bits beside the column say whether the row and the column move with the cell.
-    private static string Row(int row, int flags) => ((flags & 0x8000) != 0 ? "" : "$") + ListNumbers.Plain(row + 1);
-    private static string Column(int column, int flags) => ((flags & 0x4000) != 0 ? "" : "$") + SheetCells.Letters(column + 1);
+    private void Row(int row, int flags)
+    {
+        if ((flags & 0x8000) == 0) Add("$");
+        Add(row + 1);
+    }
+
+    private void Column(int column, int flags)
+    {
+        if ((flags & 0x4000) == 0) Add("$");
+        Add(SheetCells.Letters(column + 1));
+    }
+
+    private bool Add(string? text)
+    {
+        if (text is null) return false;
+        if (text.Length > _text.Length - _length) _isFull = true;
+        else
+        {
+            text.CopyTo(_text.AsSpan(_length));
+            _length += text.Length;
+        }
+        return true;
+    }
+
+    private void Add(int number)
+    {
+        if (number.TryFormat(_text.AsSpan(_length), out var written, default, CultureInfo.InvariantCulture)) _length += written;
+        else _isFull = true;
+    }
+
+    /// <summary>Makes one result of the last few, with something before, between and after them; false when there are not so many, or no room.</summary>
+    private bool Around(int count, string before, string between, string end)
+    {
+        if (count > _starts.Count) return false;
+        if (count == 0) _starts.Add(_length);
+        var shift = before.Length + Math.Max(0, count - 1) * between.Length;
+        if (shift + end.Length > _text.Length - _length) return false;
+        var (first, stop, length) = (_starts.Count - Math.Max(1, count), _length, _length + shift);
+        for (var i = _starts.Count - 1; i >= first && shift > 0; i--)
+        {
+            var start = _starts[i];
+            context.Work((stop - start) / 32);
+            System.Array.Copy(_text, start, _text, start + shift, stop - start);
+            var sign = i == first ? before : between;
+            sign.CopyTo(_text.AsSpan(start + shift - sign.Length));
+            shift -= sign.Length;
+            stop = start;
+        }
+        end.CopyTo(_text.AsSpan(length));
+        _length = length + end.Length;
+        if (count > 1) _starts.RemoveRange(first + 1, count - 1);
+        return true;
+    }
+
+    private bool Call(int arguments, string name) => Around(arguments, name + "(", ",", ")");
+
+    /// <summary>Calls a function of an add-in, or one newer than the file; its name lies under what it is given.</summary>
+    private bool Call(int count)
+    {
+        if (count < 1 || count > _starts.Count) return false;
+        var at = _starts.Count - count;
+        var start = _starts[at];
+        var end = count > 1 ? _starts[at + 1] : _length;
+        if (end == start) return false;
+        // The name is there already: what is missing is a bracket behind it, and the commas.
+        if (count == 1) Add("()");
+        else if (!Around(count - 1, "(", ",", ")")) return false;
+        if (count > 1) _starts.RemoveAt(at + 1);
+        if (!_text.AsSpan(start, end - start).StartsWith("_xlfn.")) return true;
+        System.Array.Copy(_text, start + 6, _text, start, _length - start - 6);
+        _length -= 6;
+        return true;
+    }
 
     private static string Number(ReadOnlySpan<byte> bytes) => System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes).ToString("R", CultureInfo.InvariantCulture);
 
@@ -147,25 +230,6 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     {
         if (number < 1 || number > (uint)book.Names.Count || book.Names[(int)number - 1] is not ({ Length: > 0 } name, var own)) return null;
         return own == 0 || own == sheet || own > book.Sheets.Count ? name : Quoted(own - 1, own - 1) + name;
-    }
-
-    private string Pop()
-    {
-        var top = _stack[^1];
-        _stack.RemoveAt(_stack.Count - 1);
-        return top;
-    }
-
-    /// <summary>Puts the last few results together; null when it gets too long.</summary>
-    private string? Join(int count, string before, string between, string end)
-    {
-        var from = _stack.Count - count;
-        var length = 0L;
-        for (var i = from; i < _stack.Count; i++) length += _stack[i].Length;
-        if (length > Longest) return null;
-        var made = before + string.Join(between, _stack.GetRange(from, count)) + end;
-        _stack.RemoveRange(from, count);
-        return made;
     }
 
     /// <summary>The name of a sheet in front of a place, or null when it lies in another file.</summary>

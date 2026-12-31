@@ -104,8 +104,9 @@ internal sealed class XlsBook
         if (records.Type != Begin) throw ReadStopped.Unsupported("Files of Excel 4 and older are not read; save it as .xlsx.");
         int version = records.U16(), kind = records.U16();
         if (version < 0x600) records.Old = Encoding.Latin1;
-        if (kind is 0x10 or 0x20 or 0x40)
+        if (kind != 5)
         {
+            // A sheet without a workbook around it.
             Sheets.Add(new("", 0, false, kind == 0x20 ? 2 : 0));
             return;
         }
