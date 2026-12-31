@@ -11,7 +11,7 @@
 - Sheets take half the memory for each cell, and a small file that repeats a row a million times is refused before the rows are made.
 - Small files with millions of attributes, levels, names or styles no longer take all the memory.
 - A text, a mail or a web page that mentions `%PDF-` is no longer taken for a PDF, and pieces of HTML, mails and RTF are recognised better.
-- Code compiled against preview.1 has to be compiled again: `ToText` and the constructor of `Chunk` have more parameters.
+- Code compiled against preview.1 has to be compiled again: `ToText` has more parameters.
 
 ## 0.1.0-preview.1 (2026-12-31)
 
