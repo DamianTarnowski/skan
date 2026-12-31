@@ -123,7 +123,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             var count = 0;
             for (var near = -1; near <= 1; near++) if (seen.TryGetValue((shape, place + near), out var on)) count = Math.Max(count, on.Count);
             var isRepeated = pages.Count >= 3 && count >= Math.Max(3, Math.Min(pages.Count / 4, 8)) && shape.Length > 0;
-            var isNumber = IsPageNumber(line.Text) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
+            var isNumber = IsPageNumber(line.Text) && !notes.Contains(line) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
             if (isRepeated || isNumber || line.Size <= 1.15 * _body && IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
         }
         Watermarks(pages);
@@ -137,11 +137,14 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             foreach (var region in page.Regions)
             {
                 context.Work(region.Lines.Count);
-                LayoutLine? before = null; // a line of a note
+                LayoutLine? before = null, start = null; // lines of a note
                 foreach (var line in region.Lines)
                 {
                     var isStart = line.Words.Count > 1 && line.Words[0] is { Script: TextStyle.Superscript, Text: var number } && (char.IsAsciiDigit(number[0]) || number[0] == '*');
-                    before = isStart || before is not null && Math.Abs(line.Size - before.Size) < 0.5 && line.Base - before.Base is > 0 and var step && step < 1.35 * line.Size ? line : null;
+                    if (isStart) start = line;
+                    // A second line may be as short as "p. 1." and must not be taken for the number of the page, which seldom stands so near and under the note's beginning.
+                    var goesOn = before is not null && Math.Abs(line.Size - before.Size) < 0.5 && line.Base - before.Base is > 0 and var step && step < 1.35 * line.Size && line.Left > start!.Left - 2 && line.Left < start.Left + 3 * line.Size;
+                    before = isStart || goesOn ? line : null;
                     if (before is not null) notes.Add(line);
                 }
             }

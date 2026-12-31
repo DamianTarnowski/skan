@@ -570,6 +570,25 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void Titles_in_the_middle_over_short_lines_at_the_left_are_no_second_column()
+    {
+        var titles = Lines(260, 760, 12, "BOOK TWO", "TITLE I", "Ownership", "DIVISION I", "General rules");
+        var document = Strict.Read(OnePage(titles + Lines(72, 700, 12, [.. Enumerable.Range(126, 6).Select(i => $"Art. {i}. (repealed)")])));
+        var text = document.ToText();
+        Assert.True(text.IndexOf("General rules", StringComparison.Ordinal) < text.IndexOf("Art. 126", StringComparison.Ordinal), text);
+        Assert.EndsWith("Art. 131. (repealed)", text.TrimEnd());
+    }
+
+    [Fact]
+    public void A_note_that_ends_with_the_number_of_a_page_keeps_it()
+    {
+        // "p. 1." in a line of its own, at the foot, looks like the number of this page.
+        var document = Strict.Read(OnePage(Lines(51, 700, 12, Prose) + At(51, 73, "11)", 6) + At(62, 70, "The changes were announced in the journal L 251 of 2016, p. 1, and in L 74 of 2017,", 9) + At(62, 59.5, "p. 1.", 9) + At(290, 30, "12")));
+        Assert.EndsWith("L 74 of 2017, p. 1.", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.Footnote)).Text);
+        Assert.Equal("12", ((TextBlock)Assert.Single(document.Blocks, b => b.Role == BlockRole.PageFooter)).Text);
+    }
+
+    [Fact]
     public void The_number_of_a_note_may_stand_between_an_article_and_its_text()
     {
         const string first = "Art. 209. The office decides within six months, and when it does not, the stranger may ask the court to do so.";

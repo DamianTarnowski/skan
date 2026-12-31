@@ -130,7 +130,7 @@ internal sealed class PageLayout(ReadContext context)
     private double? Columns(List<Item> items)
     {
         if (items.Count < 4 || Gap(items, true, _body * 0.9) is not { } lane) return null;
-        return IsColumn(items.Where(i => i.Box.Right <= lane.Middle)) && IsColumn(items.Where(i => i.Box.Right > lane.Middle)) ? lane.Middle : null;
+        return IsColumn(items.Where(i => i.Box.Right <= lane.Middle)) && IsColumn(items.Where(i => i.Box.Right > lane.Middle)) && StandSideBySide(items, lane.Middle) ? lane.Middle : null;
 
         static bool IsColumn(IEnumerable<Item> side)
         {
@@ -138,6 +138,20 @@ internal sealed class PageLayout(ReadContext context)
             foreach (var item in side) if (item.Table is not null || ++count >= 3) return true;
             return false;
         }
+    }
+
+    /// <summary>Whether something left of the lane shares a row with something right of it. Titles in the middle of the page over short lines at its left edge do not.</summary>
+    private bool StandSideBySide(List<Item> items, double lane)
+    {
+        context.Work(items.Count * 4L);
+        double left = double.MinValue, right = double.MinValue; // how far down each side has come
+        foreach (var item in items.OrderBy(i => i.Box.Top))
+        {
+            var isLeft = item.Box.Right <= lane;
+            if (item.Box.Top < (isLeft ? right : left) - 1) return true;
+            if (isLeft) left = Math.Max(left, item.Box.Bottom); else right = Math.Max(right, item.Box.Bottom);
+        }
+        return false;
     }
 
     /// <summary>The widest white lane between items, upright or level.</summary>
