@@ -261,7 +261,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         if (mark.IsMain) return !_isLoose && (mark.Word == ProvisionKind.Article ? _outside.Peek().Article : _outside.Peek().Section) is { } last && mark.Order.Follows(last) && !((mark.Word == ProvisionKind.Article ? _lastArticle : _lastSection) is { } own && mark.Order.Follows(own));
         if (mark.Word is not null || !_last!.EndsQuote) return false;
         for (var level = _quote - 1; level >= 0; level--)
-            if (_open[level].Inside is [.., var last] && last.Quote == _outside.Peek().Number && last.Mark.SameForm(mark) && last.Mark.Word is null && mark.Order.Follows(last.Mark.Order)) return true;
+            if (_open[level].Inside is [.., var last] && last.Quote == _outside.Peek().Number && last.Mark.SameForm(mark) && last.Mark.Word is null && mark.Order.Follows(last.Mark.Last)) return true;
         return false;
     }
 
@@ -317,7 +317,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             Mains++;
             if (last is { } right && mark.Order.Follows(right) || mark.Order.Before.Length > 0 && mark.Order.IsFirst) InOrder++;
         }
-        last = mark.Order;
+        last = mark.Last;
         if (kind == ProvisionKind.Article) _lastSection = under ? _lastSection : null;
         return Push(kind, mark, lead);
     }
@@ -327,7 +327,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         if (last is { } before && (mark.Order.Follows(before) || mark.Noted && mark.Order == before)) return true;
         var next = Next(mark, 0);
-        if (last is not { } so) return mark.Order.IsFirst || next is null || next.Value.Follows(mark.Order) || Next(mark, 1)?.Follows(mark.Order) == true;
+        if (last is not { } so) return mark.Order.IsFirst || next is null || next.Value.Follows(mark.Last) || Next(mark, 1)?.Follows(mark.Last) == true;
         if (mark.Order.Before != so.Before) return true;
         if (mark.Order.CompareTo(so) > 0) return !(next is { } n && n.Follows(so)) && !(Next(mark, 1) is { } m && m.Follows(so));
         return mark.Order.IsFirst && next is { } second && second.Follows(mark.Order);
@@ -415,7 +415,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         {
             if (_open[level].Inside is not [.., var last] || !last.Mark.SameForm(mark) || last.Mark.Word is not null) continue;
             if (last.Quote != _number) continue;
-            if (exact ? mark.Order.Follows(last.Mark.Order) || mark.Noted && mark.Order == last.Mark.Order : mark.Order.ComesAfter(last.Mark.Order, MostMissing)) return level;
+            if (exact ? mark.Order.Follows(last.Mark.Last) || mark.Noted && mark.Order == last.Mark.Order : mark.Order.ComesAfter(last.Mark.Last, MostMissing)) return level;
         }
         return -1;
     }

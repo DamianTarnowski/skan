@@ -32,6 +32,9 @@ public sealed partial class ProvisionTree
         }
     }
 
+    /// <summary>Those that stand for more than one number, "art. 41–43".</summary>
+    internal Provision[] Ranges => field ??= [.. _all.Where(u => u.Mark.Upper is not null)];
+
     internal Document Document { get; }
     internal Tongue Tongue { get; }
 

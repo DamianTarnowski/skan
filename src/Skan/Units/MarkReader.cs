@@ -7,7 +7,10 @@ internal sealed class MarkReader(Tongue tongue)
 {
     private const int Looked = 400, MostMarks = 5, MostParts = 8;
     private static readonly System.Buffers.SearchValues<char> Opening = System.Buffers.SearchValues.Create("„“«”»");
-    private static readonly System.Buffers.SearchValues<char> Cuts = System.Buffers.SearchValues.Create("„“«\")");
+    private static readonly System.Buffers.SearchValues<char> Cuts = System.Buffers.SearchValues.Create("„“«\")–");
+
+    /// <summary>What stands after a range of numbers, because only what is gone is printed so.</summary>
+    private static readonly string[] Gone = ["uchyl", "pomini", "skreśl", "utrac", "repealed", "omitted", "deleted", "reserved", "revoked", "weggefallen", "aufgehoben"];
 
     // The start of the text without the numbers of footnotes and without doubled spaces; for each character its place in the block and whether it is raised.
     private readonly char[] _text = new char[Looked + 1];
@@ -63,6 +66,15 @@ internal sealed class MarkReader(Tongue tongue)
                 while (before > 0 && text[before] == ' ') before--;
                 if (text[before] is ';' or ':' or ')' or ',' || text[before] == '.' && !IsShort(text, before)) return start;
             }
+            else if (text[at] == '–')
+            {
+                // "Changes in other acts Art. 466–506. (omitted)": the title of a chapter and the range below it, read as one paragraph.
+                while (start > from && char.IsAsciiLetterOrDigit(text[start - 1]) && at - start < 8) start--;
+                var note = text.AsSpan(at, Math.Min(30, text.Length - at));
+                if (start == at || note.IndexOf(". (") is not (> 0 and var open) || !IsGone(note[(open + 3)..])) continue;
+                start -= text.AsSpan(0, start).EndsWith("Art. ") ? 5 : text.AsSpan(0, start).EndsWith("§ ") ? 2 : start;
+                if (start > from && text[start - 1] == ' ') return start;
+            }
             else
             {
                 var before = at - 1;
@@ -70,6 +82,35 @@ internal sealed class MarkReader(Tongue tongue)
                 if (before > 0 && text[before] == ':') return start;
             }
         }
+    }
+
+    private static bool IsGone(ReadOnlySpan<char> text)
+    {
+        foreach (var word in Gone) if (text.StartsWith(word, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The rest of a range, from the dash on: "–43. (repealed)". Without the note it is a reference in a sentence. Only its two ends are looked at, however many numbers lie between them.
+    /// </summary>
+    private Mark? Range(ref int at, Mark first)
+    {
+        var from = at;
+        while (At(from) == ' ') from++;
+        if (first.Digits != Digits.Number || !IsDash(At(from))) return null;
+        from++;
+        while (At(from) == ' ') from++;
+        if (Number(ref from, dotted: false, any: false) is not { } last || last.Order.CompareTo(first.Order) <= 0) return null;
+        var end = from;
+        if (At(end) is not ('.' or ')')) return null;
+        // The number of a footnote may touch it.
+        var note = ++end;
+        while (char.IsAsciiDigit(At(note)) && note - end < 3) note++;
+        if (note > end && At(note) == ')') end = note + 1;
+        while (At(end) == ' ') end++;
+        if (At(end) is not ('(' or '[') || !IsGone(_text.AsSpan(end + 1, _length - end - 1))) return null;
+        at = from;
+        return first with { Number = $"{first.Number}–{last.Number}", Upper = last.Order };
     }
 
     /// <summary>Whether a dot ends a short word such as "art." and no sentence.</summary>
@@ -217,6 +258,8 @@ internal sealed class MarkReader(Tongue tongue)
             if (kind != ProvisionKind.Annex || !(at >= _length || Same("do ", at) || Same("to ", at) || Same("zu", at) || At(at) is '(' or ':')) return null;
             return new Mark(Digits.None, Around.None, "", new(0)) { Word = kind, Label = label };
         }
+        if (kind >= ProvisionKind.Article && Range(ref at, mark.Value) is { } range) mark = range;
+        else if (kind >= ProvisionKind.Article && IsDash(At(at)) && char.IsAsciiDigit(At(at + 1))) return null; // "Art. 41–43 apply to…"
         var dot = At(at) is '.' or ':';
         if (dot) at++;
         var noted = false;
@@ -348,6 +391,7 @@ internal sealed class MarkReader(Tongue tongue)
         if (open) at++;
         if (Number(ref at, dotted: !open, any: false) is { } number)
         {
+            if (!open && Range(ref at, number) is { } range) number = range;
             var next = At(at);
             if (open)
             {

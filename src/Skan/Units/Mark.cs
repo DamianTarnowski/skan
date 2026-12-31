@@ -43,6 +43,12 @@ internal readonly record struct Mark(Digits Digits, Around Around, string Number
     /// <summary>Whether the number of a footnote touches it. Consolidated acts print a changed paragraph so, and when two versions are given both have the same number.</summary>
     public bool Noted { get; init; }
 
+    /// <summary>The last number of a range, "Art. 41–43. (repealed)"; null for everything else.</summary>
+    public Order? Upper { get; init; }
+
+    /// <summary>What the next one has to come after.</summary>
+    public Order Last => Upper ?? Order;
+
     /// <summary>Whether an opening quotation mark stands before it.</summary>
     public bool Quoted { get; init; }
 

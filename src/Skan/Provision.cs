@@ -73,7 +73,8 @@ public sealed class Provision
     /// <summary>What it is.</summary>
     public ProvisionKind Kind { get; internal set; }
 
-    /// <summary>Its number or letter as printed, without what stands around it: "7a", "2", "IV", "109²", "4.2". Empty for an annex without a number.</summary>
+    /// <summary>Its number or letter as printed, without what stands around it: "7a", "2", "IV", "109²", "4.2". Empty for an annex without a number. What is
+    /// repealed or left out together has a range: "41–43".</summary>
     public string Number { get; }
 
     /// <summary>Its title, when it has one.</summary>
@@ -145,7 +146,7 @@ public sealed partial class ProvisionTree
 
     /// <summary>
     /// Finds a provision by the way it is cited: "art. 7 ust. 2 pkt 3", "Art 7 ustęp 2", "§5", "Section 4.2(b)", "załącznik nr 2 § 1". Case, dots and spaces do not matter, and full words are as good
-    /// as short ones. More than one is given when the address stands in the document more than once, for example in an annex or in a quoted act: those in force here come first, and
+    /// as short ones. "art. 42" finds "art. 41–43" too when those were repealed together. More than one is given when the address stands in the document more than once, for example in an annex or in a quoted act: those in force here come first, and
     /// <see cref="Provision.Path"/> tells them apart. Empty when there is none, also when only something larger or smaller was found.
     /// </summary>
     public IReadOnlyList<Provision> Find(string address)

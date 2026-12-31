@@ -39,8 +39,12 @@ internal static class Citation
         return found;
     }
 
-    private static IReadOnlyList<Provision> Search(ProvisionTree tree, List<Step> steps) =>
-        steps.Count == 0 || !tree.ByNumber.TryGetValue(steps[^1].Number, out var units) ? [] : [.. units.Where(u => Is(u, steps)).OrderBy(u => u.IsQuoted)];
+    private static IReadOnlyList<Provision> Search(ProvisionTree tree, List<Step> steps)
+    {
+        return steps.Count == 0 ? [] : tree.ByNumber.TryGetValue(steps[^1].Number, out var units) && Among(units) is { Length: > 0 } found ? found : Among(tree.Ranges);
+
+        Provision[] Among(IEnumerable<Provision> units) => [.. units.Where(u => Is(u, steps)).OrderBy(u => u.IsQuoted)];
+    }
 
     /// <summary>"Article 4.2" may be the second paragraph of Article 4.</summary>
     private static List<Step> Split(List<Step> steps)
@@ -87,7 +91,22 @@ internal static class Citation
     private static bool IsImplied(Provision unit, Provision above) =>
         unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(above.Number + ".", StringComparison.Ordinal));
 
-    private static bool Agrees(Provision unit, Step step) => (step.Kinds & 1 << (int)unit.Kind) != 0 && KeyOf(unit) == step.Number;
+    private static bool Agrees(Provision unit, Step step) => (step.Kinds & 1 << (int)unit.Kind) != 0 && (KeyOf(unit) == step.Number || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
+
+    /// <summary>The value of "7a" or "109^2"; null for anything else.</summary>
+    private static Order? OrderOf(string number)
+    {
+        var end = number.AsSpan().IndexOfAnyExceptInRange('0', '9') is >= 0 and var letters ? letters : number.Length;
+        if (!int.TryParse(number.AsSpan(0, end), NumberStyles.None, CultureInfo.InvariantCulture, out var main)) return null;
+        var raised = 0;
+        if (end < number.Length && number[end] == '^')
+        {
+            var from = ++end;
+            while (end < number.Length && char.IsAsciiDigit(number[end])) end++;
+            if (!int.TryParse(number.AsSpan(from, end - from), NumberStyles.None, CultureInfo.InvariantCulture, out raised)) return null;
+        }
+        return number.AsSpan(end).ContainsAnyExceptInRange('a', 'z') ? null : new(main, raised, number[end..]);
+    }
 
     /// <summary>A number as it is compared: "7a", "109^2", "4" for IV where there is only one way to count.</summary>
     public static string KeyOf(Provision unit)
@@ -105,7 +124,7 @@ internal static class Citation
             var digit = "⁰¹²³⁴⁵⁶⁷⁸⁹".IndexOf(c);
             if (digit >= 0 && !raised) to.Append('^');
             raised = digit >= 0;
-            to.Append(raised ? (char)('0' + digit) : char.ToLowerInvariant(c));
+            to.Append(raised ? (char)('0' + digit) : c is '-' or '—' or '−' ? '–' : char.ToLowerInvariant(c));
         }
         return to.ToString();
     }
@@ -140,7 +159,20 @@ internal static class Citation
             Spaces(text, ref at);
             if (kinds == Annex && (Is(text, at, "nr") || Is(text, at, "no"))) { at += 2; Spaces(text, ref at); }
             var before = at;
-            if (Number(text, ref at, tongue, kinds < Article && kinds != Sentence, kinds is Sentence or Indent || kinds < Article) is { } number) { if (kinds != Sentence) steps.Add(new(kinds, number)); }
+            if (Number(text, ref at, tongue, kinds < Article && kinds != Sentence, kinds is Sentence or Indent || kinds < Article) is { } number)
+            {
+                // "art. 41–43" is cited as it is printed; "ust. 1–2" of what is not printed so is nothing.
+                var dash = at;
+                while (dash < text.Length && text[dash] == ' ') dash++;
+                if (dash < text.Length && text[dash] == '–')
+                {
+                    at = dash + 1;
+                    Spaces(text, ref at);
+                    if (Number(text, ref at, tongue, false) is not { } last) return null;
+                    number = $"{number}–{last}";
+                }
+                if (kinds != Sentence) steps.Add(new(kinds, number));
+            }
             else if (kinds == Annex) { steps.Add(new(kinds, "")); at = before; }
             else return null;
         }

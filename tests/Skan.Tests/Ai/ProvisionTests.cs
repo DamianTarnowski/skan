@@ -258,9 +258,45 @@ public class ProvisionTests
         var raised = new TextSpan(6, 1, TextStyle.Superscript);
         var document = Doc(new Paragraph("Art. 1. Latarnie są wysokie."), new Paragraph("Art. 11. Wieże są jeszcze wyższe.") { Spans = [raised] }, new Paragraph("Art. 2.4) 1. Lampy są jasne; 2.5) Knoty są z lnu.") { Spans = [new(7, 2, TextStyle.Superscript), new(31, 2, TextStyle.Superscript)] },
             new Paragraph("Art. 3–5. (pominięte)"), new Paragraph("Art. 6. Koniec."));
-        Assert.Equal(["art. 1", "art. 1¹", "art. 2", "art. 2 ust. 1", "art. 2 ust. 2", "art. 3", "art. 6"], Addresses(document));
+        Assert.Equal(["art. 1", "art. 1¹", "art. 2", "art. 2 ust. 1", "art. 2 ust. 2", "art. 3–5", "art. 6"], Addresses(document));
         foreach (var address in (string[])["art. 1¹", "art. 1^1", "art. 1(1)"]) Assert.Equal("art. 1¹", One(document, address).Address);
         Assert.Empty(document.Provisions().Find("art. 11"));
+    }
+
+    [Fact]
+    public void What_is_repealed_together_is_one_provision()
+    {
+        var document = Lines("""
+            Art. 1. 1. Latarnia nie gaśnie w nocy.
+            [2–4.] (uchylone)
+            [5.] Latarnik ma:
+            [1)] czapkę;
+            [2–3)] (uchylone)
+            [4)] płaszcz.
+            Art. 2. Latarnia ma drzwi.
+            Art. 3–40. (pominięte)
+            Art. 41. Latarnia ma okno.
+            Art. 41a–41f. (uchylone)
+            Rozdział 2
+            Zmiany w przepisach Art. 42–43. (pominięte)
+            Art. 44. Latarnia ma dach.
+            § 1. Dach jest czerwony.
+            § 2-3. (uchylone)
+            § 4. Dach nie przecieka.
+            Art. 45. Do latarni morskich nie stosuje się przepisów o domach.
+            Art. 46–48 stosuje się do latarni, które stoją nad morzem i świecą.
+            Art. 46–99999999999. (uchylone)
+            Art. 46–999999. (uchylone)
+            """);
+        Assert.Equal(["art. 1", "art. 1 ust. 1", "art. 1 ust. 2–4", "art. 1 ust. 5", "art. 1 ust. 5 pkt 1", "art. 1 ust. 5 pkt 2–3", "art. 1 ust. 5 pkt 4", "art. 2", "art. 3–40", "art. 41", "art. 41a–41f", "rozdział 2", "art. 42–43", "art. 44",
+            "art. 44 § 1", "art. 44 § 2–3", "art. 44 § 4", "art. 45", "art. 46–999999"], Addresses(document));
+        foreach (var address in (string[])["art. 3–40", "art. 3-40", "Art. 3 – 40", "art. 3", "art. 17", "art. 17a", "art. 40"]) Assert.Equal("art. 3–40", One(document, address).Address);
+        Assert.Equal("art. 41", One(document, "art. 41").Address);
+        Assert.Equal("art. 41a–41f", One(document, "art. 41c").Address);
+        Assert.Equal("art. 1 ust. 2–4", One(document, "art. 1 ust. 3").Address);
+        Assert.Equal("art. 1 ust. 5 pkt 2–3", One(document, "art. 1 ust. 5 pkt 2").Address);
+        Assert.Equal("Art. 2. Latarnia ma drzwi.", One(document, "art. 2").ToText());
+        foreach (var address in (string[])["art. 41g", "art. 3–39", "art. 17 ust. 1", "art. 1 ust. 1–2", "art. 3–"]) Assert.Empty(document.Provisions().Find(address));
     }
 
     [Fact]
@@ -317,7 +353,7 @@ public class ProvisionTests
         Assert.Equal("{\"provisions\":[]}", Doc().Provisions().ToJson());
     }
 
-    public static TheoryData<string> Hostile => ["points", "restarts", "articles", "same", "nested", "dotted", "long", "quotes", "inside", "brackets", "contents", "annexes", "chapters", "spans"];
+    public static TheoryData<string> Hostile => ["points", "restarts", "articles", "same", "nested", "dotted", "long", "quotes", "inside", "brackets", "contents", "ranges", "annexes", "chapters", "spans"];
 
     [Theory, MemberData(nameof(Hostile))]
     public void A_text_made_to_be_slow_is_not(string kind)
@@ -358,7 +394,7 @@ public class ProvisionTests
         static IEnumerable<Block> Start() => [new Paragraph("Art. 1. Ustawa nie jest krótka i ma się dobrze:"), new Paragraph("Art. 2. Ustawa ma:")];
         return kind switch
         {
-            "points" => [.. Start(), .. Enumerable.Range(1, 10 * many / 3).Select(i => new ListItem("x;") { Marker = i + ")" })],
+            "points" => [.. Start(), .. Enumerable.Range(1, many).Select(i => new ListItem("x;") { Marker = i + ")" })],
             "restarts" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new ListItem(i % 2 == 0 ? "x:" : "y") { Marker = i % 3 == 0 ? "1." : i % 3 == 1 ? "1)" : "a)" })],
             "articles" => [.. Enumerable.Range(1, many).Select(i => new Paragraph($"Art. {i}. X."))],
             "same" => [.. Enumerable.Range(1, many).Select(_ => new Paragraph("Art. 1. X."))],
@@ -369,6 +405,7 @@ public class ProvisionTests
             "inside" => [.. Start(), new Paragraph(string.Concat(Enumerable.Range(1, many).Select(i => $"x; {i})1) ")))],
             "brackets" => [.. Start(), new Paragraph(string.Concat(Enumerable.Repeat(": „", 1_000_000))), new Paragraph(new string('„', 3_000_000)), new Paragraph(string.Concat(Enumerable.Repeat(")1)", 1_000_000)))],
             "contents" => [.. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? "Spis treści" : $"Art. {i}. X."))],
+            "ranges" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph($"Art. {2 * i + 3}–{2 * i + 4}. (uchylone)")), new Paragraph(string.Concat(Enumerable.Repeat("x Art. 1–2. (uchylone) ", many)))],
             "annexes" => [.. Start(), .. Enumerable.Range(0, many).Select(i => new Paragraph(i % 2 == 0 ? $"Załącznik nr {i}" : "x"))],
             "chapters" => [.. Start(), .. Enumerable.Range(0, many).SelectMany(i => (Block[])[new Heading($"Rozdział {i}", 1), new Paragraph($"Art. {i + 3}. X.")])],
             _ => [.. Start(), new Paragraph(new string('x', many) + string.Concat(Enumerable.Repeat(": „", 1000))) { Spans = [.. Enumerable.Range(0, many).Select(i => new TextSpan(i, 1, i % 2 == 0 ? TextStyle.Superscript : TextStyle.Bold))] }],

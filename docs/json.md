@@ -75,7 +75,7 @@ They are not a part of the JSON above, because they are worked out from the bloc
 | Property | Type | |
 |---|---|---|
 | `kind` | text | `annex`, `part`, `book`, `title`, `division`, `chapter`, `subchapter`, `article`, `section`, `clause`, `paragraph`, `point`, `letter`, `item`, `indent`. |
-| `number` | text | As people cite it, without dots and brackets: "7", "3a", "1¹", "IV". |
+| `number` | text | As people cite it, without dots and brackets: "7", "3a", "1¹", "IV"; "41–43" for what is repealed or left out together. |
 | `address` | text | What it is cited by: "art. 7 ust. 2 pkt 3 lit. a", "§ 5 ust. 1", "Section 4.2(b)". |
 | `path` | text | The address with what is above it, only when that says more: "rozdział 2, art. 7 ust. 2". |
 | `title` | text | |
