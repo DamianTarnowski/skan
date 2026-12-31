@@ -286,6 +286,7 @@ public class HtmlTests
     [InlineData("<mfenced open='&#x2016;' close='&#x2016;'><mi>v</mi></mfenced><mo>+</mo><msup><mfenced open='[' close=']' separators=''><mi>A</mi><mi>B</mi></mfenced><mn>2</mn></msup>", "\u2016v\u2016+([AB])^2")]
     [InlineData("<mover><mrow><mi>x</mi></mrow><mo>&#xAF;</mo></mover><mo>=</mo><mover><mi>A</mi><mi>T</mi></mover><mo>+</mo><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>&#xAF;</mo></mover>", "x\u0304=A^T+(a+b)^\u00AF")]
     [InlineData("<mtable><mtr>x</mtr><mtr><span>y</span></mtr><mtr><mtd><mi>z</mi></mtd>!<mtd></mtd></mtr></mtable>", "x; y; z!")]
+    [InlineData("<mi>i</mi><mi>sin</mi><mi>x</mi><mo>+</mo><mi>dim</mi><mo>(</mo><mi>V</mi><mo>)</mo><mo>+</mo><msub><mi>a</mi><mi>ij</mi></msub>", "i sin x+dim(V)+a_ij")]
     [InlineData("<mfrac><a href='#u'><mi>a</mi></a><mi>b</mi></mfrac>", "a/b")]
     public void Formulas_are_written_as_people_type_them(string formula, string expected)
     {

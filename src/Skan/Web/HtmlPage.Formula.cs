@@ -15,7 +15,7 @@ internal enum MathPart : byte
 /// <summary>Formulas in one line, as people type them and as those of Word are written: a/b, x^2, √(a+b), ∑_(i=1)^n.</summary>
 internal sealed partial class HtmlPage
 {
-    private int _index = -1; // where a fraction or an index ended
+    private int _index = -1; // where a fraction, an index or the name of a function ended
 
     private static MathPart Part(ReadOnlySpan<char> name, HtmlTag tag, MathPart around)
     {

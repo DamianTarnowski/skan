@@ -150,15 +150,18 @@ internal sealed partial class HtmlPage
         }
         else if (!_hidden.IsEmpty && !text.IsWhiteSpace()) FlushHidden();
 
+        var isName = false;
         if (top.Math != MathPart.None)
         {
             if (top.Over) text = Over(text, ref top);
-            if (_index == _text.Length && char.IsLetterOrDigit(text[0])) _text.Space(); // x^2 y, not x^2y
+            isName = top.Math == MathPart.Leaf && text.Length > 1 && !text.ContainsAnyExceptInRange('a', 'z');
+            if ((_index == _text.Length || isName && _text.EndsWithLetter) && char.IsLetterOrDigit(text[0])) _text.Space(); // x^2 y, not x^2y, and i sin x, not isinx
         }
         var style = _state.Heading > 0 ? top.Look.Text & ~TextStyle.Bold : top.Look.Text;
         if (_counts[(int)HtmlTag.Pre] > 0) _text.Verbatim(_text.IsEmpty ? text.TrimStart("\r\n") : text); // empty lines at the start are not the author's
         else if (top.Look.KeepsLines) Lines(text, style, top.Link, top.Look.KeepsSpaces);
         else _text.Append(text, style, top.Link);
+        if (isName) _index = _text.Length;
     }
 
     /// <summary>Text whose line breaks are shown although it is no <c>pre</c>.</summary>
