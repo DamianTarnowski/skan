@@ -159,9 +159,11 @@ internal sealed class QuoteIndex
         var ranges = new List<QuoteRange>();
         var areas = new List<PageArea>();
         int? page = null, lastPage = null;
+        var isRecognized = false;
         for (var i = first; i <= final; i++)
         {
             var segment = segments[i];
+            isRecognized |= _document.Blocks[segment.Block].IsRecognized;
             var start = i == first ? from : 0;
             var stop = i == final ? end : segment.Text.Length;
             if (segment.Cell == Segment.Label) (start, stop) = (0, 0);
@@ -174,6 +176,6 @@ internal sealed class QuoteIndex
             page ??= areas.Count > known ? areas[known].Page : here;
             lastPage = areas.Count > known ? areas[^1].Page : here ?? lastPage;
         }
-        return match with { Ranges = ranges, Areas = areas, Page = page, LastPage = lastPage };
+        return match with { Ranges = ranges, Areas = areas, IsRecognized = isRecognized, Page = page, LastPage = lastPage };
     }
 }

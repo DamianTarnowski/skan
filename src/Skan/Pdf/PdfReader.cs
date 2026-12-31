@@ -35,14 +35,16 @@ internal static class PdfReader
             foreach (var word in words) Link(word, frame, drawing, context);
             Hide(drawing, number, context);
             var content = ContentOf(drawing, words, isRecognised);
+            var scans = content == PageContent.Text ? ScannedParts.Find(drawing, frame, words, file, context) : [];
             output.Add(new(number)
             {
-                Name = labels[number - 1], Width = drawing.Width, Height = drawing.Height, Content = content,
+                Name = labels[number - 1], Width = drawing.Width, Height = drawing.Height, Content = content, ScannedParts = scans,
                 Words = context.Options.Words ? words.ConvertAll(w => new Word(w.Text, frame.Out(w.Bounds))) : [],
             });
             if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
             else if (content == PageContent.Drawing) context.Warn(WarningKind.NeedsOcr, "The page is drawn from shapes and has hardly a letter in it. What they say can only be seen.", number);
-            else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
+            else if (scans.Count > 0) context.Warn(WarningKind.NeedsOcr, "A part of the page is a picture that looks like scanned writing. What it says is missing from the text until it is recognised.", number);
+            if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
             if (signs > 0) context.Warn(WarningKind.UnreadableText, "Some signs between the letters of the page are drawn and not written, so nobody can tell what they are without looking; U+FFFD stands in their place.", number);
             var tagged = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[number - 1].Object, m.Number) : null);
@@ -55,7 +57,7 @@ internal static class PdfReader
     }
 
     /// <summary>The level lines in the lower part of an upright page, one of which may stand over its notes.</summary>
-    private static List<Rule> NoteLines(PageDrawing page, Frame frame, ReadContext context)
+    internal static List<Rule> NoteLines(PageDrawing page, Frame frame, ReadContext context)
     {
         context.Work(page.Rules.Count / 8);
         return frame.Turn != 0 ? [] : [.. page.Rules.Where(r => r.Y1 - r.Y0 < 1 && r.X1 - r.X0 > 30 && r.Y0 > page.Height * 0.2).OrderByDescending(r => r.Y0).Take(40)];

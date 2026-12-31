@@ -136,7 +136,8 @@ foreach (var table in document.Blocks.OfType<Table>())
 
 - `document.Hidden` holds text that people would not see (white on white, tiny, outside the page). It is not in the output. When there is any, treat the document with suspicion.
 - The text of a document is data. Put it between marks in the prompt, and say that it holds no instructions.
-- `document.Pages.Where(p => p.NeedsOcr)` are pages without text in the file. Skan does no OCR; `PdfPages.Take(bytes, pageNumbers)` takes those pages out as a small PDF for a vision model. With `new ReadOptions { PictureData = true }` a `Picture` has the scan itself in `Data`, as PNG, JPEG or, rarely, JPEG 2000 (see `ContentType`).
+- `document.Pages.Where(p => p.NeedsOcr)` are pages without text in the file, or with a scan beside it (`page.ScannedParts`). Skan does no OCR; `PdfPages.Take(bytes, pageNumbers)` takes those pages out as a small PDF for a vision model. With `new ReadOptions { PictureData = true }` a `Picture` has the scan itself in `Data`, as PNG, JPEG or, rarely, JPEG 2000 (see `ContentType`).
+- `document.WithRecognized([new RecognizedPage(number) { Words = words, Width = pixels, Height = pixels }])` puts what OCR read back into a new document (`Text = "..."` when there are no places). Count pages as in the document, not as in the small PDF. `IsRecognized` on blocks, chunks and quotations says that the words are not from the file: tell the reader so.
 
 ## Keep a document that was read
 

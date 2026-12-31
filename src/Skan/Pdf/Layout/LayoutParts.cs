@@ -17,6 +17,9 @@ internal sealed class LayoutWord
     public short Angle { get; init; }
     public string? Link { get; set; }
 
+    /// <summary>How sure the program was that recognised it on a picture.</summary>
+    public double? Confidence { get; init; }
+
     /// <summary>Raised or lowered against the rest of its line.</summary>
     public TextStyle Script { get; set; }
 
@@ -25,7 +28,7 @@ internal sealed class LayoutWord
 
     /// <summary>The same word with something in front of it.</summary>
     public LayoutWord With(string text, double left) =>
-        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link };
+        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link, Confidence = Confidence };
 
     public double Middle => (Left + Right) / 2;
     public double Height => Bottom - Top;

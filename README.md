@@ -49,7 +49,22 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | Books (`.epub`) | every part in the order of reading as a page with its name from the table of contents, notes, pictures; an encrypted book says so |
 | HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
 
-It does not recognise letters in pictures. A page that is only a scan says so (`page.NeedsOcr`) and gives its picture, and `PdfPages.Take` puts chosen pages into a small PDF of their own for a model that can see. The old `.ppt` and the binary `.xlsb` are turned away with a sentence that says what to do.
+It does not recognise letters in pictures. A page that is a scan, or has one beside its text, says so (`page.NeedsOcr`), and `PdfPages.Take` puts chosen pages into a small PDF of their own for an OCR program or a model that can see. What that program reads goes back with `WithRecognized`, and is searched, cut and quoted like any other text, but marked (`IsRecognized`):
+
+```csharp
+int[] scans = [.. document.Pages.Where(p => p.NeedsOcr).Select(p => p.Number)];
+if (scans.Length > 0 && PdfPages.Take(bytes, scans) is PagesResult.Done small)
+{
+    var pages = await MyOcr(small.Data);                  // your program: words with rectangles, or only text
+    document = document.WithRecognized(pages.Select((p, i) => new RecognizedPage(scans[i])
+    {
+        Width = p.PixelWidth, Height = p.PixelHeight,     // the units of the rectangles; leave out for points
+        Words = [.. p.Words.Select(w => new Word(w.Text, new(w.Left, w.Top, w.Right, w.Bottom)) { Confidence = w.Confidence })],
+    }));
+}
+```
+
+Words with places become headings, lists and tables, as in a PDF with text; with `Text` alone there are paragraphs. The old `.ppt` and the binary `.xlsb` are turned away with a sentence that says what to do.
 
 ## For AI
 

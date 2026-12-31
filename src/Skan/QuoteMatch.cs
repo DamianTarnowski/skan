@@ -57,6 +57,12 @@ public sealed record QuoteMatch(QuoteMatchKind Kind, string Text)
     /// <summary>Which characters of which blocks it covers, in every format. Never empty.</summary>
     public IReadOnlyList<QuoteRange> Ranges { get; init; } = [];
 
+    /// <summary>
+    /// Whether any of it was recognised on a picture and not taken from the file: <see cref="Block.IsRecognized"/>. That the words are there means then that the other program read them so, not that they
+    /// are written so, and whoever relies on them should look at the original.
+    /// </summary>
+    public bool IsRecognized { get; init; }
+
     /// <summary>The page (slide, sheet) it starts on; null in formats without pages.</summary>
     public int? Page { get; init; }
 
