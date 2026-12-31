@@ -70,7 +70,7 @@ internal static class MailWords
         + " enhet enhed iphonesta iphonestani ipadista puhelimesta laitteesta телефона смартфона айфона устройства пристрою телефону telefónu zariadenia zařízení készülékemről iphoneomról iphone-omról");
 
     private static readonly FrozenSet<string> Beside = Words(
-        "the a an my mail email e app application apps for from on with via using and all new secure client desktop wireless version lte 4g 5g apple google microsoft verizon at t att sprint vodafone orange telekom web workspace one plus pro max mini ultra se lite note edge fold flip air sm"
+        "the a an my mail email e app application apps for from on with via using and all new secure client desktop wireless version lte 4g 5g apple google microsoft verizon at t att sprint vodafone orange telekom network web workspace one plus pro max mini ultra se lite note edge fold flip air sm"
         + " von meinem meiner mein mit der die das dem dem für gesendet geschickt verschickt sicherer mojego mojej programu aplikacji poczta poczty dla systemu systemem mon ma de du le la l pour avec un une appareil mi el desde para con un meu o do da il mio dal per posta"
         + " mijn voor een min för från fra til мой моего моей почта почты приложения для мого mého pro môjho pre az én");
 

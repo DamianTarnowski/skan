@@ -135,9 +135,7 @@ internal sealed class MailParts
         if (Leads(line) is not { } lead) return (_answers || _said) && IsRun(line) ? (Run(line), false) : default;
         if (lead.Next < _lines.Count)
         {
-            var end = End(_forwarded, lead.Next);
-            if (end == 0) end = End(_quoted, lead.Next);
-            if (end == 0) end = End(_setIn, lead.Next);
+            var end = Marked(lead.Next);
             if (end > 0) _trustsSetIn = true;
             if (end == 0 && _lines[lead.Next].Quoted) end = Run(lead.Next);
             if (end > 0)
@@ -152,15 +150,23 @@ internal sealed class MailParts
         var last = _lines.Count;
         if (End(_setIn, line) is > 0 and var box) last = box;
         else if (End(_around, line) is > 0 and var around) last = around;
-        // "Anna wrote: […]", and only then lines with marks: what stands without them is an answer. Another line of this kind on the way says that none of it is.
+        // "Anna wrote: […]", and only then lines with marks: what stands without them is an answer.
+        // Another line of this kind on the way says that an older mail without marks quotes one with them; what comes after those is not sure to be old.
         if (lead.Said)
-            for (var i = lead.Next; i < last && Attribution(i) is null; i++)
+            for (var (i, again) = (lead.Next, false); i < last; i++)
             {
                 _context.Work();
-                if (_lines[i].Quoted || End(_quoted, i) > 0) return (lead.Next, false);
+                if (Attribution(i) is { } next)
+                {
+                    again = true;
+                    if (next.Next < last && (Marked(next.Next) is > 0 and var ends || _lines[next.Next].Quoted && (ends = Run(next.Next)) > 0)) return (Math.Min(ends, last), false);
+                }
+                else if (!again && (_lines[i].Quoted || End(_quoted, i) > 0)) return (lead.Next, false);
             }
         return (last, lead.Forwarded);
     }
+
+    private int Marked(int line) => End(_forwarded, line) is > 0 and var handed ? handed : End(_quoted, line) is > 0 and var quoted ? quoted : End(_setIn, line);
 
     /// <summary>Whether lines from here on are quoted with ">" or by a box that was found to mean the same.</summary>
     private bool IsRun(int line)

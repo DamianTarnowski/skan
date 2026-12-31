@@ -150,10 +150,18 @@ public class MailPartsTests
         Assert.Equal($"new: Yes. | quoted: {wrote.Replace('\n', '/')}/> When?", Parts(Plain($"Yes.\n\n{wrote}\n> When?")));
     }
 
+    [Fact]
+    public void What_stands_below_the_marks_of_a_second_older_mail_is_new()
+    {
+        const string first = "On 29 Dec 2026 at 10:00, Jan <jan@example.com> wrote:", second = "On 28 Dec 2026 at 9:00, Ewa <ewa@example.com> wrote:";
+        Assert.Equal($"new: Yes. | quoted: {first}/When?/{second}/> Who? | new: Tomorrow.", Parts(Plain($"Yes.\n\n{first}\n\nWhen?\n\n{second}\n> Who?\n\nTomorrow.")));
+        Assert.Equal($"new: Yes. | quoted: {first}/When?/{second}/Who? | new: Tomorrow.", Parts(Page($"<p>Yes.</p><p>{first.Replace("<", "&lt;")}</p><p>When?</p><p>{second.Replace("<", "&lt;")}</p><blockquote type=cite>Who?</blockquote><p>Tomorrow.</p>")));
+    }
+
     [Theory]
     [InlineData("Sent from my iPhone")]
     [InlineData("Sent from my iPhone 15 Pro")]
-    [InlineData("Sent from my Verizon Wireless 4G LTE smartphone")]
+    [InlineData("Sent from my BlackBerry 10 smartphone on the Verizon Wireless 4G LTE network.")]
     [InlineData("Sent from Mail for Windows 10")]
     [InlineData("Sent from Yahoo Mail on Android")]
     [InlineData("Sent with Proton Mail secure email.")]
@@ -312,7 +320,7 @@ public class MailPartsTests
     public static TheoryData<string> Hostile =>
     [
         "marks", "marks and answers", "deep marks", "attributions", "attributions without marks", "folded attributions", "labels", "heads", "heads of one mail", "separators", "rules", "dashes", "devices", "one paragraph", "addresses", "gaps",
-        "boxes", "boxes in boxes", "boxes side by side", "signatures", "signatures in tables", "captions", "names of classes", "bold marks", "set in",
+        "boxes", "boxes in boxes", "boxes side by side", "signatures", "signatures in tables", "captions", "names of classes", "bold marks", "set in", "many wrote and one mark", "telephones", "names",
     ];
 
     [Theory, MemberData(nameof(Hostile))]
@@ -344,11 +352,14 @@ public class MailPartsTests
             "signatures in tables" => Times("<table><tr><td>", 400) + Times("<div class=gmail_signature>y</div>", 100_000) + Times("</table>", 400),
             "captions" => Times("<table><caption>a</caption><tr><td><div class=gmail_signature>x</div>", 200) + Times("<div class=gmail_signature>y</div>", 100_000) + Times("</table>", 200),
             "names of classes" => $"<div class=\"{Times("x_", 2_000_000)}\">x<div class=\"{Times("gmail ", 1_000_000)}\">y",
+            "many wrote and one mark" => Times("On 29 Dec 2026 at 10:00, Jan wrote:\nx\n", 200_000) + "> y\nz\n",
+            "telephones" => Times("Sent from my iPhone 5 on the new Samsung Galaxy app for Windows\n\n", 300_000),
+            "names" => Times("--\nx xx jan\n", 300_000),
             "bold marks" => Times("&gt; <b>x</b><br>y<br>", 200_000),
             _ => "On 29 Dec 2026 at 10:00, Jan wrote:" + Times("<blockquote>x</blockquote>y", 200_000),
         };
         var clock = Stopwatch.StartNew();
-        var result = Document.Read(Encoding.ASCII.GetBytes($"Subject: Re: x\nContent-Type: text/{(mail.Contains("</") || mail.Contains("<blockquote") || mail.Contains("<div") ? "html" : "plain")}\n\n{mail}"), Named);
+        var result = Document.Read(Encoding.ASCII.GetBytes($"Subject: Re: x\nFrom: {Times("xxx ", 50)}\nContent-Type: text/{(mail.Contains("</") || mail.Contains("<blockquote") || mail.Contains("<div") ? "html" : "plain")}\n\n{mail}"), Named);
         var read = clock.ElapsedMilliseconds;
         if (result is ReadResult.Done { Document: var document }) document.ToMarkdown(new() { MailMarkers = true });
         TestContext.Current.SendDiagnosticMessage($"{name}: {read} ms, with Markdown {clock.ElapsedMilliseconds} ms, {(result is ReadResult.Done done ? done.Document.Blocks.Count + " blocks" : result)}");
