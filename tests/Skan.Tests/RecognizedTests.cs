@@ -179,6 +179,9 @@ public class RecognizedTests(ITestOutputHelper log)
         Assert.Equal(document.Pages.Select(p => (p.IsRecognized, p.NeedsOcr, p.ScannedParts.Count)), back.Pages.Select(p => (p.IsRecognized, p.NeedsOcr, p.ScannedParts.Count)));
         Assert.Single(back.Pages[1].ScannedParts);
         Assert.Equal(document.Pages[1].Words.Select(w => (w.Text, w.Confidence)), back.Pages[1].Words.Select(w => (w.Text, w.Confidence)));
+        Assert.Equal(document.Pages[1].Words.Select(w => w.IsRecognized), back.Pages[1].Words.Select(w => w.IsRecognized));
+        Assert.Equal(Mixed().Pages[1].Words, document.Pages[1].Words.Where(w => !w.IsRecognized)); // those of the stamps
+        Assert.All(back.Pages[0].Words, w => Assert.False(w.IsRecognized));
         Assert.Contains(back.Pages[1].Words, w => w.Confidence == 0.8123);
     }
 

@@ -55,15 +55,7 @@ internal sealed class RecognizedWords(ReadContext context)
         sheet.Frame = new(turn);
         var boxes = words.Select(w => sheet.Frame.In(w.Bounds)).ToArray();
         var angles = new short[boxes.Length];
-        // Words that run up or down beside level text, as a stamp at the edge does. Which of the two it is cannot be told from one box, but from the order in which they came; mostly it is upwards.
-        var down = 0;
-        for (var i = 1; i < boxes.Length; i++) if (Follows(boxes[i - 1], boxes[i])) down += Math.Sign(boxes[i].Top - boxes[i - 1].Top);
-        for (var i = 0; i < boxes.Length; i++)
-            if (turn == 0 && standing[i] != 0) angles[i] = standing[i];
-            else if (words[i].Text.Length >= 4 && boxes[i].Height > 2 * boxes[i].Width) angles[i] = down > 0 ? (short)90 : (short)270;
-        // Short ones are hardly higher than wide, and are told by those beside them.
-        for (var i = 1; i < boxes.Length; i++) if (angles[i] == 0 && angles[i - 1] != 0 && Follows(boxes[i - 1], boxes[i])) angles[i] = angles[i - 1];
-        for (var i = boxes.Length - 2; i >= 0; i--) if (angles[i] == 0 && angles[i + 1] != 0 && Follows(boxes[i + 1], boxes[i])) angles[i] = angles[i + 1];
+        Stand(words, boxes, standing, turn, angles);
         if (Skew(Runs(boxes, angles, words)) is var skew && Math.Abs(skew) >= LeastTurn)
         {
             double cos = Math.Cos(skew), sin = Math.Sin(skew), x = width / 2, y = height / 2;
@@ -109,9 +101,54 @@ internal sealed class RecognizedWords(ReadContext context)
         }
     }
 
-    /// <summary>Whether two words that are higher than wide stand next to each other on a line that runs up or down.</summary>
-    private static bool Follows(Bounds before, Bounds b) =>
-        b.Height > 1.2 * b.Width && before.Height > 1.2 * before.Width && Math.Min(before.Right, b.Right) - Math.Max(before.Left, b.Left) > 0.7 * Math.Max(before.Width, b.Width) && Math.Max(b.Top - before.Bottom, before.Top - b.Bottom) < 1.5 * before.Width;
+    /// <summary>
+    /// Finds the words that run up or down beside level text, as a stamp at the edge does. Which of the two it is cannot be told from one box, but from the order in which those beside each other came. Each group
+    /// of them speaks only for itself, and one that says nothing runs upwards, as nearly all do.
+    /// </summary>
+    private static void Stand(IReadOnlyList<Word> words, Bounds[] boxes, IReadOnlyList<short> standing, short turn, short[] angles)
+    {
+        for (int from = 0, end; from < boxes.Length; from = end)
+        {
+            for (end = from + 1; end < boxes.Length && (IsOver(boxes[end - 1], boxes[end]) || IsHigh(end - 1) && IsHigh(end) && IsBeside(boxes[end - 1], boxes[end])); end++) { }
+            // Short words are hardly higher than wide, or not at all, and are told by those of their line: when they stand between two, or when they are a little higher.
+            var last = -1;
+            for (var i = from; i < end; i++)
+                if (IsHigh(i))
+                {
+                    for (var k = last < 0 ? i : last + 1; k <= i; k++) angles[k] = 270;
+                    last = i;
+                }
+            if (last < 0) continue;
+            for (var i = from + 1; i < end; i++) if (angles[i] == 0 && angles[i - 1] != 0 && IsHigher(boxes[i])) angles[i] = 270;
+            for (var i = end - 2; i >= from; i--) if (angles[i] == 0 && angles[i + 1] != 0 && IsHigher(boxes[i])) angles[i] = 270;
+            var way = new Way();
+            for (var i = from + 1; i < end; i++) if (angles[i - 1] != 0 && angles[i] != 0) way.Add(boxes[i - 1], boxes[i]);
+            for (var i = from; i < end; i++) if (angles[i] != 0) angles[i] = turn == 0 && standing[i] != 0 ? standing[i] : way.Angle;
+        }
+
+        bool IsHigh(int i) => turn == 0 && standing[i] != 0 || words[i].Text.Length >= 4 && boxes[i].Height > 2 * boxes[i].Width;
+        static bool IsHigher(Bounds b) => b.Height > 1.2 * b.Width;
+    }
+
+    /// <summary>Whether two boxes stand one over the other, as the words of a line that runs up or down.</summary>
+    private static bool IsOver(Bounds a, Bounds b) =>
+        Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left) > 0.7 * Math.Max(a.Width, b.Width) && Math.Max(b.Top - a.Bottom, a.Top - b.Bottom) < 1.5 * a.Width;
+
+    /// <summary>Whether two boxes stand beside each other, as lines that run up or down.</summary>
+    private static bool IsBeside(Bounds a, Bounds b) => Math.Abs(b.Left - a.Left) is var step && step > 0.5 * b.Width && step < 4 * b.Width && b.Top < a.Bottom && b.Bottom > a.Top;
+
+    /// <summary>Which way a group of words or lines runs that are higher than wide: the words of a line follow each other upwards or downwards, and lines that run downwards from right to left.</summary>
+    private struct Way
+    {
+        private int _words, _lines;
+
+        public void Add(Bounds a, Bounds b)
+        {
+            if (IsOver(a, b)) _words += Math.Sign(b.Top - a.Top); else _lines -= Math.Sign(b.Left - a.Left);
+        }
+
+        public readonly short Angle => _words > 0 || _words == 0 && _lines > 0 ? (short)90 : (short)270;
+    }
 
     /// <summary>How far the page is turned for reading, when most of its words are higher than wide. The order in which they came says whether they run down or up.</summary>
     private static short Turn(IReadOnlyList<Word> words)
@@ -395,17 +432,24 @@ internal sealed class RecognizedWords(ReadContext context)
     {
         var output = new List<(Word, short)>(Math.Min(page.Words.Count, 1 << 16));
         lost = false;
-        // Lines that run downwards follow each other from right to left, and those that run upwards from left to right. A stamp that is alone runs upwards, as nearly all do.
-        var right = 0;
+        // Lines beside each other say together which way they run. Those of one word are asked too, though there is nothing to cut in them.
+        var angles = new List<short>(); // of the lines that are cut
+        var way = new Way();
         Bounds? before = null;
+        var open = 0;
         foreach (var word in page.Words)
         {
             context.Work();
-            if (word.Text is not { } line || Box(word) is not { } b || !IsStanding(line, b)) continue;
-            // Two stamps at the two edges of a page say nothing of each other.
-            if (before is { } last && Math.Abs(b.Left - last.Left) < 4 * b.Width && b.Top < last.Bottom && b.Bottom > last.Top) right += Math.Sign(b.Left - last.Left);
+            if (word.Text is not { } line || Box(word) is not { } b) continue;
+            var isCut = IsStanding(line, b);
+            if (!isCut && !(line.Length >= 4 && b.Height > 2 * b.Width)) continue;
+            if (before is { } last)
+                if (IsOver(last, b) || IsBeside(last, b)) way.Add(last, b); else Close();
+            if (isCut) open++;
             before = b;
         }
+        Close();
+        var next = 0;
         foreach (var word in page.Words)
         {
             context.Work(2);
@@ -418,7 +462,7 @@ internal sealed class RecognizedWords(ReadContext context)
                 lost = true;
                 continue;
             }
-            var isStanding = IsStanding(text, b);
+            var angle = IsStanding(text, b) ? angles[next++] : (short)0;
             text = Whole(text);
             for (int from = 0, end; from < text.Length; from = end + 1)
             {
@@ -427,13 +471,19 @@ internal sealed class RecognizedWords(ReadContext context)
                 context.Work();
                 double start = (double)from / text.Length, stop = (double)end / text.Length;
                 var part = end - from == text.Length ? b
-                    : !isStanding ? b with { Left = b.Left + b.Width * start, Right = b.Left + b.Width * stop }
-                    : right < 0 ? b with { Top = b.Top + b.Height * start, Bottom = b.Top + b.Height * stop }
+                    : angle == 0 ? b with { Left = b.Left + b.Width * start, Right = b.Left + b.Width * stop }
+                    : angle == 90 ? b with { Top = b.Top + b.Height * start, Bottom = b.Top + b.Height * stop }
                     : b with { Top = b.Bottom - b.Height * stop, Bottom = b.Bottom - b.Height * start };
-                output.Add((word with { Text = text[from..end], Bounds = part }, !isStanding ? (short)0 : right < 0 ? (short)90 : (short)270));
+                output.Add((word with { Text = text[from..end], Bounds = part, IsRecognized = true }, angle));
             }
         }
         return output;
+
+        void Close()
+        {
+            for (; open > 0; open--) angles.Add(way.Angle);
+            way = new();
+        }
 
         Bounds? Box(Word word) => Place(word.Bounds, x, y) is { } b && b.Width + b.Height >= 0.2 ? b with { Right = Math.Max(b.Right, b.Left + 0.5), Bottom = Math.Max(b.Bottom, b.Top + 0.5) } : null;
     }

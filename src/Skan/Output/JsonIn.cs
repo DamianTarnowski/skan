@@ -343,13 +343,19 @@ internal ref struct JsonIn
                         Start(JsonTokenType.StartArray);
                         Next();
                         var text = Text();
-                        var place = Sides();
-                        if (!Item()) words.Add(new(text, place));
-                        else
+                        var word = new Word(text, Sides());
+                        var isMore = Item();
+                        if (isMore && _from.TokenType == JsonTokenType.Number)
                         {
-                            words.Add(new(text, place) { Confidence = Confidence() });
+                            word = word with { Confidence = Confidence() };
+                            isMore = Item();
+                        }
+                        if (isMore)
+                        {
+                            word = word with { IsRecognized = Yes() };
                             if (Item()) throw Unexpected();
                         }
+                        words.Add(word);
                     }
                     page = page with { Words = words };
                     break;
