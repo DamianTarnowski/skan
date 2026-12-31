@@ -66,13 +66,17 @@ internal sealed class NumberFormat
         _ => "General",
     };
 
-    /// <summary>A number without a format, up to 15 digits, which is as many as Excel keeps.</summary>
+    /// <summary>A number without a format, in at most eleven signs, as a cell that is wide enough shows it.</summary>
     public static string General(double value)
     {
-        if (value == Math.Floor(value) && Math.Abs(value) < 1e15) return ((long)value).ToString(CultureInfo.InvariantCulture);
         var size = Math.Abs(value);
-        if (size is >= 1e-9 and < 1e-4) return Digits15(value).ToString("0.####################", CultureInfo.InvariantCulture);
-        return value.ToString("G15", CultureInfo.InvariantCulture);
+        if (value == Math.Floor(value) && size < 1e11) return ((long)value).ToString(CultureInfo.InvariantCulture);
+        if (size is < 1e-9 or >= 1e11) return value.ToString("0.#####E+00", CultureInfo.InvariantCulture);
+        var number = Digits15(value);
+        // The digits before the point take their place away from those after it.
+        var before = size < 10 ? 1 : (int)Math.Floor(Math.Log10(size)) + 1;
+        var text = decimal.Round(number, Math.Max(0, 10 - before), MidpointRounding.AwayFromZero).ToString("0.##########", CultureInfo.InvariantCulture);
+        return size >= 1e-4 || text.Length < 11 && decimal.Parse(text, CultureInfo.InvariantCulture) == number ? text : value.ToString("0.#####E+00", CultureInfo.InvariantCulture);
     }
 
     private static Section Read(string code, int start, out int end)
@@ -141,10 +145,9 @@ internal sealed class NumberFormat
             if (inside[0] == '$')
             {
                 var dash = inside.IndexOf('-');
-                // The two codes of the system: its long date and its time.
-                if (inside.EndsWith("-F800", StringComparison.OrdinalIgnoreCase)) { tokens.AddRange([new(Kind.Year, "yyyy"), new(Kind.Literal, "-"), new(Kind.Month, "mm"), new(Kind.Literal, "-"), new(Kind.Day, "dd")]); i = code.Length; }
-                else if (inside.EndsWith("-F400", StringComparison.OrdinalIgnoreCase)) { tokens.AddRange([new(Kind.Hour, "h"), new(Kind.Literal, ":"), new(Kind.Minute, "mm"), new(Kind.Literal, ":"), new(Kind.Second, "ss")]); i = code.Length; }
-                else Literal(dash < 0 ? inside[1..] : inside[1..dash]);
+                // The two codes of the system, its long date and its time, are followed by a format to use when the system has none.
+                if (inside.EndsWith("-F800", StringComparison.OrdinalIgnoreCase) || inside.EndsWith("-F400", StringComparison.OrdinalIgnoreCase)) return;
+                Literal(dash < 0 ? inside[1..] : inside[1..dash]);
             }
             else if (inside[0] is '<' or '>' or '=')
             {
@@ -371,6 +374,9 @@ internal sealed class NumberFormat
             if (Math.Abs(value) >= 1e9) return null;
         }
         else if (value < 0) return null;
+        // Time is rounded to the smallest part that is shown, but minutes and hours never up.
+        var step = tokens.Find(t => t.Kind == Kind.Fraction).Text is { } part ? Math.Pow(10, 3 - Math.Min(part.Length, 3)) : 1000;
+        value = Math.CopySign(Math.Round(Math.Abs(value) * 86_400_000 / step, MidpointRounding.AwayFromZero) * step / 86_400_000, value);
         if (Moment(Math.Abs(value), since1904) is not { } date) return null;
         var total = Math.Round(Math.Abs(value) * 86_400_000) / 1000;
         var half = tokens.Exists(t => t.Kind == Kind.HalfDay);

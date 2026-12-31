@@ -139,7 +139,7 @@ internal sealed class XlsxReader
     {
         var text = new TextBuilder();
         for (var at = xml.Enter(); xml.Next(at);)
-            if (xml.Name == "t") xml.CopyText(text.Text, count);
+            if (xml.Name == "t") Copy();
             else if (xml.Name == "r")
             {
                 var style = TextStyle.None;
@@ -148,11 +148,34 @@ internal sealed class XlsxReader
                     else if (xml.Name == "t")
                     {
                         var from = text.Length;
-                        xml.CopyText(text.Text, count);
+                        Copy();
                         text.Mark(from, style);
                     }
             }
         return text.Take();
+
+        void Copy()
+        {
+            var from = text.Length;
+            xml.CopyText(text.Text, count);
+            for (var i = from; i + 7 <= text.Length; i++) if (text.Text[i] == '_' && text.Text[i + 1] == 'x') Escaped(text.Text, i);
+        }
+    }
+
+    /// <summary>A sign that XML cannot hold is written as _x000D_, its number between two lines.</summary>
+    private static void Escaped(StringBuilder text, int at)
+    {
+        if (text[at + 6] != '_' || !int.TryParse(text.ToString(at + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code)) return;
+        if (code is < 32 and not ('\t' or '\n') or >= 0xD800 and < 0xE000) code = ' ';
+        text[at] = (char)code;
+        text.Remove(at + 1, 6);
+    }
+
+    private static string Unescaped(string text)
+    {
+        var signs = new StringBuilder(text);
+        for (var i = 0; i + 7 <= signs.Length; i++) if (signs[i] == '_' && signs[i + 1] == 'x') Escaped(signs, i);
+        return signs.ToString();
     }
 
     /// <summary>The letters of a column, counted from 1.</summary>
@@ -306,7 +329,10 @@ internal sealed class XlsxReader
                                 if (int.TryParse(written, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var shared) && shared >= 0 && shared < strings.Count) (text, spans) = strings[shared];
                                 else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                                 break;
-                            case "str" or "inlineStr" or "e": text = written.ToString(); break;
+                            case "str" or "inlineStr" or "e":
+                                text = written.ToString();
+                                if (text.Contains("_x", StringComparison.Ordinal)) text = Unescaped(text);
+                                break;
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
                             case "d" when NumberFormat.OfIso(written.ToString()) is { } date: value = date; break;
                             default:
@@ -347,6 +373,8 @@ internal sealed class XlsxReader
             if (!written.IsEmpty)
             {
                 formula = "=" + written.ToString();
+                // Functions newer than the format are written with a mark that Excel does not show.
+                if (formula.Contains("_xl", StringComparison.Ordinal)) formula = formula.Replace("_xlfn.", "").Replace("_xlws.", "").Replace("_xlpm.", "");
                 _context.Characters(formula.Length);
                 if (type == "shared" && group is not null) _shared.TryAdd(group, (formula, row, column));
             }
