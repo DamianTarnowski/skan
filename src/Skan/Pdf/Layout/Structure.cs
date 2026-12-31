@@ -158,7 +158,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             levels[level].All++;
             tagged += text.Length;
             if (size <= 1.05 * _body && !isBold) levels[level].Plain++;
-            if (text.Length > 200 || text[^1] is ',' or ';' or ':' || text[^1] == '.' && text.Length > 60 && size < 1.3 * _body || char.IsLower(text[0]) && text.Length > 40) levels[level].Bad++;
+            if (text.Length > 200 || text[^1] is ',' or ';' || text[^1] is '.' or ':' && text.Length > 60 && size < 1.3 * _body || char.IsLower(text[0]) && text.Length > 40) levels[level].Bad++;
         }
         foreach (var page in pages)
             foreach (var region in page.Regions)
@@ -184,7 +184,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             }
         var isAllBad = tagged > 0.4 * all && all > 1_000;
         // A few that cannot be headings are enough when most of the others look like the text around them.
-        bool IsBad((int All, int Bad, int Plain) level) => isAllBad || level.Bad * 4 > level.All || level.Bad >= 2 && level.Bad * 10 > level.All && level.Plain * 2 > level.All;
+        bool IsBad((int All, int Bad, int Plain) level) => isAllBad || level.Bad * 4 > level.All && (level.Bad >= 2 || level.All == 1) || level.Bad >= 2 && level.Bad * 10 > level.All && level.Plain * 2 > level.All;
         foreach (var page in pages)
         {
             context.Work(page.Tags.Count / 4 + 1);
