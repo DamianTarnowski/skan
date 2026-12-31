@@ -88,7 +88,7 @@ internal sealed class Embedded(Package package, ReadContext context)
     private static void Words(XmlPart xml, StringBuilder to)
     {
         for (var at = xml.Enter(); xml.Next(at);)
-            if (xml.Name is "t") xml.CopyText(to);
+            if (xml.Name is "t" or "v") xml.CopyText(to); // a title taken from a cell has its text as a value
             else if (xml.Name is "br") to.Append(' ');
             else
             {

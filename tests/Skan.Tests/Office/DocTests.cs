@@ -194,4 +194,58 @@ public class DocTests
         var result = Document.Read(Doc(text, more: (33, pieces)), limits: new() { MaxWork = 10_000_000 });
         Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(result).Reason);
     }
+
+    private const int Word = 1536; // where the stream with the text begins in a file of Doc
+
+    [Fact]
+    public void A_picture_at_the_end_of_all_numbers_is_no_picture() =>
+        Assert.Equal("x", ((Paragraph)Assert.Single(Read(Doc("x\u0001\r", [new(1), new(2, 0x55, 0x08, 1, 0x03, 0x6A, 0xFF, 0xFF, 0xFF, 0x7F), new(3)])).Blocks)).Text);
+
+    [Fact]
+    public void A_picture_that_ends_before_its_name_is_left_empty()
+    {
+        const string text = "\b\r\0\uF007\0\0aa\r";
+        byte[] shape = [0x0F, 0, 0x04, 0xF0, 30, 0, 0, 0, 0x02, 0, 0x0A, 0xF0, 8, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0x13, 0, 0x0B, 0xF0, 6, 0, 0, 0, 0x04, 0x41, 1, 0, 0, 0];
+        byte[] entry = [0, 0, 0x07, 0xF0, 36, 0, 0, 0, .. new byte[20], .. I32(9), .. new byte[4], .. I32(1024 + 4), .. new byte[4]];
+        var file = Doc(text, [new(1, 0x55, 0x08, 1), new(text.Length)], more: [(40, [.. I32(0), .. I32(text.Length), .. I32(7), .. new byte[22]]), (50, [.. shape, .. entry])]);
+        var document = Assert.IsType<ReadResult.Done>(Document.Read(file, new() { PictureData = true })).Document;
+        Assert.True(Assert.IsType<Picture>(document.Blocks[0]).Data.IsEmpty);
+    }
+
+    [Fact]
+    public void Properties_that_would_lie_after_the_file_are_none()
+    {
+        var file = Doc("x\r");
+        file[Word + 17 * 512 + 8] = 255;
+        Assert.Equal("x", ((Paragraph)Assert.Single(Read(file).Blocks)).Text);
+    }
+
+    [Fact]
+    public void Fields_without_an_end_are_paid_for() =>
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Doc(new string('\u0013', 20_000)), limits: new() { MaxUnpackedBytes = 2_000_000 })).Reason);
+
+    [Fact]
+    public void Text_in_a_box_is_given_once()
+    {
+        const string text = "\bbody\rboxed\r";
+        var file = Doc(text, [new(1, 0x55, 0x08, 1), new(text.Length)], more: [(40, [.. I32(0), .. I32(6), .. I32(7), .. new byte[22]]), (56, [.. I32(0), .. I32(6), .. new byte[14], .. I32(7), .. new byte[4]])]);
+        I32(6).CopyTo(file, Word + 64 + 3 * 4);
+        I32(6).CopyTo(file, Word + 64 + 9 * 4);
+        Assert.Equal(["body", "boxed"], Read(file).Blocks.Select(b => ((Paragraph)b).Text));
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(1, 2)]
+    public void Merged_cells_keep_the_text_of_the_first(byte first, byte next)
+    {
+        byte[] cell = [0, 0, 0x16, 0x24, 1], end = [0, 0, 0x16, 0x24, 1, 0x17, 0x24, 1, 0x08, 0xD6, 70, 0, 3, 0, 0, 100, 0, 200, 0, 44, 1, .. new byte[20], first, .. new byte[19], next, .. new byte[19]];
+        var document = Read(Doc("a\ab\ac\a\a\r", null, [new(6, cell), new(7, end), new(8, 0, 0)]));
+        Assert.Equal(["a", "b"], Assert.IsType<Table>(Assert.Single(document.Blocks)).Cells.Select(c => c.Text));
+        Assert.Equal("c", Assert.Single(document.Hidden).Text); // Word does not show it
+    }
+
+    [Fact]
+    public void What_a_paragraph_is_stands_at_its_end() =>
+        Assert.IsType<Heading>(Assert.Single(Read(Doc("Title\r", null, [new(5, 0, 0), new(6, 1, 0)])).Blocks));
 }

@@ -112,6 +112,7 @@ internal sealed class DocFile
         if (part.Length < 4) return ([], []);
         var count = (part.Length - 4) / (4 + size);
         _context.Work(count);
+        _context.Held(part.Length);
         var places = new int[count + 1];
         for (var i = 0; i <= count; i++) places[i] = I32(part, i * 4);
         return (places, part[(places.Length * 4)..].ToArray());
@@ -192,7 +193,7 @@ internal sealed class DocFile
                     style = U16(page, at);
                     (at, length) = (at + 2, Math.Max(0, length - 2));
                 }
-                runs.Add(new(from, to, (int)start + at, at + length < PageSize ? length : 0, style));
+                runs.Add(at + length < PageSize ? new(from, to, (int)start + at, length, style) : new(from, to, 0, 0, style));
             }
         }
         if (!sorted) runs.Sort((a, b) => a.From.CompareTo(b.From));

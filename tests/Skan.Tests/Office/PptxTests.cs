@@ -190,4 +190,12 @@ public class PptxTests
         var file = Pptx([Shape($"<a:p><m:oMath><m:d><m:dPr><m:sepChr m:val=\"{new string('x', 100_000)}\"/></m:dPr>{string.Concat(Enumerable.Repeat("<m:e/>", 100_000))}</m:d></m:oMath></a:p>")]);
         Assert.Equal("()", ((Paragraph)Assert.Single(Read(file).Blocks)).Text);
     }
+
+    [Fact]
+    public void A_title_of_a_chart_may_come_from_a_cell()
+    {
+        var file = Pptx(["<p:graphicFrame><a:graphic><a:graphicData><c:chart r:id=\"c\"/></a:graphicData></a:graphic></p:graphicFrame>"], ("ppt/slides/_rels/slide1.xml.rels", Relations("c chart ../charts/chart1.xml")),
+            ("ppt/charts/chart1.xml", Element("c:chartSpace", "<c:chart><c:title><c:tx><c:strRef><c:f>Sheet1!$A$1</c:f><c:strCache><c:pt idx=\"0\"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title></c:chart>")));
+        Assert.Equal("Sales", ((Paragraph)Assert.Single(Read(file).Blocks)).Text);
+    }
 }

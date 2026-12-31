@@ -42,7 +42,7 @@ internal sealed class DocDrawings
     public Picture? Inline(int place, BlockRole role)
     {
         var data = _file.Data;
-        if (place < 0 || place + 68 > data.Length) return null;
+        if (place < 0 || place > data.Length - 68) return null;
         data = data[place..];
         int length = DocFile.I32(data, 0), start = DocFile.U16(data, 4);
         if (length < start || length > data.Length) return null;
@@ -122,7 +122,7 @@ internal sealed class DocDrawings
             var body = record.Slice(8, length);
             if (type == Entry)
             {
-                if (body.Length <= 36 + body[33]) return null;
+                if (body.Length <= 36 || body.Length <= 36 + body[33]) return null;
                 record = body[(36 + body[33])..];
                 continue;
             }

@@ -142,4 +142,17 @@ public class MailEdgeTests
         Assert.Contains("__PROPERTIES_VERSION1.0", Encoding.Unicode.GetString(file));
         Assert.Equal("text\n", Strict.Read(file).ToMarkdown());
     }
+
+    [Fact]
+    public void A_small_file_that_runs_in_a_circle_is_mentioned()
+    {
+        var file = Build(new Folder().Text(0x1000, new string('a', 32) + new string('b', 32) + new string('c', 32) + new string('d', 32)).Close(32));
+        // The table of small files: four pieces in a row and their end. The first is made to follow itself.
+        for (var at = 512; at + 16 <= file.Length; at += 4)
+            if (BitConverter.ToUInt32(file, at) is var next and < 100 && BitConverter.ToUInt32(file, at + 4) == next + 1 && BitConverter.ToUInt32(file, at + 8) == next + 2 && BitConverter.ToUInt32(file, at + 12) == 0xFFFFFFFE)
+                BitConverter.GetBytes(next - 1).CopyTo(file, at);
+        var mail = Strict.Read(file);
+        Assert.Equal(new string('a', 32) + "\n", mail.ToMarkdown());
+        Assert.Contains(mail.Warnings, w => w.Kind == WarningKind.Damaged);
+    }
 }
