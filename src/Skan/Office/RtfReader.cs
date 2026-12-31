@@ -42,6 +42,8 @@ internal sealed partial class RtfReader
         /// <summary>A box of a form: how it is, and how it was at first. 25 is for one nobody touched.</summary>
         public int Now { get; set; } = 25;
         public int First { get; set; }
+        /// <summary>Whether the text came from the field itself, so that its result would only repeat it.</summary>
+        public bool Said { get; set; }
         public Kind Kind { get; init; }
         public StringBuilder? Value { get; init; }
     }

@@ -152,6 +152,7 @@ internal sealed partial class RtfReader
                 _group.Kind = Kind.Silent;
                 break;
             case "fldinst": if (_group.Field is not null) Value(Then.Code); else Skip(); break;
+            case "fldrslt" when _group.Field is { Said: true }: Skip(); break;
             case "fldrslt": if (_group.Field is { } field) (_group.Kind, _group.Value, _group.Link) = (field.Kind, field.Value, field.Link); break;
             case "ffres": if (_group.Field is not null) _group.Field.Now = number ?? 0; break;
             case "ffdefres": if (_group.Field is not null) _group.Field.First = number ?? 0; break;
@@ -312,6 +313,9 @@ internal sealed partial class RtfReader
                 if (text.Length <= LongestCode) field.Link = Links.OfField(text) ?? field.Link;
                 if (trimmed.StartsWith("FORMCHECKBOX", StringComparison.OrdinalIgnoreCase) && field.Kind == Kind.Text)
                     _group.Story.Put((field.Now == 25 ? field.First : field.Now) == 1 ? "☒" : "☐", _group.Look, null, _group.Paragraph);
+                if (trimmed.StartsWith("SYMBOL ", StringComparison.OrdinalIgnoreCase) && text.Length <= LongestCode && field.Kind == Kind.Text && !_group.Deleted)
+                    if (Inserted(trimmed) is { } sign) { field.Said = true; _group.Story.Put(sign, _group.Look, _group.Link, _group.Paragraph); }
+                    else _context.Warn(WarningKind.UnreadableText, "Signs of a font that has no letters are missing from the text.");
                 break;
             case Then.Note:
                 closed.Story.Finish(closed.Paragraph);
@@ -332,6 +336,19 @@ internal sealed partial class RtfReader
             case Then.Object: EndObject(closed.Drawn!); break;
             default: EndEquation(closed, trimmed); break;
         }
+    }
+
+    /// <summary>A sign that somebody inserted, which Word writes as a field without a result: <c>SYMBOL 183 \f "Symbol" \s 10</c>.</summary>
+    private string? Inserted(string code)
+    {
+        var words = code.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var isHex = words[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        if (!int.TryParse(isHex ? words[1].AsSpan(2) : words[1], isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number <= ' ') return null;
+        var font = code.IndexOf("\\f", StringComparison.Ordinal) is >= 0 and var at ? code[(at + 2)..].TrimStart() : "";
+        font = font.StartsWith('"') ? font[1..].Split('"')[0] : font.Split(' ')[0];
+        if (number < 256 && (font.Contains("Symbol", StringComparison.OrdinalIgnoreCase) || font.Contains("dings", StringComparison.OrdinalIgnoreCase))) return SignOf(number, font);
+        if (number > 255 || words.Contains("\\u")) return number < 0xFFFE && !char.IsSurrogate((char)number) ? ((char)number).ToString() : null;
+        return Charsets.Page(1252)!.GetString([(byte)number]);
     }
 
     // By the clock of the author; the file does not say where that was.

@@ -36,7 +36,7 @@ internal static class Formats
         return (DocumentFormat.Text, null);
     }
 
-    /// <summary>What to do with a document that Office 2003 wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>
+    /// <summary>What to do with a document that Office 2003 or LibreOffice wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>
     private static string? OldXml(ReadOnlySpan<char> start)
     {
         const string word = "Word documents saved as XML are not read; save it as .docx.", excel = "Workbooks saved as XML are not read; save it as .xlsx.";
@@ -55,6 +55,7 @@ internal static class Formats
         if (!start.StartsWith('<')) return null;
         var root = start.IndexOf('>') is >= 0 and var close ? start[..close] : start;
         if (root.StartsWith("<w:wordDocument") && root.Contains("http://schemas.microsoft.com/office/word/2003/wordml", StringComparison.Ordinal)) return word;
+        if (root.StartsWith("<office:document") && root.Contains("urn:oasis:names:tc:opendocument:xmlns:office:1.0", StringComparison.Ordinal)) return "OpenDocument files saved as XML are not read; save it as .odt, .ods or .odp.";
         return (root.StartsWith("<Workbook") || root.StartsWith("<ss:Workbook")) && root.Contains("urn:schemas-microsoft-com:office:spreadsheet", StringComparison.Ordinal) ? excel : null;
     }
 

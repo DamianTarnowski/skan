@@ -349,7 +349,7 @@ internal sealed class HtmlStyleSheet
         if (!_find.TryGetValue(selector, out var rules)) return;
         foreach (var rule in rules)
         {
-            context.Work(1 + rule.Length / 16);
+            context.Work(8 + rule.Length / 2); // a declaration takes longer to understand than its letters to read
             box.Read(rule, ref look, parentSize, important);
         }
     }
