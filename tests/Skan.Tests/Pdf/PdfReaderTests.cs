@@ -339,6 +339,38 @@ public class PdfReaderTests
         Assert.Equal([0x89, 0x50, 0x4E, 0x47], picture.Data.Span[..4].ToArray());
     }
 
+    [Theory]
+    [InlineData("fax")]
+    [InlineData("fax with black as 1")]
+    [InlineData("fax cut off")]
+    [InlineData("jbig2")]
+    [InlineData("jbig2 with globals")]
+    public void Scans_in_black_and_white_become_png(string kind)
+    {
+        var drawing = Drawing.Make(200, 80, 5);
+        var fax = FaxWriter.Group4(drawing);
+        var document = Strict.Read(With(b =>
+        {
+            var globals = b.Stream("", new Jbig2Writer().Page(200, 80).ToArray());
+            var region = new Jbig2Writer().Segment(1, 38, Jbig2Writer.Direct(drawing)).ToArray();
+            const string head = "/Type/XObject/Subtype/Image/Width 200/Height 80/BitsPerComponent 1/ColorSpace/DeviceGray";
+            var picture = kind switch
+            {
+                "fax" => b.Stream(head + "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 200>>", fax),
+                "fax with black as 1" => b.Stream(head + "/Decode[1 0]/Filter[/CCITTFaxDecode]/DecodeParms[<</K -1/Columns 200/BlackIs1 true>>]", fax),
+                "fax cut off" => b.Stream(head + "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 200>>", fax[..(fax.Length / 2)]),
+                "jbig2" => b.Stream(head + "/Filter/JBIG2Decode", [.. new Jbig2Writer().Page(200, 80).ToArray(), .. region]),
+                _ => b.Stream(head + $"/Filter/JBIG2Decode/DecodeParms<</JBIG2Globals {globals} 0 R>>", region),
+            };
+            b.PageResources = $"/XObject<</Im {picture} 0 R>>";
+            b.Page("q 595 0 0 238 0 0 cm /Im Do Q");
+        }), new() { PictureData = true });
+        var pixels = PngPixels.Read(Assert.Single(document.Blocks.OfType<Picture>()).Data.ToArray());
+        var right = Enumerable.Range(0, 80 * 200).Count(i => pixels[3 * i] == (drawing[i % 200, i / 200] ? 0 : 255));
+        if (kind != "fax cut off") Assert.Equal(80 * 200, right);
+        else Assert.InRange(right, 80 * 200 * 3 / 4, 80 * 200 - 1); // the upper half is right, the rest is white
+    }
+
     [Fact]
     public void Text_recognised_on_a_scan_is_not_hidden()
     {

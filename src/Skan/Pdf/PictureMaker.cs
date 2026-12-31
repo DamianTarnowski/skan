@@ -62,15 +62,18 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
         if (width is < 1 or > LargestSide || height is < 1 or > LargestSide) return none;
         (string Filter, Dict? Parameters)? packed = null;
         var data = drawn.Stream is { } stream ? file.Data(stream, out packed) : file.Unpack(drawn.Inline, dict, out packed);
+        var isScan = false; // black and white, one bit for each pixel whatever else the file says
         switch (packed?.Filter)
         {
             case null: break;
             case "DCTDecode" or "DCT": return new("image/jpeg", Counted(data), width, height);
             case "JPXDecode": return new("image/jp2", Counted(data), width, height);
+            case "CCITTFaxDecode" or "CCF" when Fax(data.Span, packed?.Parameters, width, height) is { } fax: (data, isScan) = (fax, true); break;
+            case "JBIG2Decode" when Jbig2.Decode(data.Span, file.Get(packed?.Parameters?["JBIG2Globals"]) is PdfStream shared ? file.Data(shared).Span : default, width, height, context) is { } scan: (data, isScan) = (scan, true); break;
             default: return none;
         }
         var isMask = file.Get(dict["ImageMask"] ?? dict["IM"]) is true;
-        var bits = isMask ? 1 : file.IntOf(dict["BitsPerComponent"] ?? dict["BPC"], 8);
+        var bits = isMask || isScan ? 1 : file.IntOf(dict["BitsPerComponent"] ?? dict["BPC"], 8);
         if (bits is not (1 or 2 or 4 or 8 or 16)) return none;
         var space = isMask ? Colours.Grey : Colours.Of(file, dict["ColorSpace"] ?? dict["CS"], context);
         if (space is null) return none;
@@ -130,6 +133,25 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
             context.Unpacked(bytes.Length);
             return bytes.ToArray();
         }
+    }
+
+    /// <summary>A page as a fax machine sends it. Rows that are missing stay white, the colour of the paper.</summary>
+    private byte[]? Fax(ReadOnlySpan<byte> data, Dict? says, int width, int height)
+    {
+        bool Is(string name, bool otherwise = false) => file.Get(says?[name]) as bool? ?? otherwise;
+        var options = new CcittOptions
+        {
+            K = file.IntOf(says?["K"]), Columns = file.IntOf(says?["Columns"], 1728), Rows = file.IntOf(says?["Rows"], height), DamagedRowsBeforeError = file.IntOf(says?["DamagedRowsBeforeError"]),
+            EndOfLine = Is("EndOfLine"), EncodedByteAlign = Is("EncodedByteAlign"), EndOfBlock = Is("EndOfBlock", true), BlackIs1 = Is("BlackIs1"),
+        };
+        if (CcittFax.Decode(data, options, context) is not { } rows) return null;
+        var size = (width + 7) / 8 * (long)height;
+        if (rows.Length >= size || size > context.LargestPart) return rows;
+        context.Unpacked(size);
+        var whole = new byte[size];
+        rows.CopyTo(whole, 0);
+        if (!options.BlackIs1) whole.AsSpan(rows.Length).Fill(255);
+        return whole;
     }
 
     /// <summary>Several values for each pixel.</summary>
