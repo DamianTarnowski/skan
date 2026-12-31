@@ -4,19 +4,31 @@ using Skan.Reading;
 namespace Skan.Pdf.Layout;
 
 /// <summary>What was found on one page.</summary>
-internal sealed record PageParts(int Number, double Width, double Height, Frame Frame, List<Region> Regions, List<Picture> Pictures);
+internal sealed record PageParts(int Number, double Width, double Height, Frame Frame, List<Region> Regions, List<Picture> Pictures)
+{
+    /// <summary>What the marks in the content say, by the number a word has in <see cref="LayoutWord.Mark"/>.</summary>
+    public List<ContentMark> Marks { get; init; } = [];
+
+    /// <summary>What the structure of the document says about the same marks.</summary>
+    public List<Tag?> Tags { get; init; } = [];
+}
 
 /// <summary>Makes paragraphs, headings and lists out of lines, by comparing them with the rest of the document.</summary>
-internal sealed class Structure(ReadContext context)
+/// <param name="context">What the reading may cost.</param>
+/// <param name="titles">The titles of the outline, as letters and digits only, with their depth.</param>
+/// <param name="isTagged">Whether the file itself says what its headings are.</param>
+internal sealed class Structure(ReadContext context, Dictionary<string, int> titles, bool isTagged)
 {
     private const int LongestHeading = 220;
 
-    private sealed record Draft(List<LayoutLine> Lines, int Page, Frame Frame, BlockRole Role)
+    private sealed record Draft(List<LayoutLine> Lines, int Page, Frame Frame)
     {
+        public BlockRole Role { get; set; }
         public string Text { get; set; } = "";
         public IReadOnlyList<TextSpan> Spans { get; set; } = [];
         public double Size { get; init; }
         public bool IsBold { get; init; }
+        public Tag? Tag { get; init; }
         public int Level { get; set; } // of a heading; 0 for none
         public int Mark { get; set; } // length of the mark of a list item
         public bool IsBullet { get; set; }
@@ -100,9 +112,16 @@ internal sealed class Structure(ReadContext context)
             for (var near = -1; near <= 1; near++) if (seen.TryGetValue((shape, place + near), out var on)) count = Math.Max(count, on.Count);
             var isRepeated = pages.Count >= 3 && count >= Math.Max(3, Math.Min(pages.Count / 4, 8)) && shape.Length > 0;
             var isNumber = IsPageNumber(line.Text) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
-            if (isRepeated || isNumber) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
+            if (isRepeated || isNumber || IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
         }
     }
+
+    /// <summary>Whether the file says that the line is no part of the text, but of the frame of its page.</summary>
+    private static bool IsArtifact(LayoutLine line, PageParts page) => line.Words[0].Mark is >= 0 and var mark && page.Marks[mark].IsArtifact;
+
+    /// <summary>What the file says the line is, when it says the same of its first and its last word.</summary>
+    private static Tag? TagOf(LayoutLine line, PageParts page) =>
+        line.Words[0].Mark is >= 0 and var first && line.Words[^1].Mark is >= 0 and var last && page.Tags[first] is { } a && page.Tags[last] is { } b && a.Kind == b.Kind ? a : null;
 
     /// <summary>The text with every number replaced by one sign, so that "Page 3 of 9" and "Page 4 of 9" are the same.</summary>
     private static string Shape(string text)
@@ -137,7 +156,7 @@ internal sealed class Structure(ReadContext context)
             if (part.Count == 0) return;
             var text = new TextMaker(_words);
             foreach (var line in part) text.Add(line);
-            var draft = new Draft([.. part], page.Number, page.Frame, part[0].Role) { Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsBold), GapBefore = before };
+            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsBold), GapBefore = before, Tag = TagOf(part[0], page) };
             (draft.Text, draft.Spans) = text.Done();
             draft.Mark = Lists.Mark(draft.Text, out var isBullet);
             draft.IsBullet = isBullet;
@@ -147,7 +166,7 @@ internal sealed class Structure(ReadContext context)
         }
         foreach (var line in lines)
         {
-            if (part.Count > 0 && Breaks(part, line, step, left, right)) Flush();
+            if (part.Count > 0 && Breaks(part, line, page, step, left, right)) Flush();
             if (part.Count == 0) before = double.IsNaN(last) ? 100 : (line.Base - last) / Math.Max(1, line.Size);
             part.Add(line);
         }
@@ -155,12 +174,13 @@ internal sealed class Structure(ReadContext context)
         if (output.Count > 0 && output[^1] is Draft end) end.EndsColumn = true;
     }
 
-    private bool Breaks(List<LayoutLine> part, LayoutLine line, double step, double left, double right)
+    private bool Breaks(List<LayoutLine> part, LayoutLine line, PageParts page, double step, double left, double right)
     {
         var p = part[^1];
         var gap = line.Base - p.Base;
         if (gap > step * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
+        if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
         if (Lists.Mark(line.Text, out _) > 0) return true;
         var isShort = p.Right < right - 3 * _body;
         if (line.IsBold != p.IsBold && line.Left - p.Left < 3 * _body && isShort) return true;
@@ -184,12 +204,58 @@ internal sealed class Structure(ReadContext context)
             if (!styles.TryGetValue(key, out var list)) styles[key] = list = [];
             list.Add(draft);
         }
+        // What the file says goes first: its tags, then its outline. The rest is told by size and weight.
+        var known = new List<(double Size, int Level)>();
+        foreach (var draft in drafts)
+        {
+            if (draft.Role != BlockRole.Body || draft.Text.Length > 2 * LongestHeading || draft.Text.Length == 0) continue;
+            if (isTagged && draft.Tag is { Kind: TagKind.Heading } tag) draft.Level = tag.Level > 0 ? tag.Level : 2;
+            else if (titles.Count > 0 && draft.Size >= 0.95 * _body && draft.Lines.Count <= 4 && titles.TryGetValue(PdfCatalogue.Letters(draft.Text), out var depth)) draft.Level = Math.Min(depth, 6);
+            if (draft.Level > 0) known.Add((draft.Size, draft.Level));
+        }
         var level = 0;
         foreach (var style in styles.OrderByDescending(s => s.Key.Size).ThenByDescending(s => s.Key.Bold))
         {
             level++;
-            foreach (var draft in style.Value) draft.Level = Math.Min(level, 6);
+            foreach (var draft in style.Value.Where(d => d.Level == 0))
+            {
+                if (known.Count == 0) draft.Level = Math.Min(level, 6);
+                else if (draft.Size > 1.15 * _body || !isTagged) draft.Level = Math.Clamp(known.Where(k => k.Size <= draft.Size + 0.3).Select(k => k.Level).DefaultIfEmpty(known.Max(k => k.Level) + 1).Min(), 1, 6);
+            }
         }
+        Footnotes(drafts);
+    }
+
+    /// <summary>Small text at the foot of a page that begins with a raised number or a star. The number in the text is a raised one as well.</summary>
+    private void Footnotes(List<Draft> drafts)
+    {
+        var page = -1;
+        var isOpen = true; // going upwards, only notes and the frame of the page have been met so far
+        var above = new List<Draft>(); // lines that go on a note which begins higher up
+        for (var i = drafts.Count - 1; i >= 0; i--)
+        {
+            context.Work();
+            var draft = drafts[i];
+            if (draft.Page != page) (page, isOpen) = (draft.Page, true);
+            if (draft.Lines[0].Angle != 0 || !isOpen) { above.Clear(); continue; }
+            if (draft.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
+            var isNote = draft.Tag?.Kind == TagKind.Note || draft.Size < 0.95 * _body && StartsAsNote(draft);
+            if (draft.Level > 0 || draft.Role != BlockRole.Body || !isNote && draft.Size > 0.95 * _body) { isOpen = false; above.Clear(); continue; }
+            if (!isNote) { above.Add(draft); continue; }
+            draft.Role = BlockRole.Footnote;
+            foreach (var rest in above) if (rest.Page == page) rest.Role = BlockRole.Footnote;
+            above.Clear();
+        }
+    }
+
+    private static bool StartsAsNote(Draft draft)
+    {
+        var text = draft.Text;
+        if (text[0] is '*' or '\u2020' or '\u2021') return true;
+        var digits = 0;
+        while (digits < text.Length && digits < 4 && char.IsAsciiDigit(text[digits])) digits++;
+        if (digits == 0) return false;
+        return draft.Lines[0].Words[0].Script == TextStyle.Superscript || draft.Spans.Count > 0 && draft.Spans[0] is { Start: 0 } span && span.Style.HasFlag(TextStyle.Superscript) || digits < text.Length && text[digits] == ' ' && digits + 1 < text.Length && !char.IsAsciiDigit(text[digits + 1]);
     }
 
     private bool MayBeHeading(Draft draft, Draft? next)
@@ -234,7 +300,7 @@ internal sealed class Structure(ReadContext context)
             {
                 var text = new TextMaker(_words);
                 foreach (var line in open.Lines.Concat(draft.Lines)) text.Add(line);
-                var joined = new Draft([.. open.Lines, .. draft.Lines], open.Page, open.Frame, open.Role) { Size = open.Size, IsBold = open.IsBold, GapBefore = open.GapBefore, EndsColumn = draft.EndsColumn, Mark = open.Mark, IsBullet = open.IsBullet };
+                var joined = new Draft([.. open.Lines, .. draft.Lines], open.Page, open.Frame) { Role = open.Role, Tag = open.Tag, Size = open.Size, IsBold = open.IsBold, GapBefore = open.GapBefore, EndsColumn = draft.EndsColumn, Mark = open.Mark, IsBullet = open.IsBullet };
                 (joined.Text, joined.Spans) = text.Done();
                 joined.FirstLines = open.FirstLines > 0 ? open.FirstLines : open.Lines.Count;
                 order[at] = open = joined;
@@ -252,7 +318,7 @@ internal sealed class Structure(ReadContext context)
     private static bool JoinTable(List<object> order, int i, Table table)
     {
         var k = i - 1;
-        while (k >= 0 && order[k] is Draft { Role: not BlockRole.Body }) k--;
+        while (k >= 0 && order[k] is Draft { Role: not BlockRole.Body } or Picture) k--;
         if (k < 0 || order[k] is not Table before || before.ColumnCount != table.ColumnCount || (before.LastPage ?? before.Page) != table.Page - 1) return false;
         if (before.Bounds is not { } a || table.Bounds is not { } b || Math.Abs(a.Left - b.Left) > 6 || Math.Abs(a.Right - b.Right) > 6) return false;
         var header = before.Cells.Where(c => c.Row == 0).Select(c => c.Text);
@@ -305,6 +371,7 @@ internal sealed class Structure(ReadContext context)
                 var text = new TextMaker(_words);
                 foreach (var line in draft.Lines) text.Add(line, TextStyle.Bold | TextStyle.Italic);
                 (draft.Text, draft.Spans) = text.Done();
+                if (draft.Text.Length == 0) continue;
                 made = new Heading(draft.Text, draft.Level) { Spans = draft.Spans };
             }
             else if (draft.Mark > 0 && draft.Role == BlockRole.Body)

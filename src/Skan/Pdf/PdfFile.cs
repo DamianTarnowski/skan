@@ -348,6 +348,9 @@ internal sealed class PdfFile
         return PdfFilters.Decode(raw, Filters(stream.Dict), _context, out picture);
     }
 
+    /// <summary>The same for a picture written in the middle of a page.</summary>
+    public ReadOnlyMemory<byte> Unpack(ReadOnlyMemory<byte> raw, Dict dict, out (string Filter, Dict? Parameters)? picture) => PdfFilters.Decode(raw, Filters(dict), _context, out picture);
+
     private List<(string, Dict?)> Filters(Dict dict)
     {
         var chain = new List<(string, Dict?)>();

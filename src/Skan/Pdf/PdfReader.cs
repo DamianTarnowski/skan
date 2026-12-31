@@ -16,6 +16,10 @@ internal static class PdfReader
         if (file.IsRepaired) context.Warn(WarningKind.Damaged, "The PDF is damaged. What could be found was read.");
         var reader = new PageReader(file, context);
         var layout = new PageLayout(context);
+        var pictures = new PictureMaker(file, context);
+        var catalogue = new PdfCatalogue(file, context);
+        var tags = new PdfTags(file, context);
+        var labels = catalogue.Labels(pages.Count);
         var parts = new List<PageParts>();
         var output = new List<DocumentPage>();
         for (var number = 1; number <= pages.Count; number++)
@@ -31,17 +35,18 @@ internal static class PdfReader
             var content = ContentOf(drawing, words, isRecognised);
             output.Add(new(number)
             {
-                Width = drawing.Width, Height = drawing.Height, Content = content,
+                Name = labels[number - 1], Width = drawing.Width, Height = drawing.Height, Content = content,
                 Words = context.Options.Words ? words.ConvertAll(w => new Word(w.Text, frame.Out(w.Bounds))) : [],
             });
             if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
             else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
-            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), []));
+            var tagged = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[number - 1].Object, m.Number) : null);
+            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged });
         }
         return new()
         {
-            Format = DocumentFormat.Pdf, PageCount = pages.Count, Pages = output, Blocks = new Structure(context).Blocks(parts), Hidden = context.Hidden, Warnings = context.Warnings,
+            Format = DocumentFormat.Pdf, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
         };
     }
 
