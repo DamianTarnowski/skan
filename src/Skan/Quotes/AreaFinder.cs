@@ -73,7 +73,16 @@ internal sealed class AreaFinder(Document document)
             else if (done > 0) break;
         }
         to.RemoveRange(first, to.Count - first);
-        return false;
+        // The number of a footnote may stand elsewhere on the page than in the text, so at last only the letters are compared. They still have to be a word or two.
+        var (own, bare) = (OnlyLetters(_last.OnPage), string.Concat(wanted.Where(char.IsLetter)));
+        _steps -= own.Text.Length;
+        return bare.Length >= 6 && Nearest(own, bare, QuoteSearch.Fallback(bare), from) is { } place && Add(to, page, own, place, bare.Length);
+    }
+
+    private static Letters OnlyLetters(Letters letters)
+    {
+        var kept = Enumerable.Range(0, letters.Text.Length).Where(i => char.IsLetter(letters.Text[i])).ToArray();
+        return new(string.Concat(kept.Select(i => letters.Text[i])), [.. kept.Select(i => letters.From[i])], letters.Words);
     }
 
     private static int? Nearest(Letters letters, string wanted, int[] fallback, int near)

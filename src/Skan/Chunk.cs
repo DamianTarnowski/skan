@@ -73,7 +73,9 @@ public sealed record ChunkOptions
     public MarkdownOptions Markdown { get; init; } = MarkdownOptions.Default;
 
     /// <summary>
-    /// Guesses the number of tokens from the kinds of letters and the lengths of words, without any tokenizer. It is made for the tokenizers of 2024 and later (o200k and the like).
+    /// Guesses the number of tokens from the script, the lengths of words and the language, without any tokenizer. Fitted to o200k_base (GPT-4o and later): on whole Polish and
+    /// English texts it is mostly within a tenth of it, but a single chunk may have 15% more tokens than it says, and other tokenizers count differently.
+    /// Where the limit is hard, give a real tokenizer or leave a margin.
     /// </summary>
     public static int EstimateTokens(string text)
     {

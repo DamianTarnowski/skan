@@ -52,6 +52,8 @@ internal static class QuoteSearch
         var word = quote.Key.AsSpan();
         // A dash at an edge of the quotation has a letter on one side only, while in the document it may stand between two.
         var (dashFirst, dashLast) = (word.StartsWith("-"), word.Length > 1 && word.EndsWith("-"));
+        // "docu-" at the end is a word cut by the end of a line, so in the document it may go on.
+        var cut = dashLast && word.Length > 2 && FoldedText.InWord(word[^2]);
         var skip = dashFirst ? 1 : 0;
         word = word[skip..(word.Length - (dashLast ? 1 : 0))];
         if (word.IsEmpty) return hits;
@@ -61,7 +63,7 @@ internal static class QuoteSearch
         Find(key, word, Fallback(word), start =>
         {
             var end = start + length;
-            if (steps <= 0 || !Edges(key, before, start, end, options.PartsOfWords, dashFirst, dashLast)) return false;
+            if (steps <= 0 || !Edges(key, before, start, end, options.PartsOfWords, dashFirst, dashLast, cut)) return false;
             for (var i = 1; i < length; i++)
                 if (!Agree(before[start + i], origin[skip + i])) { steps -= i; return false; }
             steps -= length;
@@ -77,10 +79,10 @@ internal static class QuoteSearch
     private static bool Agree(Before a, Before b) => ((a | b) & Before.Break) != 0 || ((a ^ b) & Before.Dash) == 0;
 
     /// <summary>Whether the quotation starts and ends where a word does, and does not cut a number.</summary>
-    private static bool Edges(string key, Before[] before, int start, int end, bool partsOfWords, bool dashFirst, bool dashLast)
+    private static bool Edges(string key, Before[] before, int start, int end, bool partsOfWords, bool dashFirst, bool dashLast, bool cut)
     {
         if (dashFirst && (start == 0 || key[start - 1] != '-' && (before[start] & (Before.Dash | Before.Break)) == 0)) return false;
-        if (dashLast && (end == key.Length || key[end] != '-' && (before[end] & (Before.Dash | Before.Break)) == 0)) return false;
+        if (dashLast && !cut && (end == key.Length || key[end] != '-' && (before[end] & (Before.Dash | Before.Break)) == 0)) return false;
         if (partsOfWords) return true;
         if (start > 0 && !dashFirst)
         {
@@ -122,17 +124,20 @@ internal static class QuoteSearch
         }
     }
 
+    // An item of a list may be known without the mark it is printed with.
+    private const string Bullets = "-*+\u2022\u2013\u2014\u2010\u00B7\u25AA\u25CF\u25E6\u25A0\u2023\u2043\uF0B7\uF0A7";
+
     /// <summary>The quotation without the marks of Markdown at the start of its lines and, when <paramref name="inside"/>, also within them; null when there are none.</summary>
     public static string? WithoutMarkdown(string quote, bool inside)
     {
-        if (!quote.AsSpan().ContainsAny("*`|~#>[<&\\-•_") && !quote.Contains('\n')) return null;
+        if (!quote.AsSpan().ContainsAny("*`|~#>[<&\\_") && !quote.AsSpan().ContainsAny(Bullets) && !quote.Contains('\n')) return null;
         var to = new StringBuilder(quote.Length);
         foreach (var line in quote.EnumerateLines())
         {
             var rest = line.Trim();
             while (rest.StartsWith(">")) rest = rest[1..].TrimStart();
             if (rest.StartsWith("#")) rest = rest.TrimStart('#').TrimStart();
-            else while (rest.Length > 1 && rest[0] is '-' or '*' or '+' or '•' && rest[1] == ' ') rest = rest[2..].TrimStart();
+            else while (rest.Length > 1 && Bullets.Contains(rest[0]) && rest[1] == ' ') rest = rest[2..].TrimStart();
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
             for (var i = 0; inside && i < rest.Length; i++)
