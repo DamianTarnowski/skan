@@ -53,6 +53,7 @@ public class FormatTests
     [InlineData(Declared + "<!-- > --><w:wordDocument xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\">", ".docx")]
     [InlineData(Declared + "<?mso-application progid=\"Excel.Sheet\"?><Workbook/>", ".xlsx")]
     [InlineData("<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\">", ".xlsx")]
+    [InlineData(Declared + "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" office:version=\"1.3\">", ".ods")]
     public void Documents_that_office_saved_as_xml_are_turned_away_with_advice(string text, string advice)
     {
         var rejected = Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.UTF8.GetBytes(text)));
