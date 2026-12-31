@@ -890,6 +890,7 @@ internal sealed class TableFinder(ReadContext context)
     private bool Sticks(List<LayoutWord> words, List<LayoutWord> between, Rule top, Rule bottom)
     {
         context.Work(1 + words.Count / 4);
+        if (between.Count == 0) return false;
         foreach (var w in words)
         {
             if (w.Angle != 0 || w.Middle >= top.X0 - 5 && w.Middle <= top.X1 + 5 || (w.Top + w.Bottom) / 2 is var y && (y <= top.Y0 || y >= bottom.Y0) || w.Right < top.X0 - 3 * w.Size || w.Left > top.X1 + 3 * w.Size) continue;
@@ -916,18 +917,23 @@ internal sealed class TableFinder(ReadContext context)
     {
         if (words.Count == 0) return false;
         var rows = LineBuilder.Rows(words, context);
-        var whole = rows.Count(r => Pieces(r, 0.9).Count == 1 && r[^1].Right - r[0].Left > 0.7 * width);
-        if (whole >= 3 && whole * 2 > rows.Count) return true;
-        // Paragraphs among other things: lines from side to side that stand under each other.
-        int run = 0, longest = 0, all = 0;
+        int whole = 0, single = 0, run = 0, longest = 0, all = 0;
+        var isWide = false;
         foreach (var row in rows)
         {
-            var isWhole = Pieces(row, 0.9).Count == 1 && row[^1].Right - row[0].Left > 0.8 * width;
+            var isSingle = IsSingle(row, 0.9);
+            var part = row[^1].Right - row[0].Left;
+            isWide |= part > 0.5 * width;
+            if (isSingle) single++;
+            if (isSingle && part > 0.7 * width) whole++;
+            var isWhole = isSingle && part > 0.8 * width;
             longest = Math.Max(longest, run = isWhole ? run + 1 : 0);
             if (isWhole) all++;
         }
+        if (whole >= 3 && whole * 2 > rows.Count) return true;
+        // Paragraphs among other things: lines from side to side that stand under each other.
         if (longest >= 2 && all >= 3) return true;
-        return rows.Count >= 2 && rows.TrueForAll(r => Pieces(r, 0.9).Count == 1) && rows.Exists(r => r[^1].Right - r[0].Left > 0.5 * width); // a note and the title of the next table
+        return rows.Count >= 2 && single == rows.Count && isWide; // a note and the title of the next table
     }
 
     // ---- columns made by the words alone ----
@@ -937,13 +943,23 @@ internal sealed class TableFinder(ReadContext context)
         public int Length => Words.Sum(w => w.Text.Length) + Words.Count - 1;
     }
 
+    /// <summary>Whether no gap parts a row.</summary>
+    private static bool IsSingle(List<LayoutWord> row, double apart)
+    {
+        for (var i = 1; i < row.Count; i++) if (IsApart(row[i - 1], row[i], apart)) return false;
+        return true;
+    }
+
+    private static bool IsApart(LayoutWord before, LayoutWord word, double apart) =>
+        !(word.Left - before.Right <= (word.IsMono && before.IsMono ? Math.Max(apart, 0.9) : apart) * Math.Max(word.Size, before.Size));
+
     private static List<Piece> Pieces(List<LayoutWord> row, double apart, int number = 0, List<double>? walls = null)
     {
         var output = new List<Piece>();
         var from = 0;
         for (var i = 1; i <= row.Count; i++)
         {
-            if (i < row.Count && row[i].Left - row[i - 1].Right <= (row[i].IsMono && row[i - 1].IsMono ? Math.Max(apart, 0.9) : apart) * Math.Max(row[i].Size, row[i - 1].Size) && (walls is null || !walls.Exists(x => x > row[i - 1].Middle && x < row[i].Middle))) continue;
+            if (i < row.Count && !IsApart(row[i - 1], row[i], apart) && (walls is null || !walls.Exists(x => x > row[i - 1].Middle && x < row[i].Middle))) continue;
             var words = row.GetRange(from, i - from);
             output.Add(new(number, words[0].Left, words.Max(w => w.Right), words));
             from = i;
