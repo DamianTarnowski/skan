@@ -10,7 +10,7 @@ public class DocTests
     private readonly record struct Run(int End, params byte[] Properties);
 
     /// <summary>Builds the smallest Word 97 file: the text as letters of two bytes, one page of properties for letters and one for paragraphs, and three styles.</summary>
-    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, params (int Part, byte[] Bytes)[] more)
+    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, int comments = 0, params (int Part, byte[] Bytes)[] more)
     {
         const int start = 1024;
         var word = new byte[Math.Max(8192, start + text.Length * 2 + 1536) / 512 * 512 + 1024];
@@ -28,8 +28,9 @@ public class DocTests
         foreach (var (part, bytes) in more) Part(part, bytes);
 
         U16(0, 0xA5EC); U16(2, version); U16(10, flags); U16(32, 14); U16(62, 22);
-        BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(64 + 3 * 4), text.Length - notes);
+        BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(64 + 3 * 4), text.Length - notes - comments);
         BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(64 + 4 * 4), notes);
+        BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(64 + 7 * 4), comments);
         U16(152, parts.Length);
         for (var i = 0; i < parts.Length; i++)
         {
@@ -142,7 +143,30 @@ public class DocTests
         var document = Read(Doc("seen secret gone\r", [new(5), new(12, 0x3C, 0x08, 1), new(16, 0x00, 0x08, 1), new(17)]));
         Assert.Equal("seen", ((Paragraph)Assert.Single(document.Blocks)).Text);
         Assert.Equal((HiddenReason.Marked, "secret"), (document.Hidden[0].Reason, document.Hidden[0].Text));
-        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+        Assert.Equal((ChangeKind.Deleted, "gone", new TextPosition(0, 4)), (document.Changes[0].Kind, document.Changes[0].Text, document.Changes[0].At));
+        Assert.DoesNotContain(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
+    [Fact]
+    public void Changes_and_comments_have_their_authors()
+    {
+        // Text, what is put in, what is taken out with the code of a field and the end of its paragraph, and a comment about "30 days".
+        const string body = "Pay in 60 30 days\u0005.\rgone\rnext\r", note = "\u0005why?\r";
+        byte[] put = [0x01, 0x08, 1, 0x04, 0x48, 1, 0, 0x05, 0x68, .. I32(30 | 10 << 6 | 4 << 11 | 5 << 16 | 126 << 20)], gone = [0x00, 0x08, 1, 0x63, 0x48, 2, 0];
+        var document = Read(Doc(body + note, [new(7), new(10, put), new(12, gone), new(17), new(18, 0x55, 0x08, 1), new(20), new(25, gone), new(30), new(31, 0x55, 0x08, 1), new(body.Length + note.Length)], notes: 0, more:
+        [
+            (4, [.. I32(17), .. I32(body.Length), .. new byte[20], 1, 0, 0, 0, 0, 0, .. I32(77)]), (5, [.. I32(0), .. I32(note.Length), .. I32(note.Length)]), (36, [.. Name("Nobody"), .. Name("Anna Nowak")]),
+            (37, [0xFF, 0xFF, 1, 0, 10, 0, 0, 0, 0, 1, .. I32(77), .. I32(77)]), (42, [.. I32(10), .. I32(body.Length), 0, 0, 0, 0]), (43, [.. I32(17), .. I32(body.Length)]),
+            (51, [0xFF, 0xFF, 3, 0, 0, 0, .. Name("Unknown"), .. Name("Anna Nowak"), .. Name("Jan Lis")]),
+        ], comments: note.Length));
+        Assert.Equal(["Pay in 60  days.", "next", "why?"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Equal([(ChangeKind.Inserted, "60 ", "Anna Nowak", new TextPosition(0, 7)), (ChangeKind.Deleted, "30", "Jan Lis", new TextPosition(0, 10)), (ChangeKind.Deleted, "gone", "Jan Lis", new TextPosition(1, 0))],
+            document.Changes.Select(c => (c.Kind, c.Text, c.Author!, c.At!.Value)));
+        Assert.Equal(new DateTimeOffset(2026, 5, 4, 10, 30, 0, TimeSpan.Zero), document.Changes[0].Date);
+        var comment = Assert.Single(document.Comments);
+        Assert.Equal(("why?", "Anna Nowak", " days"), (comment.Text, comment.Author, document.TextOf(comment)));
+
+        static byte[] Name(string name) => [(byte)name.Length, 0, .. Encoding.Unicode.GetBytes(name)];
     }
 
     [Fact]

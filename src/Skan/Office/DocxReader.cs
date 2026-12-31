@@ -29,6 +29,12 @@ internal sealed class DocxReader
     private string? _mark; // the number a note starts with
     private bool _floating;
 
+    private Revision? _revision; // the last one that was read, which often says the same as the next
+    private int _gone; // how many texts that are gone were taken so far
+    private bool _again; // what is read now says the same as something before it, so what is gone was taken already
+    private string? _paragraph; // the name of the last paragraph of a comment, by which the file knows its thread
+    private bool _inComment;
+
     private DocxReader(Package package, string main, ReadContext context)
     {
         _context = context;
@@ -52,7 +58,8 @@ internal sealed class DocxReader
     /// <param name="Role">What part of the document it is.</param>
     /// <param name="Behind">Colour of the paper; null when it cannot be told.</param>
     /// <param name="Hidden">Whether all of it is hidden, as a row of a table may be.</param>
-    private readonly record struct Place(BlockRole Role, int? Behind, bool Hidden = false);
+    /// <param name="Change">Who put in all of it while changes were tracked.</param>
+    private readonly record struct Place(BlockRole Role, int? Behind, bool Hidden = false, Revision? Change = null);
 
     /// <summary>A paragraph while it is being read.</summary>
     private sealed class Line
@@ -72,6 +79,8 @@ internal sealed class DocxReader
         public bool Drawn { get; set; }
         /// <summary>Whether the drawing that is being read is hidden as a whole.</summary>
         public bool Concealed { get; set; }
+        /// <summary>Who put in the text that is being read.</summary>
+        public Revision? Change { get; set; }
     }
 
     private Document Read()
@@ -92,9 +101,9 @@ internal sealed class DocxReader
         var before = new List<Block>();
         Headers(before, blocks);
         blocks.InsertRange(0, before);
-        if (blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
+        if (!blocks.Exists(static b => b is not Trace) && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
         var info = _package.Info();
-        return new() { Format = DocumentFormat.Docx, Blocks = blocks, Info = info with { Language = info.Language ?? _styles.Language } };
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Docx, Blocks = blocks, Info = info with { Language = info.Language ?? _styles.Language } }, _context);
     }
 
     /// <summary>Reads an element that may hold paragraphs and tables, or is one.</summary>
@@ -107,10 +116,18 @@ internal sealed class DocxReader
             case "r" or "hyperlink" or "oMath" or "t": // text that lies where only paragraphs may be
                 Loose(to, place);
                 break;
-            case "del" or "moveFrom": Deleted(); break;
+            case "del" or "moveFrom":
+                var revision = Revised();
+                Vanished(to, place, revision, Lost());
+                break;
+            case "ins" or "moveTo": Children(to, place with { Change = Revised() }); break;
+            case "commentRangeStart" or "commentRangeEnd" when _xml["id"] is { } comment:
+                _context.Held(200);
+                to.Add(new Trace([new(_xml.Name == "commentRangeStart" ? MarkKind.From : MarkKind.To, 0) { Comment = comment }]) { Role = place.Role });
+                break;
             case "sectPr": Section(); break;
             case "altChunk": _context.Warn(WarningKind.LeftOut, "A file of another format put into the document was left out."); break;
-            case "AlternateContent": Alternative(() => { var count = to.Count + _context.TimesHidden; Children(to, place); return to.Count + _context.TimesHidden > count; }); break;
+            case "AlternateContent": Alternative(() => { var (count, hidden) = (to.Count, _context.TimesHidden); Children(to, place); return _context.TimesHidden > hidden || HasMore(to, count); }); break;
             case "sdtPr" or "sdtEndPr" or "tblPr" or "tblGrid" or "tcPr" or "trPr" or "customXmlPr" or "smartTagPr": break;
             default: Children(to, place); break;
         }
@@ -121,13 +138,103 @@ internal sealed class DocxReader
         for (var at = _xml.Enter(); _xml.Next(at);) Flow(to, place);
     }
 
-    private void Deleted() => _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out.");
+    /// <summary>Who made the change that the reader stands at.</summary>
+    private Revision Revised()
+    {
+        var kind = _xml.Name switch { "ins" => ChangeKind.Inserted, "moveTo" => ChangeKind.MovedTo, "moveFrom" => ChangeKind.MovedFrom, _ => ChangeKind.Deleted };
+        string?[] values = new string?[2];
+        _xml.Many(["author", "date"], values);
+        var revision = new Revision(kind, Revision.Who(values[0]), Revision.When(values[1]));
+        return revision == _revision ? _revision : _revision = revision;
+    }
+
+    /// <summary>Whether blocks were added since there were <paramref name="count"/> of them.</summary>
+    private bool HasMore(List<Block> blocks, int count)
+    {
+        for (; count < blocks.Count; count++)
+        {
+            _context.Work();
+            if (blocks[count] is not Trace) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Leaves a trace of a text between paragraphs that is gone.</summary>
+    private void Vanished(List<Block> to, Place place, Revision revision, StringBuilder text)
+    {
+        if (text.Length == 0) return;
+        _context.Held(300);
+        to.Add(new Trace([new(MarkKind.Change, 0) { Revision = revision, Gone = text }]) { Role = place.Role });
+    }
+
+    /// <summary>The text of an element that was taken out while changes were tracked, in one piece.</summary>
+    private StringBuilder Lost()
+    {
+        var text = new StringBuilder();
+        Lost(text);
+        if (_again) text.Clear();
+        if (text.Length > 0) _gone++;
+        return text;
+    }
+
+    private void Lost(StringBuilder to)
+    {
+        var from = to.Length;
+        switch (_xml.Name)
+        {
+            case "t" or "delText":
+                _xml.CopyText(to);
+                to.Replace('\n', ' ', from, to.Length - from);
+                break;
+            case "tab" or "ptab": Add("\t"); break;
+            case "br" or "cr": Add(_xml["type"] is "page" or "column" ? " " : "\n"); break;
+            case "noBreakHyphen": Add("-"); break;
+            case "sym": Add(Symbols.Text(Convert.ToInt32(Hex(_xml["char"]), 16)) ?? ""); break;
+            case "oMath": Equations.Write(_xml, to, to); break;
+            case "p":
+                if (from > 0 && to[^1] is not ('\n' or '\t')) to.Append('\n');
+                var start = to.Length;
+                Inside();
+                if (to.Length == start) to.Length = from;
+                break;
+            case "tr":
+                if (from > 0 && to[^1] != '\n') to.Append('\n');
+                var cells = 0;
+                for (var at = _xml.Enter(); _xml.Next(at);)
+                {
+                    if (_xml.Name == "tc" && cells++ > 0) to.Append('\t');
+                    Lost(to);
+                }
+                break;
+            case "AlternateContent": Alternative(() => { Inside(); return to.Length > from; }); break;
+            case "blip" or "imagedata" or "chart" or "relIds": _context.Warn(WarningKind.LeftOut, "A picture that was deleted while changes were tracked was left out."); break;
+            case "rPr" or "pPr" or "tblPr" or "tblGrid" or "trPr" or "tcPr" or "sdtPr" or "sdtEndPr" or "smartTagPr" or "customXmlPr" or "instrText" or "delInstrText" or "rt" or "extLst": break;
+            default: Inside(); break;
+        }
+
+        void Inside()
+        {
+            for (var at = _xml.Enter(); _xml.Next(at);) Lost(to);
+        }
+
+        void Add(string sign)
+        {
+            _context.Characters(sign.Length);
+            to.Append(sign);
+        }
+    }
 
     /// <summary>Takes the first of the alternatives that gives anything; they all say the same for programs of different age.</summary>
     private void Alternative(Func<bool> read)
     {
-        var found = false;
-        for (var at = _xml.Enter(); _xml.Next(at);) if (!found && _xml.Name is "Choice" or "Fallback" && !found) found = read();
+        var (found, before, gone) = (false, _again, _gone);
+        for (var at = _xml.Enter(); _xml.Next(at);)
+            if (!found && _xml.Name is "Choice" or "Fallback" && !found)
+            {
+                found = read();
+                _again |= _gone > gone;
+            }
+        _again = before;
     }
 
     private Line Start(string? style, Place place)
@@ -136,7 +243,7 @@ internal sealed class DocxReader
         line.Style = _styles.OfParagraph(style);
         line.Look = _styles.OfRun(default, null, line.Style);
         line.Behind = line.Style.Behind ?? place.Behind;
-        (line.Link, line.Description, line.Drawn, line.Concealed) = (null, null, false, false);
+        (line.Link, line.Description, line.Drawn, line.Concealed, line.Change) = (null, null, false, false, place.Change);
         return line;
     }
 
@@ -151,6 +258,7 @@ internal sealed class DocxReader
     {
         var look = default(ParagraphLook);
         Line? line = null;
+        if (_inComment) _paragraph = _xml["paraId"] ?? _paragraph;
         for (var at = _xml.Enter(); _xml.Next(at);)
         {
             if (_xml.Name == "pPr")
@@ -174,7 +282,7 @@ internal sealed class DocxReader
     {
         Reveal(line);
         line.Fields.Clear();
-        var (text, spans) = line.Text.Take();
+        var (text, spans) = line.Text.Take(out _, out var marks);
         var heading = look.Outline is { } outline ? outline is >= 0 and < 9 ? outline + 1 : null : line.Style.Heading;
         string? mark = null;
         var item = false;
@@ -189,10 +297,11 @@ internal sealed class DocxReader
         {
             _context.Work(8);
             if (mark is not null) _context.Characters(mark.Length);
-            to.Add(heading is { } depth ? Heading(text, spans, Math.Clamp(depth, 1, 6), mark, place.Role)
-                : item ? new ListItem(text) { Spans = spans, Level = Math.Clamp(look.Level ?? 0, 0, 8), Marker = mark, Role = place.Role }
-                : new Paragraph(text) { Spans = spans, Role = place.Role });
+            to.Add(heading is { } depth ? Heading(text, spans, Math.Clamp(depth, 1, 6), mark, place.Role, marks)
+                : item ? new ListItem(text) { Spans = spans, Level = Math.Clamp(look.Level ?? 0, 0, 8), Marker = mark, Role = place.Role, Marks = marks }
+                : new Paragraph(text) { Spans = spans, Role = place.Role, Marks = marks });
         }
+        else if (marks.Count > 0) to.Add(new Trace(marks) { Role = place.Role });
         if (line.After.Count > 0)
         {
             to.AddRange(line.After);
@@ -202,11 +311,14 @@ internal sealed class DocxReader
     }
 
     /// <summary>A heading has no place for its number, so it goes into the text, as people see it.</summary>
-    private static Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark, BlockRole role)
+    private static Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark, BlockRole role, IReadOnlyList<TextMark> marks)
     {
         text = text.Replace('\n', ' ');
-        if (mark is null) return new(text, level) { Spans = spans, Role = role };
-        return new(mark + " " + text, level) { Spans = [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], Role = role };
+        if (mark is null) return new(text, level) { Spans = spans, Role = role, Marks = marks };
+        return new(mark + " " + text, level)
+        {
+            Spans = [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], Role = role, Marks = TextBuilder.Moved(marks, mark.Length + 1),
+        };
     }
 
     /// <summary>Reads an element inside a paragraph.</summary>
@@ -254,10 +366,22 @@ internal sealed class DocxReader
                 break;
             case "footnoteReference": if (!hidden) Reference(line, _footnotes, static n => ListNumbers.Plain(n)); break;
             case "endnoteReference": if (!hidden) Reference(line, _endnotes, static n => ListNumbers.Roman(n)); break;
-            case "commentReference" or "commentRangeStart":
-                if (_xml["id"] is { } comment) _comments.Add(comment);
+            case "commentReference" or "commentRangeStart" when _xml["id"] is { } comment:
+                _comments.Add(comment);
+                line.Text.Comment(_context, _xml.Name == "commentReference" ? MarkKind.Here : MarkKind.From, comment);
                 break;
-            case "del" or "moveFrom": Deleted(); break;
+            case "commentRangeEnd" when _xml["id"] is { } ended: line.Text.Comment(_context, MarkKind.To, ended); break;
+            case "del" or "moveFrom":
+                var revision = Revised();
+                var gone = Lost();
+                if (gone.Length > 0) line.Text.Gone(_context, revision, gone.ToString());
+                break;
+            case "ins" or "moveTo":
+                var change = line.Change;
+                line.Change = Revised();
+                Pieces(line, place);
+                line.Change = change;
+                break;
             case "oMath":
                 var from = line.Text.Length;
                 var unseen = new StringBuilder();
@@ -266,7 +390,7 @@ internal sealed class DocxReader
                 Judge(line, place, from);
                 break;
             case "ruby": Ruby(line, place); break;
-            case "p" or "tbl" or "txbxContent": Hanging(line, place with { Hidden = hidden }); break;
+            case "p" or "tbl" or "txbxContent": Hanging(line, place with { Hidden = hidden, Change = line.Change }); break;
             case "drawing" or "pict" or "object": Drawing(line, place); break;
             case "anchor": // a picture that floats may lie behind any text of its page
                 _floating = true;
@@ -295,9 +419,9 @@ internal sealed class DocxReader
             case "AlternateContent":
                 Alternative(() =>
                 {
-                    var before = (line.Text.Length, line.Unseen.Length, line.After.Count, _context.TimesHidden);
+                    var (before, count) = ((line.Text.Length, line.Unseen.Length, _context.TimesHidden), line.After.Count);
                     Pieces(line, place);
-                    return before != (line.Text.Length, line.Unseen.Length, line.After.Count, _context.TimesHidden); // what is hidden was found too
+                    return before != (line.Text.Length, line.Unseen.Length, _context.TimesHidden) || HasMore(line.After, count); // what is hidden was found too
                 });
                 break;
             case "sectPr": Section(); break;
@@ -362,6 +486,7 @@ internal sealed class DocxReader
         }
         else if (line.Unseen.Length > 0 && !line.Text.IsBlank(from)) Reveal(line);
         line.Text.Mark(from, line.Look.Style, line.Link);
+        if (line.Change is { } change) line.Text.Changed(_context, from, change);
     }
 
     /// <summary>Whether there are letters of the scripts that Word writes from right to left or puts together from parts.</summary>
@@ -418,7 +543,9 @@ internal sealed class DocxReader
         if (_xml.Is("customMarkFollows")) { notes.TryAdd(id, ""); return; }
         if (!notes.TryGetValue(id, out var number)) notes[id] = number = format(notes.Count + 1);
         _context.Characters(number.Length);
+        var from = line.Text.Length;
         line.Text.Append(number, TextStyle.Superscript);
+        if (line.Change is { } change) line.Text.Changed(_context, from, change);
     }
 
     /// <summary>Letters with their reading above them: the reading follows in brackets.</summary>
@@ -473,10 +600,16 @@ internal sealed class DocxReader
         string? caption = null;
         int headers = 0;
         Rows(place);
-        if (table.Count == 1 && only is not null) to.AddRange(only); // a frame around text and not a table
+        if (table.Count == 1 && only is not null) // a frame around text and not a table
+        {
+            if (table.Left(place.Role, false) is { } above) to.Add(above);
+            to.AddRange(only);
+            if (table.Left(place.Role, true) is { } below) to.Add(below);
+        }
         else
         {
             if (table.Build(caption, headers, role: place.Role) is { } built) to.Add(built);
+            else if (table.Left(place.Role) is { } left) to.Add(left);
             to.AddRange(after);
         }
 
@@ -492,15 +625,26 @@ internal sealed class DocxReader
                             else if (_xml.Name == "tblStyle") place = place with { Behind = null }; // which may paint the rows
                             else if (_xml.Name == "shd") place = place with { Behind = DocxStyles.Shade(_xml) ?? place.Behind };
                         break;
-                    case "sdt" or "sdtContent" or "customXml" or "ins" or "moveTo" or "smartTag": Rows(place); break;
-                    case "del" or "moveFrom": Deleted(); break;
+                    case "ins" or "moveTo": Rows(place with { Change = Revised() }); break;
+                    case "sdt" or "sdtContent" or "customXml" or "smartTag": Rows(place); break;
+                    case "del" or "moveFrom":
+                        var revision = Revised();
+                        table.Gone(revision, Lost());
+                        break;
                 }
         }
 
         void Row(Place place)
         {
             var started = false;
+            Revision? gone = null;
+            StringBuilder? lost = null;
             Cells(place);
+            if (gone is not null && lost is not null && !_again && lost.ToString().AsSpan().ContainsAnyExcept('\t', '\n'))
+            {
+                table.Gone(gone, lost);
+                _gone++;
+            }
 
             void Start()
             {
@@ -523,16 +667,20 @@ internal sealed class DocxReader
                                         break;
                                     case "tblHeader" when _xml.On && headers == table.Rows - (started ? 1 : 0): headers++; break;
                                     case "hidden" when _xml.On: place = place with { Hidden = true }; break;
-                                    case "del":
-                                        Deleted();
-                                        return;
+                                    case "ins": place = place with { Change = Revised() }; break;
+                                    case "del": gone = Revised(); break;
                                 }
+                            break;
+                        case not "tblPrEx" when gone is not null:
+                            if (lost is null) lost = new(); else if (_xml.Name == "tc") lost.Append('\t');
+                            Lost(lost);
                             break;
                         case "tc":
                             Start();
                             Cell(place);
                             break;
-                        case "sdt" or "sdtContent" or "customXml" or "ins" or "moveTo" or "smartTag": Cells(place); break;
+                        case "ins" or "moveTo": Cells(place with { Change = Revised() }); break;
+                        case "sdt" or "sdtContent" or "customXml" or "smartTag": Cells(place); break;
                     }
             }
         }
@@ -551,16 +699,20 @@ internal sealed class DocxReader
                             case "vMerge": below = _xml.Val is not "restart"; break;
                             case "hMerge": beside = _xml.Val is not "restart"; break;
                             case "shd": place = place with { Behind = DocxStyles.Shade(_xml) ?? place.Behind }; break;
+                            case "cellIns": place = place with { Change = Revised() with { Kind = ChangeKind.Inserted } }; break;
                         }
                 else Flow(blocks, place);
             // Text in a cell that goes on with the one above is not shown, and Word leaves none there.
-            if ((below || beside) && blocks.Count == 0)
+            if ((below || beside) && !blocks.Exists(static b => b is not Trace))
             {
+                TableBuilder.Flat(blocks, _context, after, out var few);
+                table.Mark(few);
                 if (beside) table.Beside(columns); else table.Below(columns);
                 return;
             }
             only = blocks;
-            var (text, spans) = TableBuilder.Flat(blocks, _context, after);
+            var (text, spans) = TableBuilder.Flat(blocks, _context, after, out var marks);
+            table.Mark(marks);
             table.Add(text, spans, columns);
         }
     }
@@ -581,7 +733,7 @@ internal sealed class DocxReader
             if (!_mainRelations.TryGetValue(id, out var relation) || relation.External || !seen.Add(relation.Target)) continue;
             var blocks = new List<Block>();
             Other(relation.Target, () => Children(blocks, new(header ? BlockRole.PageHeader : BlockRole.PageFooter, null)));
-            if (blocks.Count > 0 && texts.Add(header + string.Join('\n', blocks.Select(b => b is TextBlock t ? t.Text : b is Table table ? string.Join('\t', table.Cells.Select(c => c.Text)) : ""))))
+            if (blocks.Count > 0 && texts.Add(header + string.Join('\n', blocks.Where(static b => b is not Trace).Select(b => b is TextBlock t ? t.Text : b is Table table ? string.Join('\t', table.Cells.Select(c => c.Text)) : ""))))
                 (header ? before : after).AddRange(blocks);
         }
     }
@@ -608,7 +760,9 @@ internal sealed class DocxReader
                 if (!numbers.TryGetValue(id, out var number))
                 {
                     // Nothing that is seen refers to it, so Word does not show it.
+                    var from = unseen.Count;
                     Children(unseen, new(BlockRole.Footnote, 0xFFFFFF, true));
+                    Unplaced(unseen, from);
                     continue;
                 }
                 var blocks = notes[id] = [];
@@ -629,13 +783,51 @@ internal sealed class DocxReader
         _mark = null;
     }
 
+    /// <summary>What is gone from a note or a comment that is not shown itself stands nowhere.</summary>
+    private static void Unplaced(List<Block> blocks, int from)
+    {
+        for (; from < blocks.Count; from++) if (blocks[from] is Trace { Remark: null } trace) blocks[from] = trace with { Nowhere = true };
+    }
+
     private void Comments(List<Block> to)
     {
         if (PathOf("comments") is not { } path) return;
+        var threads = Threads();
+        _inComment = true;
         Other(path, () =>
         {
             for (var at = _xml.Enter(); _xml.Next(at);)
-                if (_xml.Name == "comment") Children(to, new(BlockRole.Comment, 0xFFFFFF, !_comments.Contains(_xml["id"] ?? ""))); // Word shows only those the text refers to
+            {
+                if (_xml.Name != "comment") continue;
+                string?[] values = new string?[3];
+                _xml.Many(["id", "author", "date"], values);
+                var hidden = !_comments.Contains(values[0] ?? ""); // Word shows only those the text refers to
+                var remark = new Remark { Id = values[0], Author = Revision.Who(values[1]), Date = Revision.When(values[2]) };
+                _context.Held(200);
+                if (!hidden || _context.KeepHidden) to.Add(new Trace([]) { Role = BlockRole.Comment, Remark = remark });
+                var from = to.Count;
+                _paragraph = null;
+                Children(to, new(BlockRole.Comment, 0xFFFFFF, hidden));
+                if (hidden) Unplaced(to, from);
+                if (_paragraph is not null && threads.TryGetValue(_paragraph, out var thread)) (remark.Thread, remark.Parent, remark.Resolved) = (_paragraph, thread.Parent, thread.Done);
+            }
         });
+        _inComment = false;
+    }
+
+    /// <summary>Which comment answers which and which are settled. The file names each by its last paragraph.</summary>
+    private Dictionary<string, (string? Parent, bool Done)> Threads()
+    {
+        var threads = new Dictionary<string, (string?, bool)>(StringComparer.Ordinal);
+        Other(PathOf("commentsExtended"), () =>
+        {
+            for (var at = _xml.Enter(); _xml.Next(at);)
+            {
+                if (_xml.Name != "commentEx" || _xml["paraId"] is not { } id) continue;
+                _context.Held(150);
+                threads.TryAdd(id, (_xml["paraIdParent"], _xml.Is("done")));
+            }
+        });
+        return threads;
     }
 }

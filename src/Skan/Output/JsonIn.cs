@@ -60,6 +60,8 @@ internal ref struct JsonIn
         List<Block> blocks = [];
         List<DocumentPage> pages = [];
         List<Attachment> attachments = [];
+        List<Change> changes = [];
+        List<Comment> comments = [];
         List<HiddenText> hidden = [];
         List<Warning> warnings = [];
         Start(JsonTokenType.StartObject);
@@ -85,15 +87,26 @@ internal ref struct JsonIn
                     }
                     break;
                 case "attachments": Start(JsonTokenType.StartArray); while (Item()) attachments.Add(Attachment(inside)); break;
+                case "changes": Start(JsonTokenType.StartArray); while (Item()) changes.Add(Change()); break;
+                case "comments": Start(JsonTokenType.StartArray); while (Item()) comments.Add(Comment()); break;
                 case "hidden": Start(JsonTokenType.StartArray); while (Item()) hidden.Add(Hidden()); break;
                 case "warnings": Start(JsonTokenType.StartArray); while (Item()) warnings.Add(Warning()); break;
                 default: _from.Skip(); break;
             }
         }
         if (inside == 0 && version is null) throw Wrong("This is not a document written by Skan: \"skan\" is missing.");
+        foreach (var change in changes) Check(change.At, blocks, change.Kind is ChangeKind.Inserted or ChangeKind.MovedTo ? change.Text : "");
+        foreach (var comment in comments)
+        {
+            Check(comment.From, blocks);
+            Check(comment.To, blocks);
+            if (comment.From is null != comment.To is null) throw Wrong("What a comment is about has a beginning and an end, or neither.");
+            if (comment.ReplyTo is { } first && (first >= comments.Count || comments[first].ReplyTo is not null)) throw Wrong("A comment may only answer one that is no answer itself.");
+            foreach (var block in comment.Blocks) if (block >= blocks.Count) throw Wrong("A comment names a block that is not there.");
+        }
         return new()
         {
-            Format = format ?? throw Missing("format"), PageCount = pageCount, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Hidden = hidden, Warnings = warnings,
+            Format = format ?? throw Missing("format"), PageCount = pageCount, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Changes = changes, Comments = comments, Hidden = hidden, Warnings = warnings,
         };
     }
 
@@ -349,6 +362,97 @@ internal ref struct JsonIn
         // The promise that it holds no folders is kept here too.
         if (string.IsNullOrEmpty(fileName) || fileName.AsSpan().ContainsAny('/', '\\')) throw Wrong("The name of an attachment is missing or holds a folder.");
         return attachment with { Name = fileName };
+    }
+
+    private Change Change()
+    {
+        string? text = null;
+        ChangeKind? kind = null;
+        var change = new Change(default, "");
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "kind": kind = Name(JsonShape.Changes); break;
+                case "text": text = Text(); break;
+                case "author": change = change with { Author = Text() }; break;
+                case "date": change = change with { Date = Date() }; break;
+                case "at": change = change with { At = Position() }; break;
+                default: _from.Skip(); break;
+            }
+        return change with { Kind = kind ?? throw Missing("kind"), Text = text ?? throw Missing("text") };
+    }
+
+    private Comment Comment()
+    {
+        string? text = null;
+        var comment = new Comment("");
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "text": text = Text(); break;
+                case "author": comment = comment with { Author = Text() }; break;
+                case "date": comment = comment with { Date = Date() }; break;
+                case "resolved": comment = comment with { IsResolved = _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected()) }; break;
+                case "replyTo": comment = comment with { ReplyTo = Whole() }; break;
+                case "page": comment = comment with { Page = PageNumber() }; break;
+                case "address": comment = comment with { Address = Text() }; break;
+                case "from": comment = comment with { From = Position() }; break;
+                case "to": comment = comment with { To = Position() }; break;
+                case "blocks":
+                    var blocks = new List<int>();
+                    Start(JsonTokenType.StartArray);
+                    while (Item()) blocks.Add(Whole());
+                    comment = comment with { Blocks = blocks };
+                    break;
+                default: _from.Skip(); break;
+            }
+        return comment with { Text = text ?? throw Missing("text") };
+    }
+
+    private TextPosition Position()
+    {
+        int? block = null, row = null, column = null;
+        var offset = 0;
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "block": block = Whole(); break;
+                case "offset": offset = Whole(); break;
+                case "row": row = Whole(); break;
+                case "column": column = Whole(); break;
+                default: _from.Skip(); break;
+            }
+        return new(block ?? throw Missing("block"), offset) { Row = row, Column = column };
+    }
+
+    /// <summary>A place has to be in the document, and what was put in has to stand there.</summary>
+    private readonly void Check(TextPosition? position, List<Block> blocks, string put = "")
+    {
+        if (position is not { } at) return;
+        if (at.Block >= blocks.Count) throw Wrong("A place lies in a block that is not there.");
+        var text = "";
+        if (blocks[at.Block] is Table table)
+        {
+            if (at.Row is not { } row || row > table.RowCount || at.Column is { } column && (row == table.RowCount || column >= table.ColumnCount)) throw Wrong("A place lies outside its table.");
+            if (at.Column is { } of) text = Cell(table, row, of)?.Text ?? "";
+        }
+        else if (at.Row is not null || at.Column is not null) throw Wrong("Only a place in a table has a row and a column.");
+        else if (blocks[at.Block] is TextBlock block) text = block.Text;
+        if (at.Offset > text.Length || string.CompareOrdinal(text, at.Offset, put, 0, put.Length) != 0) throw Wrong("A place or a text that was put in does not lie in the text of its block.");
+    }
+
+    private static TableCell? Cell(Table table, int row, int column)
+    {
+        int low = 0, high = table.Cells.Count;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (table.Cells[middle] is var cell && (cell.Row < row || cell.Row == row && cell.Column < column)) low = middle + 1; else high = middle;
+        }
+        return low < table.Cells.Count && table.Cells[low] is var found && found.Row == row && found.Column == column ? found : null;
     }
 
     private HiddenText Hidden()

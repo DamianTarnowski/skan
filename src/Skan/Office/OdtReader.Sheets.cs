@@ -177,11 +177,14 @@ internal sealed partial class OdtReader
                 case "annotation":
                     var from = _comments.Count;
                     Comment(new(BlockRole.Comment, 0xFFFFFF));
-                    // The model has no place for the cell a comment belongs to, so it is said in the text.
+                    // A block has no place for the cell a comment belongs to, so it is said in the text.
                     if (_comments.Count > from && TableBuilder.Flat(_comments[from..], _context).Text is { Length: > 0 } words)
                     {
+                        var address = SheetCells.Letters(column) + ListNumbers.Plain(row);
+                        var remark = _comments[from] is Trace { Remark: { } kept } ? kept : new();
                         _comments.RemoveRange(from, _comments.Count - from);
-                        _comments.Add(new Paragraph($"{SheetCells.Letters(column)}{ListNumbers.Plain(row)}: {words}") { Role = BlockRole.Comment });
+                        _comments.Add(new Trace([]) { Role = BlockRole.Comment, Remark = remark.With(words, address) });
+                        _comments.Add(new Paragraph($"{address}: {words}") { Role = BlockRole.Comment });
                     }
                     break;
                 case "detective" or "cell-range-source" or "forms": break;

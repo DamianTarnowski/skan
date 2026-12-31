@@ -15,6 +15,7 @@ internal sealed class PptxReader
     private readonly List<Block> _blocks = [];
     private readonly List<DocumentPage> _pages = [];
     private double _width, _height;
+    private Dictionary<string, string?>? _people; // who writes comments
 
     private PptxReader(Package package, string main, ReadContext context)
     {
@@ -48,7 +49,7 @@ internal sealed class PptxReader
                 else _context.Warn(WarningKind.LeftOut, "The file lists a slide more than once; it is given only the first time.");
             else _context.Warn(WarningKind.Damaged, "A slide is missing from the file.", number);
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The slides are damaged.");
-        return new() { Format = DocumentFormat.Pptx, Blocks = _blocks, Pages = _pages, PageCount = slides.Count, Info = _package.Info() };
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Pptx, Blocks = _blocks, Pages = _pages, PageCount = slides.Count, Info = _package.Info() }, _context);
     }
 
     private void Slide(string path, int number)
@@ -164,13 +165,54 @@ internal sealed class PptxReader
     {
         using var xml = _package.Xml(path);
         if (xml is null || !xml.Root()) return;
-        Search();
+        Search(null);
 
-        void Search()
+        void Search(Remark? remark)
         {
             for (var at = xml.Enter(); xml.Next(at);)
-                if (xml.Name is "text" or "txBody") { if (xml.Value() is { } text) to.Add(new Paragraph(text) { Role = BlockRole.Comment, Page = number }); }
-                else if (xml.Name is not "extLst") Search();
+                if (xml.Name is "text" or "txBody")
+                {
+                    if (xml.Value() is not { } text) continue;
+                    _context.Held(300);
+                    to.Add(new Trace([]) { Role = BlockRole.Comment, Page = number, Remark = remark ?? new() });
+                    to.Add(new Paragraph(text) { Role = BlockRole.Comment, Page = number });
+                }
+                else if (xml.Name is "cm" or "reply")
+                {
+                    string?[] values = new string?[6];
+                    xml.Many(["authorId", "id", "idx", "dt", "created", "status"], values);
+                    var author = values[0] is { } name ? People().GetValueOrDefault(name) : null;
+                    // Comments of old are named by their author and a number, and answers say so in what newer programs added.
+                    Search(new() { Author = author, Date = Revision.When(values[3] ?? values[4]), Thread = values[1] ?? values[0] + "/" + values[2], Parent = xml.Name == "reply" ? remark?.Thread : null, Resolved = values[5] is "resolved" or "closed" });
+                }
+                else if (xml.Name is not "extLst") Search(remark);
+                else if (remark is not null) Answered(remark);
         }
+
+        void Answered(Remark remark)
+        {
+            for (var at = xml.Enter(); xml.Next(at);)
+                if (xml.Name == "parentCm") remark.Parent = xml["authorId"] + "/" + xml["idx"];
+                else Answered(remark);
+        }
+    }
+
+    private Dictionary<string, string?> People()
+    {
+        if (_people is not null) return _people;
+        _people = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var relation in _package.Relations(_main).Values)
+        {
+            if (relation is not { Type: "commentAuthors" or "authors", External: false }) continue;
+            using var xml = _package.Xml(relation.Target);
+            if (xml is null || !xml.Root()) continue;
+            for (var at = xml.Enter(); xml.Next(at);)
+            {
+                if (xml.Name is not ("cmAuthor" or "author") || xml["id"] is not { } id) continue;
+                _context.Held(200);
+                _people.TryAdd(id, Revision.Who(xml["name"]));
+            }
+        }
+        return _people;
     }
 }

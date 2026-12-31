@@ -14,8 +14,8 @@ internal sealed class DocFile
     private const int PageSize = 512, MostBased = 32;
 
     // The indexes of the parts that the header of the file points to.
-    public const int Styles = 1, FootnoteMarks = 2, FootnoteTexts = 3, CommentTexts = 5, HeaderTexts = 11, Letters = 12, Paragraphs = 13, Text = 33, Shapes = 40, EndnoteMarks = 46, EndnoteTexts = 47,
-        Drawings = 50, BoxTexts = 56, ListDefinitions = 73, Lists = 74;
+    public const int Styles = 1, FootnoteMarks = 2, FootnoteTexts = 3, CommentMarks = 4, CommentTexts = 5, HeaderTexts = 11, Letters = 12, Paragraphs = 13, Text = 33, CommentAuthors = 36, CommentRanges = 37, Shapes = 40, CommentStarts = 42, CommentEnds = 43, EndnoteMarks = 46, EndnoteTexts = 47,
+        Drawings = 50, ChangeAuthors = 51, BoxTexts = 56, ListDefinitions = 73, Lists = 74, CommentDates = 112;
 
     /// <summary>A stretch of text that lies in one place, in letters of one or two bytes. Changes point to properties that hold for all of it.</summary>
     public readonly record struct Piece(int Start, int End, int Offset, int Width, int Changes, int ChangesLength);
@@ -39,7 +39,9 @@ internal sealed class DocFile
     public struct Letter
     {
         public Look Look;
-        public bool Deleted, Special, IsData;
+        public bool Deleted, Inserted, Special, IsData;
+        /// <summary>Who put it in and took it out, by the number of the author, and when, packed.</summary>
+        public int PutBy, PutAt, GoneBy, GoneAt;
         public int Symbol;
         public int? Picture;
     }
@@ -240,6 +242,39 @@ internal sealed class DocFile
         return letter;
     }
 
+    /// <summary>Who changed a letter while changes were tracked.</summary>
+    public Revision Revised(in Letter letter, bool gone)
+    {
+        var now = gone ? (gone, letter.GoneBy, letter.GoneAt) : (gone, letter.PutBy, letter.PutAt);
+        if (_revision is not null && now == _revised) return _revision;
+        _authors ??= Names(Part(ChangeAuthors));
+        _revised = now;
+        // The first name in the list stands for an author who is not known.
+        return _revision = new(gone ? ChangeKind.Deleted : ChangeKind.Inserted, now.Item2 > 0 && now.Item2 < _authors.Count ? _authors[now.Item2] : null, Revision.When(now.Item3));
+    }
+
+    private List<string?>? _authors;
+    private Revision? _revision;
+    private (bool, int, int) _revised;
+
+    /// <summary>A list of texts, each with its length in front; behind a head that says how many there are, unless they are written bare.</summary>
+    public List<string?> Names(ReadOnlySpan<byte> part, bool bare = false)
+    {
+        var names = new List<string?>();
+        var more = bare ? 0 : U16(part, 4); // bytes after each
+        if (!bare && U16(part, 0) != 0xFFFF) return names;
+        for (var at = bare ? 0 : 6; at + 2 <= part.Length;)
+        {
+            var length = U16(part, at) * 2;
+            _context.Work(1 + length / 16);
+            _context.Held(50 + length);
+            if (length > part.Length - at - 2) break;
+            names.Add(Revision.Who(Encoding.Unicode.GetString(part.Slice(at + 2, length))));
+            at += 2 + length + more;
+        }
+        return names;
+    }
+
     private ReadOnlySpan<byte> Changes(in Piece piece)
     {
         var part = Part(Text);
@@ -322,6 +357,11 @@ internal sealed class DocFile
                 case 0x4A30 when _styles.TryGetValue(U16(value, 0), out var style) && style.OfLetters: letter.Look = style.Look.Over(letter.Look); break;
                 case 0x2A33: letter.Look = below; break;
                 case 0x0800: letter.Deleted = value[0] is 1 or 0x81; break;
+                case 0x0801: letter.Inserted = value[0] is 1 or 0x81; break;
+                case 0x4804: letter.PutBy = U16(value, 0); break;
+                case 0x6805: letter.PutAt = I32(value, 0); break;
+                case 0x4863: letter.GoneBy = U16(value, 0); break;
+                case 0x6864: letter.GoneAt = I32(value, 0); break;
                 case 0x0855: letter.Special = value[0] is 1 or 0x81; break;
                 case 0x0806: letter.IsData = value[0] != 0; break;
                 case 0x6A03: (letter.Picture, letter.Special) = (I32(value, 0), true); break;

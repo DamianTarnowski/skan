@@ -38,7 +38,7 @@ internal sealed class XlsReader
         _context.Pages(sheets.Count);
         for (var number = _context.Options.FirstPage; number <= sheets.Count && _context.Options.Wants(number); number++) Sheet(sheets[number - 1], number);
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The sheets are damaged.");
-        return new() { Format = DocumentFormat.Xls, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _book.Info };
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Xls, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _book.Info }, _context);
     }
 
     private void Sheet(XlsBook.Sheet sheet, int number)
@@ -87,7 +87,7 @@ internal sealed class XlsReader
         private readonly XlsRecords _records = book._records;
         private readonly SheetCells _cells = new(book._context, number);
         private readonly List<Block> _headers = [], _footers = [], _shapes = [];
-        private readonly List<(int Row, int Column, int Object, StringBuilder? Text)> _notes = [];
+        private readonly List<(int Row, int Column, int Object, StringBuilder? Text, string? Author)> _notes = [];
         private readonly Dictionary<int, string> _noteTexts = [];
         private readonly Dictionary<(int, int), byte[]> _shared = [];
         private DocDrawings.Found _shape = new();
@@ -175,13 +175,16 @@ internal sealed class XlsReader
             }
             Settle();
             if (_isFrozen) _cells.Frozen = frozen;
-            // The model has no place for the cell a comment belongs to, so it is said in the text.
+            // A block has no place for the cell a comment belongs to, so it is said in the text.
             var comments = new List<Block>();
-            foreach (var (row, column, id, own) in _notes)
+            foreach (var (row, column, id, own, author) in _notes)
             {
                 if ((own?.ToString() ?? _noteTexts.GetValueOrDefault(id)) is not { Length: > 0 } text) continue;
                 if (own is null) _context.Characters(text.Length); // a hundred thousand comments may name one text
-                comments.Add(new Paragraph($"{SheetCells.Letters(column + 1)}{ListNumbers.Plain(row + 1)}: {text}") { Role = BlockRole.Comment, Page = number });
+                var address = SheetCells.Letters(column + 1) + ListNumbers.Plain(row + 1);
+                _context.Held(300);
+                comments.Add(new Trace([]) { Role = BlockRole.Comment, Page = number, Remark = new Remark { Author = author, Address = address }.With(text) });
+                comments.Add(new Paragraph($"{address}: {text}") { Role = BlockRole.Comment, Page = number });
             }
             return [.. _headers, .. _cells.Tables(sheet.Name), .. _footers, .. _shapes, .. comments];
         }
@@ -337,7 +340,7 @@ internal sealed class XlsReader
             if (!_book.IsOld)
             {
                 _records.U16();
-                _notes.Add((row, column, _records.U16(), null));
+                _notes.Add((row, column, _records.U16(), null, Revision.Who(_records.Length > 2 ? _records.Text() : null)));
                 return;
             }
             var length = _records.U16();
@@ -346,7 +349,7 @@ internal sealed class XlsReader
             _context.Characters(text.Length);
             // A long one goes on in records that name no cell.
             if (row == 0xFFFF && _notes.Count > 0) _notes[^1].Text!.Append(text);
-            else _notes.Add((row, column, 0, text));
+            else _notes.Add((row, column, 0, text, null));
         }
 
         /// <summary>What is drawn next: its description and the number of its picture. The records are cut between the shapes, so those that hold others are entered as if they held nothing.</summary>

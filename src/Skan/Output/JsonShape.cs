@@ -45,6 +45,11 @@ internal static class JsonShape
         (WarningKind.NeedsOcr, "needsOcr"), (WarningKind.UnreadableText, "unreadableText"), (WarningKind.Damaged, "damaged"), (WarningKind.LeftOut, "leftOut"), (WarningKind.HiddenText, "hiddenText"),
     ];
 
+    public static readonly (ChangeKind Value, string Name)[] Changes =
+    [
+        (ChangeKind.Inserted, "inserted"), (ChangeKind.Deleted, "deleted"), (ChangeKind.MovedFrom, "movedFrom"), (ChangeKind.MovedTo, "movedTo"),
+    ];
+
     public static string NameOf<T>((T Value, string Name)[] names, T value) where T : struct, Enum
     {
         foreach (var (known, name) in names)

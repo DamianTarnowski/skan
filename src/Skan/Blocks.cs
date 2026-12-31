@@ -1,4 +1,5 @@
 using System.Globalization;
+using Skan.Office;
 
 namespace Skan;
 
@@ -71,6 +72,9 @@ public abstract record TextBlock(string Text) : Block
     /// <see cref="Block.Page"/> and <see cref="Block.Bounds"/> give; otherwise those are the place of the first part.
     /// </summary>
     public IReadOnlyList<TextPart> Parts { get; init; } = [];
+
+    /// <summary>Only while the document is being read.</summary>
+    internal IReadOnlyList<TextMark> Marks { get; init; } = [];
 }
 
 /// <summary>A part of a text that goes on over a page or a column: from <paramref name="Start"/>, <paramref name="Length"/> characters (UTF-16). A word that was divided by a hyphen is cut where the hyphen stood.</summary>

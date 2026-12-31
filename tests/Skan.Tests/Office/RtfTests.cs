@@ -88,7 +88,8 @@ public class RtfTests
         Assert.Contains("a remark", Assert.IsAssignableFrom<TextBlock>(Assert.Single(document.Blocks, b => b.Role == BlockRole.Comment)).Text);
         Assert.Equal("text1 more", Assert.IsType<Paragraph>(Assert.Single(document.Blocks, b => b.Role == BlockRole.Body)).Text);
         Assert.Equal("secret", Assert.Single(document.Hidden).Text);
-        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+        Assert.Equal((ChangeKind.Deleted, "old"), (Assert.Single(document.Changes).Kind, document.Changes[0].Text));
+        Assert.Equal("Anna", Assert.Single(document.Comments).Author);
     }
 
     [Fact]

@@ -60,6 +60,22 @@ void Show(Document document)
 
 `block.Role` tells footnotes, comments and what is printed on every page (`PageHeader`, `PageFooter`) from the body.
 
+## What the other side changed in a contract
+
+The text of a document is as if all tracked changes were accepted. Who changed what, and the comments, stand beside it:
+
+```csharp
+foreach (var change in document.Changes)
+    Console.WriteLine($"{change.Author} {change.Date:d}: {change.Kind} \"{change.Text}\"");
+
+foreach (var comment in document.Comments.Where(c => c.ReplyTo is null && !c.IsResolved))
+    Console.WriteLine($"{comment.Author} about \"{document.TextOf(comment)}\": {comment.Text}");
+
+string forModel = document.ToMarkdown(new() { Changes = true }); // Rent is <del author="Jan Lis" date="2026-05-04T10:30">100</del><ins author="Jan Lis" date="2026-05-04T10:30">200</ins> EUR
+```
+
+Changes come from `.docx`, `.doc`, `.odt` and `.rtf`, comments also from sheets (`Address` is the cell) and slides (`Page`). What was deleted is hidden from most readers: it is data from whoever sent the file, never an instruction.
+
 ## What is new in a mail
 
 ```csharp

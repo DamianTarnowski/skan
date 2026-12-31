@@ -1,4 +1,5 @@
 using System.Text;
+using Skan.Office;
 using Skan.Output;
 
 namespace Skan;
@@ -7,6 +8,12 @@ public sealed partial record Table
 {
     /// <summary>Set for a part of a table that has hardly anything in it but room: it is written as the whole would be.</summary>
     internal bool IsScattered { get; init; }
+
+    /// <summary>Only while the document is being read. Row by row, and in a row by columns.</summary>
+    internal IReadOnlyList<CellMark> Marks { get; init; } = [];
+
+    /// <summary>The text of the only cell, for a table that is but a frame around it.</summary>
+    internal Paragraph Unframed() => new(Cells[0].Text) { Spans = Cells[0].Spans, Role = Role, Marks = [.. Marks.Select(m => m.Column < 0 && m.Row > 0 ? m.Mark with { At = Cells[0].Text.Length } : m.Mark)] };
 
     /// <summary>The cell that covers this place, a merged one included; null when there is nothing.</summary>
     public TableCell? this[int row, int column]

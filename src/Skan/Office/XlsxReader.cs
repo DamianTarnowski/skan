@@ -19,6 +19,7 @@ internal sealed class XlsxReader
     private XlsxStyles _styles = null!;
     private List<Words>? _strings;
     private bool _since1904;
+    private Dictionary<string, string?>? _people; // who writes in threads of comments
 
     /// <summary>The text of a cell. Its parts are only given when one of them says a colour or is too small to read, because then some may be seen and some not.</summary>
     private readonly record struct Words(string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts);
@@ -59,7 +60,7 @@ internal sealed class XlsxReader
         using (var xml = _package.Xml(PathOf("styles"))) _styles = XlsxStyles.Read(xml, _context);
         for (var number = _context.Options.FirstPage; number <= sheets.Count && _context.Options.Wants(number); number++) Sheet(sheets[number - 1], number);
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The sheets are damaged.");
-        return new() { Format = DocumentFormat.Xlsx, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _package.Info() };
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Xlsx, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _package.Info() }, _context);
     }
 
     private string PathOf(string type) => _relations.Values.FirstOrDefault(r => r.Type == type && !r.External).Target ?? "xl/" + type + ".xml";
@@ -107,19 +108,38 @@ internal sealed class XlsxReader
                 for (var at = xml.Enter(); xml.Next(at);)
                     if (xml.Name == "threadedComment")
                     {
-                        var address = xml["ref"] ?? "";
-                        for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "text" && xml.Value() is { } text) Add(address, text);
+                        string?[] values = new string?[6];
+                        xml.Many(["ref", "personId", "dT", "id", "parentId", "done"], values);
+                        var address = values[0] ?? "";
+                        var remark = new Remark
+                        {
+                            Author = values[1] is { } person ? People().GetValueOrDefault(person) : null, Date = Revision.When(values[2]), Address = Cell(address), Thread = values[3], Parent = values[4],
+                            Resolved = values[5] is "1" or "true",
+                        };
+                        for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "text" && xml.Value() is { } text) Add(address, text, remark);
                         seen.Add(address);
                     }
         }
         if (relations.Values.FirstOrDefault(r => r is { Type: "comments", External: false }).Target is not { } path) return;
         using var old = _package.Xml(path);
         if (old is null || !old.Root()) return;
+        var authors = new List<string?>();
         for (var at = old.Enter(); old.Next(at);)
-            if (old.Name == "commentList")
+            if (old.Name == "authors")
+                for (var list = old.Enter(); old.Next(list);)
+                {
+                    _context.Held(50);
+                    authors.Add(old.Name == "author" ? old.Value() : null);
+                }
+            else if (old.Name == "commentList")
                 for (var list = old.Enter(); old.Next(list);)
                     if (old.Name == "comment" && old["ref"] is var address && !seen.Contains(address ?? ""))
-                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Seen(Rich(old, true)));
+                    {
+                        var remark = new Remark { Author = old.Int("authorId") is >= 0 and var author && author < authors.Count ? authors[author] : null, Address = Cell(address) };
+                        for (var inner = old.Enter(); old.Next(inner);) if (old.Name == "text") Add(address ?? "", Seen(Rich(old, true)), remark);
+                    }
+
+        static string? Cell(string? address) => address is { Length: > 0 and <= 10 } ? address : null;
 
         string Seen(Words words)
         {
@@ -135,11 +155,33 @@ internal sealed class XlsxReader
             return text.ToString().Trim();
         }
 
-        // The model has no place for the cell a comment belongs to, so it is said in the text.
-        void Add(string address, string text)
+        // A block has no place for the cell a comment belongs to, so it is said in the text.
+        void Add(string address, string text, Remark remark)
         {
-            if (text.Length > 0) to.Add(new Paragraph(address.Length is > 0 and <= 10 ? address + ": " + text : text) { Role = BlockRole.Comment, Page = number });
+            if (text.Length == 0) return;
+            _context.Held(300);
+            to.Add(new Trace([]) { Role = BlockRole.Comment, Page = number, Remark = remark.With(text) });
+            to.Add(new Paragraph(address.Length is > 0 and <= 10 ? address + ": " + text : text) { Role = BlockRole.Comment, Page = number });
         }
+    }
+
+    private Dictionary<string, string?> People()
+    {
+        if (_people is not null) return _people;
+        _people = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var relation in _relations.Values)
+        {
+            if (relation is not { Type: "person", External: false }) continue;
+            using var xml = _package.Xml(relation.Target);
+            if (xml is null || !xml.Root()) continue;
+            for (var at = xml.Enter(); xml.Next(at);)
+            {
+                if (xml.Name != "person" || xml["id"] is not { } id) continue;
+                _context.Held(200);
+                _people.TryAdd(id, Revision.Who(xml["displayName"]));
+            }
+        }
+        return _people;
     }
 
     private List<Words> Strings()

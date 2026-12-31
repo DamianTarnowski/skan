@@ -12,6 +12,7 @@ internal sealed class TableBuilder(ReadContext context)
 
     private readonly List<Slot> _slots = [];
     private readonly Dictionary<int, int> _above = []; // the last cell that starts in a column
+    private readonly List<CellMark> _marks = [];
     private int _row = -1, _column;
     private bool _merged;
 
@@ -41,6 +42,39 @@ internal sealed class TableBuilder(ReadContext context)
         _above[_column] = _slots.Count;
         _slots.Add(new(_row, _column, rows, columns, text, spans));
         Move(listed ? 1 : columns);
+    }
+
+    /// <summary>Takes what was noted about places in the cell that comes next.</summary>
+    public void Mark(IReadOnlyList<TextMark> marks)
+    {
+        foreach (var mark in marks) _marks.Add(new(Math.Max(_row, 0), _column, mark));
+    }
+
+    /// <summary>Notes a row that was taken out while changes were tracked, in front of the one that comes next.</summary>
+    public void Gone(Revision revision, StringBuilder text)
+    {
+        if (text.Length == 0) return;
+        context.Held(200);
+        _marks.Add(new(_row + 1, -1, new(MarkKind.Change, 0) { Revision = revision, Gone = text }));
+    }
+
+    /// <summary>What was noted, for a table of which nothing else is left; null when there is nothing.</summary>
+    public Trace? Left(BlockRole role) => _marks.Count == 0 ? null : Loose(_marks, role);
+
+    /// <summary>The rows that were taken out in front of the only one or after it.</summary>
+    public Trace? Left(BlockRole role, bool after) => _marks.FindAll(m => m.Column < 0 && m.Row > 0 == after) is { Count: > 0 } marks ? Loose(marks, role) : null;
+
+    private static Trace Loose(List<CellMark> marks, BlockRole role)
+    {
+        for (var i = 1; i < marks.Count; i++) Part(marks[i - 1], marks[i]);
+        return new([.. marks.Select(m => m.Mark with { At = 0 })]) { Role = role };
+    }
+
+    /// <summary>Keeps apart what was taken out of two cells, or two rows, when nothing is left between them.</summary>
+    private static void Part(CellMark one, CellMark next)
+    {
+        if (one.Mark.Gone is not { } gone || next.Mark.Gone is null || next.Mark.Revision is not { } revision || one.Mark.Revision?.Joins(revision) != true) return;
+        if (one.Column < 0 || (one.Row, one.Column) != (next.Row, next.Column)) gone.Append(one.Row == next.Row && one.Column >= 0 ? '\t' : '\n');
     }
 
     // No program makes a table so wide, and the number of the column must not run over.
@@ -90,7 +124,11 @@ internal sealed class TableBuilder(ReadContext context)
             if (slot.Text.Length == 0) continue;
             cells.Add(new(slot.Row, column, slot.Text) { Spans = slot.Spans, RowSpan = Math.Min(slot.Rows, Rows - slot.Row), ColumnSpan = end - column });
         }
-        return new Table(Rows, width, cells) { Name = name, HeaderRows = Math.Min(headers, Rows), Page = page, Role = role, Bounds = bounds };
+        return new Table(Rows, width, cells)
+        {
+            Name = name, HeaderRows = Math.Min(headers, Rows), Page = page, Role = role, Bounds = bounds,
+            Marks = _marks.Count == 0 ? [] : _marks.ConvertAll(m => m.Column < 0 ? m : m with { Column = Math.Min(Rank(m.Column), width - 1) }),
+        };
 
         int Rank(int column)
         {
@@ -109,37 +147,63 @@ internal sealed class TableBuilder(ReadContext context)
     }
 
     /// <summary>Writes what lies in a cell as one text. A table in a cell becomes lines with tabs, since cells hold only text.</summary>
-    public static (string Text, IReadOnlyList<TextSpan> Spans) Flat(List<Block> blocks, ReadContext context, List<Block>? pictures = null)
+    public static (string Text, IReadOnlyList<TextSpan> Spans) Flat(List<Block> blocks, ReadContext context, List<Block>? pictures = null) => Flat(blocks, context, pictures, out _);
+
+    public static (string Text, IReadOnlyList<TextSpan> Spans) Flat(List<Block> blocks, ReadContext context, List<Block>? pictures, out IReadOnlyList<TextMark> marks)
     {
-        if (blocks is [TextBlock and not ListItem { Marker: not null } and var only]) return (only.Text, only.Spans);
+        if (blocks is [TextBlock and not ListItem { Marker: not null } and var only])
+        {
+            marks = only.Marks;
+            return (only.Text, only.Spans);
+        }
         var text = new TextBuilder();
+        // An item of a list is written with its bullet only when there is more in the cell, and what is gone is not more.
+        var alone = blocks.Count(b => b is not Trace) == 1;
         foreach (var block in blocks)
         {
             if (block is Picture) { pictures?.Add(block); continue; }
+            if (block is Trace trace) { text.Append(context, text.Length, trace.Marks, apart: true); continue; }
+            if (alone && block is ListItem { Marker: null } bare)
+            {
+                text.Append(bare.Text, bare.Spans, bare.Marks, context);
+                continue;
+            }
             if (text.Length > 0) text.Text.Append('\n');
             switch (block)
             {
                 case ListItem item:
                     text.Append((item.Marker ?? "•") + " ");
-                    text.Append(item.Text, item.Spans);
+                    text.Append(item.Text, item.Spans, item.Marks, context);
                     break;
-                case TextBlock other: text.Append(other.Text, other.Spans); break;
-                case Table table: Lines(table, text); break;
+                case TextBlock other: text.Append(other.Text, other.Spans, other.Marks, context); break;
+                case Table table: Lines(table, text, context); break;
             }
         }
         context.Work(text.Length / 16);
-        return text.Take();
+        return text.Take(out _, out marks);
     }
 
-    private static void Lines(Table table, TextBuilder to)
+    private static void Lines(Table table, TextBuilder to, ReadContext context)
     {
         var row = table.Cells[0].Row;
+        var (mark, last) = (0, -1);
         for (var i = 0; i < table.Cells.Count; i++)
         {
             var cell = table.Cells[i];
             if (i > 0) to.Text.Append(cell.Row == row ? '\t' : '\n');
             row = cell.Row;
+            // What was noted about rows that are gone and cells that are empty now belongs where the next text begins.
+            for (; mark < table.Marks.Count && table.Marks[mark] is var (markRow, markColumn, one) && (markRow < cell.Row || markRow == cell.Row && markColumn <= cell.Column); mark++)
+                Put(markRow == cell.Row && markColumn == cell.Column ? to.Length : to.Length - one.At);
             to.Append(cell.Text, cell.Spans);
+        }
+        for (; mark < table.Marks.Count; mark++) Put(to.Length - table.Marks[mark].Mark.At);
+
+        void Put(int at)
+        {
+            if (last == to.Length) Part(table.Marks[mark - 1], table.Marks[mark]);
+            last = to.Length;
+            to.Append(context, at, [table.Marks[mark].Mark]);
         }
     }
 }

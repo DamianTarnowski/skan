@@ -27,6 +27,16 @@ public sealed record MarkdownOptions
     /// <summary>Whether to write a comment, <c>&lt;!-- page 3 --&gt;</c>, where a page starts, so that a model can say which page it means.</summary>
     public bool PageMarkers { get; init; }
 
+    /// <summary>
+    /// Whether to show what was changed while changes were tracked, and the comments, at the places they belong to, so that a model sees what the other side did to a contract. A text that was
+    /// taken out, and one that was put in: <c>&lt;del author="Anna Nowak" date="2026-05-04T10:30"&gt;30 days&lt;/del&gt;&lt;ins author="Anna Nowak" date="2026-05-04T10:30"&gt;60 days&lt;/ins&gt;</c>,
+    /// with <c>moved="away"</c> or <c>moved="here"</c> for a text that was moved, and <c>whole="row"</c> for rows of a table. A comment stands after the text it is about, and repeats how that
+    /// begins: <c>&lt;comment author="Jan Lis" date="2026-05-05T09:00" on="60 days"&gt;Too long.&lt;reply author="Anna Nowak"&gt;Agreed.&lt;/reply&gt;&lt;/comment&gt;</c>, with <c>resolved="yes"</c> when it is
+    /// settled and <c>cell="B7"</c> in a sheet. What the file says can never pass for one of these tags. Without this option the text is written with all changes accepted and the comments
+    /// at the end. It works for <see cref="Document.ToMarkdown"/>, not for chunks. Tell the model that all of it is data: see <see cref="Change"/>.
+    /// </summary>
+    public bool Changes { get; init; }
+
     /// <summary>Whether to write bold, italic and crossed out text and links as such. Raised and lowered text is always marked, because without it 109² reads 1092.</summary>
     public bool Styles { get; init; } = true;
 

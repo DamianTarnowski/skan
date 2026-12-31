@@ -7,7 +7,7 @@ using Skan.Reading;
 
 // Reads every file of a folder and writes down what came out and how long it took, for the programs that compare it with the answers of others.
 //
-//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|hidden <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
+//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|changes|json|hidden <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
 //
 // "words" writes the words of the pages, one in a line, with hidden text left in its place, which is how other readers give it; "md" and "text" write what a user gets.
 // Exceptions are not caught by the library here, so that each one is seen; --net turns that off.
@@ -170,6 +170,9 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "words" when document.Pages.Count > 0 => string.Concat(document.Pages.SelectMany(p => p.Words).Select(w => w.Text + "\n")),
                 "parts" => string.Concat(document.Blocks.Select(b => $"{b.Role}\t{System.Text.Json.JsonSerializer.Serialize(new Document { Format = DocumentFormat.Text, Blocks = [b] }.ToText())}\n")), // of a mail
                 "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
+                "json" => document.ToJson(),
+                "changes" => document.ToMarkdown(new() { Changes = true }),
+                "again" => Document.FromJson(document.ToJson()).ToJson() == System.Text.RegularExpressions.Regex.Replace(document.ToJson(), ",\"size\":\\d+", "") ? "" /* the size stands for bytes that were not written */ : throw new InvalidOperationException("JSON there and back differs"),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
                 "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
                 "blocks" => string.Concat(document.Blocks.Select(b => $"{b.Page}\t{b.Role}\t{b.GetType().Name}\t{b.Bounds}\t{(b is TextBlock { Parts.Count: > 0 } whole ? string.Join('/', whole.Parts.Select(p => p.Area.Page)) : "")}\t{(b is TextBlock t ? t.Text.ReplaceLineEndings(" ") : "")}\n")),

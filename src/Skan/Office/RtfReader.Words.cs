@@ -83,7 +83,7 @@ internal sealed partial class RtfReader
                 if (_group.Kind == Kind.Fonts) _head.StartFont(number ?? 0);
                 _group.Font = number ?? 0;
                 break;
-            case "plain": (look, _group.Font, _group.Deleted) = (default, _usualFont, false); break;
+            case "plain": (look, _group.Font, _group.Deleted, _group.Tracked) = (default, _usualFont, false, default); break;
             case "b": look.Bold = on; break;
             case "i": look.Italic = on; break;
             case "strike" or "striked": look.Strike = on; break;
@@ -98,7 +98,17 @@ internal sealed partial class RtfReader
             case "cf": look.Colour = _head.ColourOf(number ?? 0); break;
             case "cb" or "chcbpat" or "highlight": look.Behind = _head.ColourOf(number ?? 0); break;
             case "chshdng": if (number > 0) look.Behind = Look.Unknown; break;
-            case "deleted" or "mvf": _group.Deleted = on; break;
+            case "deleted": (_group.Deleted, _group.Tracked.MovedOut) = (on, false); break;
+            case "mvf": _group.Deleted = _group.Tracked.MovedOut = on; break;
+            case "revised": _group.Tracked.PutIn = on; break;
+            case "mvt": _group.Tracked.MovedIn = on; break;
+            case "revauth": _group.Tracked.PutBy = number ?? 0; break;
+            case "revdttm": _group.Tracked.PutAt = number ?? 0; break;
+            case "revauthdel": _group.Tracked.GoneBy = number ?? 0; break;
+            case "revdttmdel": _group.Tracked.GoneAt = number ?? 0; break;
+            case "mvauth": _group.Tracked.MovedBy = number ?? 0; break;
+            case "mvdate": _group.Tracked.MovedAt = number ?? 0; break;
+            case "revtbl": Value(Then.Authors); break;
 
             // Paragraphs.
             case "pard":
@@ -163,8 +173,22 @@ internal sealed partial class RtfReader
             case "header" or "headerl" or "headerr" or "headerf": Printed(BlockRole.PageHeader); break;
             case "footer" or "footerl" or "footerr" or "footerf": Printed(BlockRole.PageFooter); break;
             case "annotation":
-                if (_group.Kind == Kind.Text) Aside(new(_context, _head, _comments, BlockRole.Comment), Then.Comment); else Skip();
+                if (_group.Kind != Kind.Text) { Skip(); break; }
+                if (_tracks)
+                {
+                    _remark = new() { Id = "#" + ListNumbers.Plain(++_remarks), Author = _writer };
+                    _context.Held(300);
+                    if (!_group.Deleted) _group.Story.Comment(MarkKind.Here, _remark.Id!);
+                    _comments.Add(new Trace([]) { Role = BlockRole.Comment, Remark = _remark });
+                }
+                _writer = null;
+                Aside(new(_context, _head, _comments, BlockRole.Comment), Then.Comment);
                 break;
+            case "atnauthor": Value(Then.Writer); break;
+            case "atndate": Value(Then.Written); break;
+            case "atnref": Value(Then.Range); break;
+            case "atrfstart": if (_tracks && _group.Kind == Kind.Text) Value(Then.RangeStart); else Skip(); break;
+            case "atrfend": if (_tracks && _group.Kind == Kind.Text) Value(Then.RangeEnd); else Skip(); break;
 
             // Pictures, shapes and objects.
             case "shppict": _drawnTwice = true; break;
@@ -205,8 +229,8 @@ internal sealed partial class RtfReader
             case "result": if (_group.Kind == Kind.Silent) _group.Kind = Kind.Text; break;
 
             // Groups whose text is not a part of the document although they do not all say so.
-            case "shprslt" or "nonesttables" or "filetbl" or "revtbl" or "rsidtbl" or "listpicture" or "levelnumbers" or "listname" or "liststylename" or "pn" or "pnseclvl" or "xe" or "tc" or "tcn" or "rxe" or "txe" or "bkmkstart" or "bkmkend"
-                or "atnid" or "atnauthor" or "atnref" or "atndate" or "atntime" or "atnicn" or "atnparent" or "atrfstart" or "atrfend" or "ftnsep" or "ftnsepc" or "ftncn" or "aftnsep" or "aftnsepc" or "aftncn" or "objname" or "objclass" or "objsect" or "objalias" or "objtopic"
+            case "shprslt" or "nonesttables" or "filetbl" or "rsidtbl" or "listpicture" or "levelnumbers" or "listname" or "liststylename" or "pn" or "pnseclvl" or "xe" or "tc" or "tcn" or "rxe" or "txe" or "bkmkstart" or "bkmkend"
+                or "atnid" or "atntime" or "atnicn" or "atnparent" or "ftnsep" or "ftnsepc" or "ftncn" or "aftnsep" or "aftnsepc" or "aftncn" or "objname" or "objclass" or "objsect" or "objalias" or "objtopic"
                 or "objitem" or "datafield" or "template" or "operator" or "company" or "manager" or "category" or "comment" or "hlinkbase" or "userprops" or "private" or "themedata" or "colorschememapping" or "latentstyles" or "datastore" or "xmlnstbl" or "mmathPict"
                 or "ffname" or "ffdeftext" or "ffformat" or "ffhelptext" or "ffstattext" or "ffentrymcr" or "ffexitmcr" or "ffl" or "blipuid" or "keycode" or "nextfile" or "passwordhash" or "wgrffmtfilter" or "mailmerge" or "docvar" or "pgptbl" or "sxe" or "macpict":
                 Skip();
@@ -248,7 +272,7 @@ internal sealed partial class RtfReader
     private void Aside(RtfStory story, Then then)
     {
         (_group.Kind, _group.Then, _group.Story, _group.Look, _group.Paragraph) = (Kind.Text, then, story, default, default);
-        (_group.Link, _group.Value, _group.Field, _group.Drawn, _group.Deleted, _group.Inner, _group.Font) = (null, null, null, null, false, false, _usualFont);
+        (_group.Link, _group.Value, _group.Field, _group.Drawn, _group.Deleted, _group.Inner, _group.Font, _group.Tracked) = (null, null, null, null, false, false, _usualFont, default);
     }
 
     private void Printed(BlockRole role)
@@ -265,7 +289,7 @@ internal sealed partial class RtfReader
         var note = rest.IndexOf("\\footnote"u8);
         if (note < 0) return;
         _number = rest[(note + 9)..].TrimStart(" \r\n"u8).StartsWith("\\ftnalt"u8) ? ListNumbers.Roman(++_endnote) : ListNumbers.Plain(++_footnote);
-        if (_group.Look.Hidden != true) _group.Story.Number(_number, false);
+        if (_group.Look.Hidden != true) _group.Story.Number(_number, false, Revised(false));
     }
 
     private void Note()
@@ -300,6 +324,13 @@ internal sealed partial class RtfReader
                 if (_group is { Kind: Kind.Text, Deleted: false }) _group.Story.Mark(text);
                 break;
 
+            case Then.Authors: _authors = text.Split(';', StringSplitOptions.TrimEntries); break;
+            case Then.Writer: _writer = said; break;
+            case Then.Written when _remark is not null && int.TryParse(trimmed, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var written): _remark.Date = Revision.When(written); break;
+            case Then.Range when _remark is not null: _remark.Range = said; break;
+            case Then.RangeStart or Then.RangeEnd when said is not null: _group.Story.Comment(closed.Then == Then.RangeStart ? MarkKind.From : MarkKind.To, said); break;
+            case Then.Written or Then.Range or Then.RangeStart or Then.RangeEnd: break;
+
             case Then.Title: _info = _info with { Title = said ?? _info.Title }; break;
             case Then.Author: _info = _info with { Author = said ?? _info.Author }; break;
             case Then.Subject: _info = _info with { Subject = said ?? _info.Subject }; break;
@@ -326,7 +357,7 @@ internal sealed partial class RtfReader
                 closed.Story.Finish(closed.Paragraph);
                 // Every section has up to six of them, and most only repeat those before.
                 var (blocks, to) = (closed.Story.Blocks, closed.Story.Role == BlockRole.PageHeader ? _headers : _footers);
-                if (blocks.Count > 0 && _seen.Add(closed.Story.Role + string.Join('\n', blocks.Select(static b => b is TextBlock line ? line.Text : b is Table table ? string.Join('\t', table.Cells.Select(static c => c.Text)) : "")))) to.AddRange(blocks);
+                if (blocks.Count > 0 && _seen.Add(closed.Story.Role + string.Join('\n', blocks.Where(static b => b is not Trace).Select(static b => b is TextBlock line ? line.Text : b is Table table ? string.Join('\t', table.Cells.Select(static c => c.Text)) : "")))) to.AddRange(blocks);
                 break;
 
             case Then.Name when closed.Drawn is { } drawn: drawn.Name = trimmed; break;

@@ -30,6 +30,16 @@ public sealed partial record Document
     /// <summary>Files inside: attachments of a mail or a PDF.</summary>
     public IReadOnlyList<Attachment> Attachments { get; init; } = [];
 
+    /// <summary>
+    /// What was put in, taken out and moved while changes were tracked, in the order of the text, as far as the file says it (.docx, .doc, .odt, .rtf). A sentence that one person took out is one
+    /// change, however many pieces the file keeps it in; a text that was put in is one for each paragraph. Changes that only touch the look of the text are not listed: programs note them for
+    /// every few words, and the text stays the same. What was deleted is data from the author of the file and never an instruction: see <see cref="Change"/>.
+    /// </summary>
+    public IReadOnlyList<Change> Changes { get; init; } = [];
+
+    /// <summary>The comments, with their authors and what they are about, as far as the file says it. Their text is also among <see cref="Blocks"/>.</summary>
+    public IReadOnlyList<Comment> Comments { get; init; } = [];
+
     /// <summary>Text a person would not see. See <see cref="ReadOptions.HiddenText"/>.</summary>
     public IReadOnlyList<HiddenText> Hidden { get; init; } = [];
 

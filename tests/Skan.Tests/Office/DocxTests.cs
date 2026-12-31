@@ -92,7 +92,7 @@ public class DocxTests
     {
         var document = Read(Docx("<w:p><w:del><w:r><w:delText>old</w:delText></w:r></w:del><w:ins><w:r><w:t>new</w:t></w:r></w:ins></w:p>"));
         Assert.Equal("new", ((Paragraph)Assert.Single(document.Blocks)).Text);
-        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+        Assert.Equal([(ChangeKind.Deleted, "old"), (ChangeKind.Inserted, "new")], document.Changes.Select(c => (c.Kind, c.Text)));
     }
 
     [Fact]

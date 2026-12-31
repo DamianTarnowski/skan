@@ -42,7 +42,7 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | | |
 |---|---|
 | PDF | the order of reading in columns, headings, lists, tables with and without lines, notes, page headers and footers, links, filled forms (also XFA), pictures, attached files such as the XML of an electronic invoice, bookmarks, tags; encrypted files with their password |
-| Word (`.docx`, `.doc`), RTF (`.rtf`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; changes as they would be accepted |
+| Word (`.docx`, `.doc`), RTF (`.rtf`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; the text with all changes accepted, and beside it who changed what and when |
 | Excel (`.xlsx`, `.xls`), OpenDocument (`.ods`) | cells as Excel shows them, with number, formula and address; several tables in one sheet |
 | PowerPoint (`.pptx`), OpenDocument (`.odp`) | slides in order of reading, tables, charts as tables (`.pptx`), speaker notes |
 | Mail (`.eml`, `.msg`) | who, when, the text, what is new in it and what is quoted, forwarded or a signature, attachments, mails inside mails, `winmail.dat` |

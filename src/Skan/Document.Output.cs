@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Skan.Output;
 using Skan.Quotes;
@@ -10,7 +11,7 @@ public sealed partial record Document
     /// The document as Markdown, meant for a language model: headings, lists and tables as such, without what is printed on every page. Letters that Markdown would take for
     /// its own marks are only guarded where they would change the structure, so it is not meant to be turned back into the same document.
     /// </summary>
-    public string ToMarkdown(MarkdownOptions? options = null) => MarkdownWriter.Write(Blocks, options ?? MarkdownOptions.Default);
+    public string ToMarkdown(MarkdownOptions? options = null) => MarkdownWriter.Write(Blocks, options ?? MarkdownOptions.Default, options is { Changes: true } && Changes.Count + Comments.Count > 0 ? new(this, options) : null);
 
     /// <summary>The document as plain text: a line for each block and each row of a table, with tabs between its columns.</summary>
     /// <param name="pageHeadersAndFooters">Whether to write what is printed at the top and bottom of every page.</param>
@@ -18,6 +19,45 @@ public sealed partial record Document
     /// <param name="signatures">Whether to write the signatures of mails.</param>
     public string ToText(bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true) =>
         MarkdownWriter.Plain(Blocks, new() { PageHeadersAndFooters = pageHeadersAndFooters, QuotedMails = quotedMails, Signatures = signatures });
+
+    /// <summary>The text a comment is about, with a line break between paragraphs and rows, and a tab between cells; empty when it is about a place and not about a text.</summary>
+    /// <param name="comment">One of <see cref="Comments"/>.</param>
+    public string TextOf(Comment comment)
+    {
+        ArgumentNullException.ThrowIfNull(comment);
+        return TextOf(comment, int.MaxValue);
+    }
+
+    /// <summary>The same, but no more than so many characters. A hundred thousand comments may be about the whole document.</summary>
+    internal string TextOf(Comment comment, int most)
+    {
+        if (comment is not { From: { Block: >= 0 } from, To: { } to } || to.Block < from.Block) return "";
+        var text = new StringBuilder();
+        var tries = most == int.MaxValue ? int.MaxValue : 1_000;
+        for (var i = from.Block; i <= to.Block && i < Blocks.Count && text.Length <= most && tries-- > 0; i++)
+        {
+            if (Blocks[i] is TextBlock block) Add(block.Text, i == from.Block ? from.Offset : 0, i == to.Block ? to.Offset : int.MaxValue, '\n');
+            if (Blocks[i] is not Table { Cells: var cells }) continue;
+            (int, int) first = i == from.Block ? (from.Row ?? 0, from.Column ?? -1) : (0, -1), last = i == to.Block ? (to.Row ?? 0, to.Column ?? -1) : (int.MaxValue, 0);
+            int low = 0, high = cells.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if ((cells[middle].Row, cells[middle].Column).CompareTo(first) < 0) low = middle + 1; else high = middle;
+            }
+            for (var row = -1; low < cells.Count && text.Length <= most && cells[low] is var cell && (cell.Row, cell.Column) is var place && place.CompareTo(last) <= 0; row = cell.Row, low++)
+                Add(cell.Text, place == first ? from.Offset : 0, place == last ? to.Offset : int.MaxValue, cell.Row == row ? '\t' : '\n');
+        }
+        return text.Length <= most ? text.ToString() : text.ToString(0, most) + "…";
+
+        void Add(string all, int start, int end, char between)
+        {
+            (start, end) = (Math.Clamp(start, 0, all.Length), Math.Clamp(end, 0, all.Length));
+            if (end <= start) return;
+            if (text.Length > 0) text.Append(between);
+            text.Append(all, start, most == int.MaxValue ? end - start : Math.Min(end - start, most + 1));
+        }
+    }
 
     /// <summary>
     /// Cuts the document into parts for search and for a model that cannot take all of it (RAG). The cuts follow the structure: a heading stays with the text under it, a table is cut

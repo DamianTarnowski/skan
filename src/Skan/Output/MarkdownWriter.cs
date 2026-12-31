@@ -7,15 +7,19 @@ namespace Skan.Output;
 /// <summary>Writes blocks as Markdown or as plain text.</summary>
 internal static class MarkdownWriter
 {
-    public static string Write(IEnumerable<Block> blocks, MarkdownOptions options)
+    public static string Write(IEnumerable<Block> blocks, MarkdownOptions options, Review? review = null)
     {
         var to = new StringBuilder();
         int? page = null;
         Block? previous = null;
         var part = BlockRole.Body;
+        var index = -1;
         foreach (var block in blocks)
         {
+            index++;
             if (options.LeavesOut(block)) continue;
+            Comment? comment = null;
+            if (review is not null && review.IsComment(index, out comment) && comment is null) continue;
             if (options.MailMarkers && block.Part() is var now && now != part && block is not Picture { Description: null or "" })
             {
                 Gap(to);
@@ -33,12 +37,46 @@ internal static class MarkdownWriter
             var start = to.Length;
             if (previous is ListItem && block is ListItem) to.Append('\n'); else Gap(to);
             var body = to.Length;
-            Write(to, block, options);
+            if (comment is not null) review!.Write(to, comment);
+            else if (review is null || !Write(to, block, options, review, index)) Write(to, block, options);
             if (to.Length == body) to.Length = start; // a picture without a description leaves nothing behind
             else previous = block;
         }
+        if (review is not null)
+            foreach (var piece in review.Rest)
+            {
+                Gap(to);
+                review.Write(to, piece, false, false);
+            }
         if (to.Length > 0) to.Append('\n');
         return to.ToString();
+    }
+
+    /// <summary>Writes a block with the changes and comments in it; false when there are none.</summary>
+    private static bool Write(StringBuilder to, Block block, MarkdownOptions options, Review review, int index)
+    {
+        if (block is Table table)
+        {
+            if (review.Of(index, table) is not var (whole, cells)) return false;
+            Write(to, whole, options, (review, cells));
+            return true;
+        }
+        if (review.Of(index) is not { } pieces) return false;
+        if (block is not TextBlock text || text is Code)
+        {
+            Write(to, block, options); // nothing can stand in it
+            foreach (var piece in pieces)
+            {
+                Gap(to);
+                review.Write(to, piece, false, false);
+            }
+            return true;
+        }
+        if (text is Heading heading) to.Append('#', Math.Clamp(heading.Level, 1, 6)).Append(' ');
+        else if (text is ListItem item) to.Append(' ', Math.Clamp(item.Level, 0, 12) * 4).Append(Mark(item.Marker)).Append(' ');
+        else if (pieces[0].Offset > 0 && StartsBlock(text.Text)) to.Append('\\');
+        review.Write(to, text is Heading ? text.Text.Replace('\n', ' ') : text.Text, text.Spans, pieces, options.Styles);
+        return true;
     }
 
     private static void Gap(StringBuilder to)
@@ -67,16 +105,19 @@ internal static class MarkdownWriter
                 else if (StartsBlock(text.Text)) to.Append('\\');
                 Inline.Markdown(to, text.Text, text.Spans, options.Styles);
                 break;
-            case Table table:
-                if (options.Tables == TableStyle.Html || options.Tables == TableStyle.HtmlWhenMerged && table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1)) Html(to, table, options.Styles);
-                else Pipes(to, table, options);
-                break;
+            case Table table: Write(to, table, options, null); break;
             case Picture { Description: { Length: > 0 } description }:
                 to.Append("![");
                 Inline.Markdown(to, description.ReplaceLineEndings(" ").Replace("]", "\\]"), [], false);
                 to.Append("]()");
                 break;
         }
+    }
+
+    private static void Write(StringBuilder to, Table table, MarkdownOptions options, (Review Review, Dictionary<int, List<Review.Piece>> Pieces)? review)
+    {
+        if (options.Tables == TableStyle.Html || options.Tables == TableStyle.HtmlWhenMerged && table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1)) Html(to, table, options.Styles, review);
+        else Pipes(to, table, options, review);
     }
 
     // Only "1." and "1)" are lists in Markdown; any other mark, such as "a)" or "§ 2.", is kept as text of the item.
@@ -91,7 +132,7 @@ internal static class MarkdownWriter
         return text[0] is '-' or '+' or '*' && (text.Length == 1 || text[1] is ' ' or '-' or '*');
     }
 
-    private static void Pipes(StringBuilder to, Table table, MarkdownOptions options)
+    private static void Pipes(StringBuilder to, Table table, MarkdownOptions options, (Review Review, Dictionary<int, List<Review.Piece>> Pieces)? review)
     {
         if (table.Name is { Length: > 0 } name)
         {
@@ -102,14 +143,14 @@ internal static class MarkdownWriter
         var shape = new TableShape(table);
         if (shape.IsScattered)
         {
-            Scattered(to, table, options);
+            Scattered(to, table, options, review);
             return;
         }
         for (var cell = 0; cell < table.Cells.Count;)
         {
             var isFirst = cell == 0;
             if (!isFirst) to.Append('\n');
-            cell = Row(to, table, shape, cell, options);
+            cell = Row(to, table, shape, cell, options, review);
             if (!isFirst) continue;
             to.Append("\n|");
             for (var column = 0; column < shape.Columns; column++) to.Append("---|");
@@ -117,7 +158,7 @@ internal static class MarkdownWriter
     }
 
     /// <summary>The row whose first cell is at <paramref name="cell"/>. Gives the index of the first cell after it.</summary>
-    public static int Row(StringBuilder to, Table table, TableShape shape, int cell, MarkdownOptions options)
+    public static int Row(StringBuilder to, Table table, TableShape shape, int cell, MarkdownOptions options, (Review Review, Dictionary<int, List<Review.Piece>> Pieces)? review = null)
     {
         to.Append('|');
         var row = table.Cells[cell].Row;
@@ -126,8 +167,12 @@ internal static class MarkdownWriter
             to.Append(' ');
             if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && shape.Column(c.Column) == column)
             {
-                var (text, spans) = Inline.Trimmed(c.Text, c.Spans);
-                Inline.Markdown(to, text, spans, options.Styles, cell: true);
+                if (review is var (writer, all) && all.TryGetValue(cell, out var pieces)) writer.Write(to, c.Text, c.Spans, pieces, options.Styles, cell: true);
+                else
+                {
+                    var (text, spans) = Inline.Trimmed(c.Text, c.Spans);
+                    Inline.Markdown(to, text, spans, options.Styles, cell: true);
+                }
                 cell++;
             }
             to.Append(" |");
@@ -139,19 +184,23 @@ internal static class MarkdownWriter
     public static string Address(TableCell cell) => cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}");
 
     /// <summary>A cell on each line, with its address, when there is hardly anything in a table but room.</summary>
-    private static void Scattered(StringBuilder to, Table table, MarkdownOptions options)
+    private static void Scattered(StringBuilder to, Table table, MarkdownOptions options, (Review Review, Dictionary<int, List<Review.Piece>> Pieces)? review)
     {
         var isFirst = true;
-        foreach (var cell in table.Cells)
+        for (var i = 0; i < table.Cells.Count; i++)
         {
-            if (cell.Text.Length == 0) continue;
+            var cell = table.Cells[i];
+            List<Review.Piece>? pieces = null;
+            review?.Pieces.TryGetValue(i, out pieces);
+            if (cell.Text.Length == 0 && pieces is null) continue;
             to.Append(isFirst ? "- " : "\n- ").Append(Address(cell)).Append(": ");
-            Inline.Markdown(to, cell.Text.Replace('\n', ' '), cell.Spans, options.Styles); // one sign for one, or the spans would point elsewhere
+            if (pieces is not null) review!.Value.Review.Write(to, cell.Text.Replace('\n', ' '), cell.Spans, pieces, options.Styles);
+            else Inline.Markdown(to, cell.Text.Replace('\n', ' '), cell.Spans, options.Styles); // one sign for one, or the spans would point elsewhere
             isFirst = false;
         }
     }
 
-    public static void Html(StringBuilder to, Table table, bool styles = true)
+    public static void Html(StringBuilder to, Table table, bool styles = true, (Review Review, Dictionary<int, List<Review.Piece>> Pieces)? review = null)
     {
         to.Append("<table>");
         if (table.Name is { Length: > 0 } name) to.Append("<caption>").Append(WebUtility.HtmlEncode(name)).Append("</caption>");
@@ -160,8 +209,9 @@ internal static class MarkdownWriter
         var free = new int[shape.Columns];
         var row = -1;
         var column = 0;
-        foreach (var cell in table.Cells)
+        for (var index = 0; index < table.Cells.Count; index++)
         {
+            var cell = table.Cells[index];
             if (shape.Row(cell.Row) != row)
             {
                 to.Append(row >= 0 ? "</tr>\n<tr>" : "\n<tr>");
@@ -177,7 +227,8 @@ internal static class MarkdownWriter
             if (down > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{down}\"");
             if (across > 1) to.Append(CultureInfo.InvariantCulture, $" colspan=\"{across}\"");
             to.Append('>');
-            Inline.Html(to, cell.Text, cell.Spans, styles);
+            if (review is var (writer, all) && all.TryGetValue(index, out var pieces)) writer.Write(to, cell.Text, cell.Spans, pieces, styles, html: true);
+            else Inline.Html(to, cell.Text, cell.Spans, styles);
             to.Append("</").Append(tag).Append('>');
             if (!shape.IsScattered) for (var i = at; i < at + across; i++) free[i] = row + down;
             column = Math.Max(column, at + across);

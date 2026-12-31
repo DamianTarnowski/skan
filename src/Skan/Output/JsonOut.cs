@@ -57,6 +57,30 @@ internal sealed class JsonOut
         _to.WriteEndArray();
         List("pages", document.Pages, Write);
         List("attachments", document.Attachments, a => Write(a, inside));
+        List("changes", document.Changes, c =>
+        {
+            _to.WriteString("kind", JsonShape.NameOf(JsonShape.Changes, c.Kind));
+            Text("text", c.Text);
+            Text("author", c.Author);
+            Date("date", c.Date);
+            Place("at", c.At);
+        });
+        List("comments", document.Comments, c =>
+        {
+            Text("text", c.Text);
+            Text("author", c.Author);
+            Date("date", c.Date);
+            if (c.IsResolved) _to.WriteBoolean("resolved", true);
+            Number("replyTo", c.ReplyTo);
+            Number("page", c.Page);
+            Text("address", c.Address);
+            Place("from", c.From);
+            Place("to", c.To);
+            if (c.Blocks.Count == 0) return;
+            _to.WriteStartArray("blocks");
+            foreach (var block in c.Blocks) _to.WriteNumberValue(block);
+            _to.WriteEndArray();
+        });
         List("hidden", document.Hidden, h =>
         {
             Text("text", h.Text);
@@ -197,6 +221,17 @@ internal sealed class JsonOut
             _to.WriteEndObject();
         }
         _to.WriteEndArray();
+    }
+
+    private void Place(string name, TextPosition? at)
+    {
+        if (at is not { } place) return;
+        _to.WriteStartObject(name);
+        _to.WriteNumber("block", place.Block);
+        if (place.Offset != 0) _to.WriteNumber("offset", place.Offset);
+        Number("row", place.Row);
+        Number("column", place.Column);
+        _to.WriteEndObject();
     }
 
     private void Place(int? page, Bounds? bounds)

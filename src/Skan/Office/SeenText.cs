@@ -11,6 +11,9 @@ internal sealed class SeenText(ReadContext context)
 
     public TextBuilder Text { get; } = new();
 
+    /// <summary>Who put in the text that is judged next while changes were tracked.</summary>
+    public Revision? Change { get; set; }
+
     /// <summary>Takes how each part of the text looks, for a reader that has yet to learn what the letters look like around it.</summary>
     public List<TextPart>? Parts { get; set; }
 
@@ -33,6 +36,7 @@ internal sealed class SeenText(ReadContext context)
         }
         else if (!blank) Reveal();
         Text.Mark(from, look.Style, link);
+        if (Change is not null) Text.Changed(context, from, Change);
         if (Parts is null) return;
         context.Held(2 * TextPart.SizeWhileRead); // here and in the list of the whole cell
         Parts.Add(new(from, text.Length - from, look));

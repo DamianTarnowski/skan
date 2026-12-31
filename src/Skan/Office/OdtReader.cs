@@ -20,6 +20,10 @@ internal sealed partial class OdtReader
     private bool _isSheet;
     private int _fields; // how many page numbers and the like a header has
     private string? _mark; // the number of a note, until its first paragraph takes it
+    private readonly Dictionary<string, (Revision Revision, StringBuilder? Gone)> _changes = new(StringComparer.Ordinal); // by the names the text calls them
+    private readonly HashSet<string> _begun = new(StringComparer.Ordinal); // those that put in what is being read
+    private readonly Stack<string> _around = new(); // the same in their order, and some that have ended since
+    private int _named; // comments that needed a name
 
     /// <summary>Where in the document something lies.</summary>
     /// <param name="Role">What part of the document it is.</param>
@@ -97,17 +101,19 @@ internal sealed partial class OdtReader
                         else Flow(blocks, new(BlockRole.Body, 0xFFFFFF));
                     }
         }
-        if (blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
+        if (!blocks.Exists(static b => b is not Trace) && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
         blocks.InsertRange(0, before);
         blocks.AddRange(_notes);
         blocks.AddRange(_comments);
         blocks.AddRange(after);
+        // Whatever the text did not name is gone from the document all the same.
+        foreach (var (revision, gone) in _changes.Values) if (gone is { Length: > 0 }) blocks.Add(new Trace([new(MarkKind.Change, 0) { Revision = revision, Gone = gone }]) { Nowhere = true });
         var info = new DocumentInfo();
         using (var meta = _package.Xml("meta.xml"))
             if (meta is not null && meta.Root())
                 for (var at = meta.Enter(); meta.Next(at);)
                     if (meta.Name == "meta") info = Package.Properties(meta, info);
-        return new() { Format = format, Blocks = blocks, Pages = _pages, PageCount = format == DocumentFormat.Odt ? null : _pageCount, Info = info };
+        return MarkCollector.Collect(new() { Format = format, Blocks = blocks, Pages = _pages, PageCount = format == DocumentFormat.Odt ? null : _pageCount, Info = info }, _context);
     }
 
     /// <summary>Headers and footers, which most kinds of pages have alike.</summary>
@@ -148,7 +154,16 @@ internal sealed partial class OdtReader
             case "table": Table(to, place); break;
             case "section": Children(to, place with { Hidden = place.Hidden || _xml["display"] is "none" || _xml["display"] is "condition" && _xml.Is("is-hidden") }); break;
             case "tracked-changes": Changes(); break;
-            case "annotation": Comment(place); break;
+            case "change" or "change-start" or "change-end":
+                if (Change() is var (revision, gone)) to.Add(new Trace([new(MarkKind.Change, 0) { Revision = revision, Gone = gone }]) { Role = place.Role });
+                break;
+            case "annotation":
+                to.Add(new Trace([new(MarkKind.From, 0) { Comment = Comment(place) }]) { Role = place.Role });
+                break;
+            case "annotation-end" when _xml["name"] is { } name:
+                _context.Held(200);
+                to.Add(new Trace([new(MarkKind.To, 0) { Comment = name }]) { Role = place.Role });
+                break;
             case "frame" or "image" or "object" or "g" or "custom-shape" or "rect" or "ellipse" or "circle" or "line" or "polyline" or "polygon" or "path" or "regular-polygon" or "connector" or "caption" or "measure":
                 Drawing(to, place);
                 break;
@@ -158,12 +173,97 @@ internal sealed partial class OdtReader
         }
     }
 
+    /// <summary>What was changed is listed in front of the text, and the text only names it. Spreadsheets list what was in the cells, for which there is no place.</summary>
     private void Changes()
     {
         for (var at = _xml.Enter(); _xml.Next(at);)
+        {
+            var id = _xml["id"];
             for (var inner = _xml.Enter(); _xml.Next(inner);)
-                if (_xml.Name == "deletion") _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out.");
+            {
+                if (_isSheet || id is null)
+                {
+                    if (_xml.Name == "deletion") _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out.");
+                    continue;
+                }
+                if (_xml.Name is not ("deletion" or "insertion")) continue;
+                var gone = _xml.Name == "deletion" ? new StringBuilder() : null;
+                string? author = null, date = null;
+                for (var part = _xml.Enter(); _xml.Next(part);)
+                {
+                    if (_xml.Name != "change-info")
+                    {
+                        if (gone is not null) Lost(gone);
+                        continue;
+                    }
+                    for (var info = _xml.Enter(); _xml.Next(info);)
+                    {
+                        if (_xml.Name == "creator") author = _xml.Value();
+                        else if (_xml.Name == "date") date = _xml.Value();
+                    }
+                }
+                _context.Held(300);
+                _changes.TryAdd(id, (new(gone is null ? ChangeKind.Inserted : ChangeKind.Deleted, author, Revision.When(date)), gone));
+            }
+        }
     }
+
+    /// <summary>The text of an element that is gone, with a line for every paragraph.</summary>
+    private void Lost(StringBuilder to)
+    {
+        if (_xml.Name is "p" or "h" && to.Length > 0 && to[^1] is not ('\n' or '\t')) to.Append('\n');
+        if (_xml.Name is "table-cell" && to.Length > 0 && to[^1] != '\n') to.Append('\t');
+        if (_xml.Name is "table-row" && to.Length > 0 && to[^1] != '\n') to.Append('\n');
+        for (var at = _xml.Enter(); _xml.NextNode(at);)
+        {
+            if (_xml.AtText)
+            {
+                _raw.Clear();
+                _xml.CopyText(_raw);
+                foreach (var piece in _raw.GetChunks())
+                    foreach (var sign in piece.Span)
+                        if (sign is not (' ' or '\t' or '\r' or '\n')) to.Append(sign);
+                        else if (to.Length > 0 && !char.IsWhiteSpace(to[^1])) to.Append(' ');
+                continue;
+            }
+            switch (_xml.Name)
+            {
+                case "s":
+                    var count = Math.Clamp(_xml.Int("c") ?? 1, 1, 10_000);
+                    _context.Characters(count);
+                    to.Append(' ', count);
+                    break;
+                case "tab": to.Append('\t'); break;
+                case "line-break": to.Append('\n'); break;
+                case "note-citation" or "annotation" or "tracked-changes" or "script" or "ruby-text" or "title" or "desc": break;
+                default: Lost(to); break;
+            }
+        }
+    }
+
+    /// <summary>Takes a change that the text names: what was put in goes from here on or ends here, what was taken out is given back, once.</summary>
+    private (Revision Revision, StringBuilder Gone)? Change()
+    {
+        if (_xml["change-id"] is not { } id || !_changes.TryGetValue(id, out var change)) return null;
+        if (_xml.Name == "change-start")
+        {
+            if (change.Gone is null && _begun.Add(id)) _around.Push(id);
+        }
+        else if (_xml.Name == "change-end")
+        {
+            _begun.Remove(id);
+            while (_around.TryPeek(out var last) && !_begun.Contains(last)) _around.Pop();
+        }
+        else if (change.Gone is { Length: > 0 } gone)
+        {
+            _changes.Remove(id);
+            return (change.Revision, gone);
+        }
+        return null;
+    }
+
+    /// <summary>Who put in the text that is being read. A comment is no part of it.</summary>
+    private Revision? Putter(Place place) => _around.TryPeek(out var id) && place.Role != BlockRole.Comment ? _changes[id].Revision : null;
 
     private void Paragraph(List<Block> to, Place place)
     {
@@ -181,7 +281,7 @@ internal sealed partial class OdtReader
         }
         Inline(line, place);
         line.Seen.Reveal();
-        var (text, spans) = line.Seen.Text.Take(out var start);
+        var (text, spans) = line.Seen.Text.Take(out var start, out var marks);
         if (text.Length > 0 && line.Seen.Parts is { } parts)
         {
             if (_partsEnd > 0) _parts!.Add(new(_partsEnd++, 1, default)); // the end of the line before
@@ -207,12 +307,13 @@ internal sealed partial class OdtReader
             if ((level ?? style.Heading) is { } heading)
             {
                 text = text.Replace('\n', ' ');
-                if (mark is { Length: > 0 }) (text, spans) = (mark + " " + text, [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })]);
-                to.Add(new Heading(text, Math.Clamp(heading, 1, 6)) { Spans = spans, Role = place.Role });
+                if (mark is { Length: > 0 }) (text, spans, marks) = (mark + " " + text, [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], TextBuilder.Moved(marks, mark.Length + 1));
+                to.Add(new Heading(text, Math.Clamp(heading, 1, 6)) { Spans = spans, Role = place.Role, Marks = marks });
             }
-            else if (item) to.Add(new ListItem(text) { Spans = spans, Level = place.Item!.Level, Marker = mark, Role = place.Role });
-            else to.Add(new Paragraph(text) { Spans = spans, Role = place.Role });
+            else if (item) to.Add(new ListItem(text) { Spans = spans, Level = place.Item!.Level, Marker = mark, Role = place.Role, Marks = marks });
+            else to.Add(new Paragraph(text) { Spans = spans, Role = place.Role, Marks = marks });
         }
+        else if (marks.Count > 0) to.Add(new Trace(marks) { Role = place.Role });
         to.AddRange(line.After);
         if (line.Concealed) _embedded.Conceal(to, HiddenReason.Marked, outer);
     }
@@ -277,7 +378,14 @@ internal sealed partial class OdtReader
                 case "tab": Put(line, place, "\t"); line.Space = false; break;
                 case "line-break": Put(line, place, "\n"); break;
                 case "note": Note(line, around); break;
-                case "annotation": Comment(around); break;
+                case "annotation":
+                    var comment = Comment(around);
+                    line.Seen.Text.Comment(_context, MarkKind.From, comment);
+                    break;
+                case "annotation-end" when _xml["name"] is { } name: line.Seen.Text.Comment(_context, MarkKind.To, name); break;
+                case "change" or "change-start" or "change-end":
+                    if (Change() is var (revision, gone)) line.Seen.Text.Gone(_context, revision, gone.ToString());
+                    break;
                 case "page-number" or "page-count" or "sheet-name" or "date" or "time" or "file-name" when _isSheet && place.Role is BlockRole.PageHeader or BlockRole.PageFooter: _fields++; break;
                 case "ruby":
                     for (var ruby = _xml.Enter(); _xml.Next(ruby);)
@@ -294,7 +402,7 @@ internal sealed partial class OdtReader
                 case "p" or "h" or "list" or "table" or "frame" or "g" or "custom-shape" or "rect" or "ellipse" or "circle" or "line" or "polyline" or "polygon" or "path" or "regular-polygon" or "connector" or "caption" or "measure":
                     Flow(line.After, around with { Item = null });
                     break;
-                case "script" or "annotation-end" or "change" or "change-start" or "change-end" or "bookmark" or "bookmark-start" or "bookmark-end" or "event-listeners" or "soft-page-break" or "alphabetical-index-mark"
+                case "script" or "annotation-end" or "bookmark" or "bookmark-start" or "bookmark-end" or "event-listeners" or "soft-page-break" or "alphabetical-index-mark"
                     or "toc-mark" or "reference-mark": break;
                 default: Inline(line, _xml["display"] is "none" ? place with { Hidden = true } : place); break; // a field may set a value and not show it
             }
@@ -306,6 +414,7 @@ internal sealed partial class OdtReader
         _context.Characters(text.Length);
         var from = line.Text.Length;
         line.Text.Append(text);
+        line.Seen.Change = Putter(place);
         line.Seen.Judge(from, line.Look, line.Behind, place.Hidden, line.Link);
         line.Space = true;
     }
@@ -325,6 +434,7 @@ internal sealed partial class OdtReader
                 line.Text.Append(space ? ' ' : sign);
                 line.Space = space;
             }
+        line.Seen.Change = Putter(place);
         line.Seen.Judge(from, line.Look, line.Behind, place.Hidden, line.Link);
     }
 
@@ -338,6 +448,7 @@ internal sealed partial class OdtReader
                 number = place.Hidden || look.Unseen(line.Behind) is not null ? null : citation;
                 var from = line.Text.Length;
                 line.Text.Append(citation);
+                line.Seen.Change = Putter(place);
                 line.Seen.Judge(from, look, line.Behind, place.Hidden, null);
             }
             else if (_xml.Name == "note-body")
@@ -351,12 +462,20 @@ internal sealed partial class OdtReader
         line.Space = false;
     }
 
-    private void Comment(Place place)
+    /// <summary>Reads a comment and gives its name, which the end of the text it is about repeats.</summary>
+    private string Comment(Place place)
     {
+        var (name, resolved, parent) = (_xml["name"] ?? "#" + ListNumbers.Plain(++_named), _xml.Is("resolved"), _xml["parent-name"]);
+        string? author = null, date = null;
         var blocks = new List<Block>();
         for (var at = _xml.Enter(); _xml.Next(at);)
-            if (_xml.Name is not ("creator" or "date" or "date-string" or "creator-initials" or "sender-initials")) Flow(blocks, new(BlockRole.Comment, 0xFFFFFF, place.Hidden));
+            if (_xml.Name == "creator") author = _xml.Value();
+            else if (_xml.Name == "date") date = _xml.Value();
+            else if (_xml.Name is not ("date-string" or "creator-initials" or "sender-initials")) Flow(blocks, new(BlockRole.Comment, 0xFFFFFF, place.Hidden));
+        _context.Held(300);
+        if (!place.Hidden || _context.KeepHidden) _comments.Add(new Trace([]) { Role = BlockRole.Comment, Remark = new() { Id = name, Thread = name, Parent = parent, Author = author, Date = Revision.When(date), Resolved = resolved } });
         _comments.AddRange(blocks);
+        return name;
     }
 
     /// <summary>Reads a shape or a frame: the text in it, or the picture with what is said about it.</summary>
@@ -446,9 +565,10 @@ internal sealed partial class OdtReader
         if (table.Build(headers: headers, role: place.Role) is { } made)
         {
             // A table of one cell is a frame around text.
-            if (made is { RowCount: 1, ColumnCount: 1 }) to.Add(new Paragraph(made.Cells[0].Text) { Spans = made.Cells[0].Spans, Role = place.Role });
+            if (made is { RowCount: 1, ColumnCount: 1 }) to.Add(made.Unframed());
             else to.Add(name == "local-table" ? made with { Name = null } : made);
         }
+        else if (table.Left(place.Role) is { } left) to.Add(left);
         to.AddRange(pictures);
 
         void Rows(bool header, Place where)
@@ -466,7 +586,7 @@ internal sealed partial class OdtReader
         void Row(bool header, Place where)
         {
             var again = Math.Clamp(_xml.Int("number-rows-repeated") ?? 1, 1, 1 << 20);
-            var cells = new List<(string Text, IReadOnlyList<TextSpan> Spans, int Columns, int Rows, int Again)>();
+            var cells = new List<(string Text, IReadOnlyList<TextSpan> Spans, IReadOnlyList<TextMark> Marks, int Columns, int Rows, int Again)>();
             for (var at = _xml.Enter(); _xml.Next(at);)
             {
                 if (_xml.Name is not ("table-cell" or "covered-table-cell")) continue;
@@ -474,8 +594,9 @@ internal sealed partial class OdtReader
                 int columns = _xml.Int("number-columns-spanned") ?? 1, rows = _xml.Int("number-rows-spanned") ?? 1, repeated = Math.Clamp(_xml.Int("number-columns-repeated") ?? 1, 1, 1 << 14);
                 var blocks = new List<Block>();
                 Children(blocks, where with { Hidden = where.Hidden || covered });
-                var (text, spans) = covered ? ("", []) : TableBuilder.Flat(blocks, _context, pictures);
-                cells.Add((text, spans, columns, rows, covered ? -repeated : repeated));
+                IReadOnlyList<TextMark> marks = [];
+                var (text, spans) = covered ? ("", []) : TableBuilder.Flat(blocks, _context, pictures, out marks);
+                cells.Add((text, spans, marks, columns, rows, covered ? -repeated : repeated));
             }
             if (cells.TrueForAll(c => c.Text.Length == 0)) again = Math.Min(again, 2); // nothing is said by a thousand empty rows
             for (var i = 0; i < again; i++)
@@ -484,6 +605,8 @@ internal sealed partial class OdtReader
                 _context.Work(1 + cells.Count);
                 if (header && headers == table.Rows - 1) headers++;
                 foreach (var cell in cells)
+                {
+                    if (i == 0) table.Mark(cell.Marks); // copies say nothing new
                     if (cell.Again < 0 || cell.Text.Length == 0 && (cell.Columns == 1 || cell.Again > 1)) table.Skip(Math.Abs(cell.Again));
                     else
                         for (var j = 0; j < cell.Again; j++)
@@ -491,6 +614,7 @@ internal sealed partial class OdtReader
                             if (i + j > 0) _context.Characters(cell.Text.Length);
                             table.Add(cell.Text, cell.Spans, cell.Columns, cell.Rows, listed: true);
                         }
+                }
             }
         }
     }

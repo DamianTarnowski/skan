@@ -32,6 +32,7 @@ internal sealed partial class RtfReader
     private enum Then : byte
     {
         Nothing, Font, Style, Mark, Code, Note, Header, Comment, Box, Shape, Name, Property, Picture, Object, LevelText, Level, List, Override,
+        Authors, Writer, Written, Range, RangeStart, RangeEnd,
         Title, Author, Subject, Remark, Keywords, Producer, Created, Modified,
         Raised, Lowered, Under, Degree, Part, Bracketed, Open, Shut, Between, Sign, Sum,
     }
@@ -70,6 +71,14 @@ internal sealed partial class RtfReader
         public int Parts { get; set; }
     }
 
+    /// <summary>What is said about the changes a text went through.</summary>
+    private struct Tracked
+    {
+        public bool PutIn, MovedIn, MovedOut;
+        /// <summary>Who and when: the number of the author and the packed date, for what was put in, taken out and moved.</summary>
+        public int PutBy, PutAt, GoneBy, GoneAt, MovedBy, MovedAt;
+    }
+
     private struct Group
     {
         public Kind Kind;
@@ -77,6 +86,7 @@ internal sealed partial class RtfReader
         public bool Unknown, Inner, Deleted, Root, Rooted;
         public int Font, Skip;
         public Look Look;
+        public Tracked Tracked;
         public RtfParagraph Paragraph;
         public string? Link;
         public RtfStory Story;
@@ -103,6 +113,13 @@ internal sealed partial class RtfReader
     private string? _number; // of the note whose text comes next
     private char _high; // the first half of a letter that takes two
     private bool _drawnTwice;
+    private bool _tracks = true; // whether somebody asks for the changes and the comments
+    private string[] _authors = [];
+    private Revision? _revision; // the last one, for the numbers beside it
+    private (ChangeKind, int, int) _revised;
+    private string? _writer; // of the comment that comes next
+    private Remark? _remark; // the comment that is being read
+    private int _remarks;
 
     // What the entries of the tables in front say, until they end.
     private int? _outline, _below;
@@ -130,14 +147,14 @@ internal sealed partial class RtfReader
         var reader = new RtfReader(data, context);
         reader.Walk();
         Block[] blocks = [.. reader._headers, .. reader._body, .. reader._footnotes, .. reader._endnotes, .. reader._comments, .. reader._footers];
-        if (blocks.Length == 0 && context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
-        return new() { Format = DocumentFormat.Rtf, Blocks = blocks, Info = reader._info, Attachments = reader._attachments };
+        if (Array.TrueForAll(blocks, static b => b is Trace) && context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The text of the document is damaged.");
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Rtf, Blocks = blocks, Info = reader._info, Attachments = reader._attachments }, context);
     }
 
     /// <summary>The text of a mail, which has no pages and so nothing printed on every one.</summary>
     public static List<Block> OfMail(ReadOnlyMemory<byte> rtf, ReadContext context)
     {
-        var reader = new RtfReader(rtf, context);
+        var reader = new RtfReader(rtf, context) { _tracks = false };
         reader.Walk();
         return [.. reader._body, .. reader._footnotes, .. reader._endnotes];
     }
@@ -275,12 +292,28 @@ internal sealed partial class RtfReader
                 value.Append(text);
                 break;
             case Kind.Fonts: _head.FontName(text); break;
-            case Kind.Text when _group.Deleted: _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out."); break;
+            case Kind.Text when _group.Deleted:
+                if (Revised(true) is { } revision) _group.Story.Gone(text, revision);
+                else _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out.");
+                break;
             case Kind.Text:
                 if (_number is not null) Numbered(ref text);
-                _group.Story.Put(text, _group.Look, _group.Link, _group.Paragraph);
+                _group.Story.Put(text, _group.Look, _group.Link, _group.Paragraph, Revised(false));
                 break;
         }
+    }
+
+    /// <summary>Who took out the text of the group, or put it in; null when nobody did or nobody asks.</summary>
+    private Revision? Revised(bool gone)
+    {
+        ref var tracked = ref _group.Tracked;
+        if (!_tracks || !gone && !tracked.PutIn && !tracked.MovedIn) return null;
+        var now = gone ? tracked.MovedOut ? (ChangeKind.MovedFrom, tracked.MovedBy, tracked.MovedAt) : (ChangeKind.Deleted, tracked.GoneBy, tracked.GoneAt)
+            : tracked.MovedIn ? (ChangeKind.MovedTo, tracked.MovedBy, tracked.MovedAt) : (ChangeKind.Inserted, tracked.PutBy, tracked.PutAt);
+        if (_revision is not null && now == _revised) return _revision;
+        _revised = now;
+        // The first name in the list stands for an author who is not known.
+        return _revision = new(now.Item1, now.Item2 > 0 && now.Item2 < _authors.Length ? Revision.Who(_authors[now.Item2]) : null, Revision.When(now.Item3));
     }
 
     /// <summary>Puts the number in front of the text of a note, unless the note has said it itself.</summary>
@@ -342,7 +375,11 @@ internal sealed partial class RtfReader
         Flush();
         if (_group.Kind == Kind.Value) Put(" ");
         if (_group.Kind != Kind.Text) return;
-        if (_group.Deleted) _group.Story.Put(" ", _group.Look, null, _group.Paragraph); // with its end gone, the paragraph goes on in the next
+        if (_group.Deleted)
+        {
+            if (Revised(true) is { } revision) _group.Story.Gone("\n", revision);
+            _group.Story.Put(" ", _group.Look, null, _group.Paragraph); // with its end gone, the paragraph goes on in the next
+        }
         else _group.Story.End(_group.Paragraph);
     }
 }

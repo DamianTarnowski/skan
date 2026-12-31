@@ -15,6 +15,7 @@ internal sealed class DocReader
     private readonly Dictionary<int, string> _marks = []; // the numbers of notes, by their places in the text
     private readonly Dictionary<int, int> _shapes = []; // the shapes that float, by the places they are tied to
     private readonly Dictionary<int, (int From, int To)> _boxes = []; // the text in shapes
+    private readonly List<(int Place, int Order, MarkKind Kind, string Comment)> _bounds = []; // where the texts that comments are about begin and end
 
     private DocReader(ReadOnlyMemory<byte> data, ReadContext context)
     {
@@ -37,6 +38,7 @@ internal sealed class DocReader
         _context.Held(places.Length * 40L);
         for (var i = 0; i < places.Length - 1; i++) _boxes.TryAdd(DocFile.I32(records, i * 22 + 14), Within(boxes, places[i], places[i + 1]));
 
+        var remarks = Remarks();
         var known = _boxes.Count > 0; // they are taken out as they are read
         var text = new List<Block>();
         var (from, to) = _file.Range(0);
@@ -46,15 +48,71 @@ internal sealed class DocReader
         foreach (var box in _boxes.Values) new Story(this, text, BlockRole.Body).Read(box.From, box.To);
         Notes(text, 1, DocFile.FootnoteTexts, footnotes);
         Notes(text, 5, DocFile.EndnoteTexts, endnotes);
-        (from, to) = _file.Range(4);
-        new Story(this, text, BlockRole.Comment).Read(from, to);
+        Comments(text, remarks);
 
         var before = new List<Block>();
         Headers(before, text);
         (from, to) = _file.Range(7);
         new Story(this, before, BlockRole.PageHeader).Read(from, to);
         text.InsertRange(0, before);
-        return new() { Format = DocumentFormat.Doc, Blocks = text, Info = _file.Info };
+        return MarkCollector.Collect(new() { Format = DocumentFormat.Doc, Blocks = text, Info = _file.Info }, _context);
+    }
+
+    /// <summary>Who wrote the comments, and where in the text they belong.</summary>
+    private List<Remark> Remarks()
+    {
+        var remarks = new List<Remark>();
+        var (places, records) = _file.Places(DocFile.CommentMarks, 30);
+        if (places.Length < 2) return remarks;
+        var authors = _file.Names(_file.Part(DocFile.CommentAuthors), true);
+        // The stretch of text a comment is about is a bookmark, found by a number that both have.
+        var (starts, ends) = (_file.Places(DocFile.CommentStarts, 4), _file.Places(DocFile.CommentEnds, 0).Places);
+        var ranges = new Dictionary<int, (int From, int To)>();
+        var names = _file.Part(DocFile.CommentRanges);
+        var more = _file.Part(DocFile.CommentDates); // when each was written, and how far away the one is that it answers
+        for (int i = 0, at = 6; i < starts.Places.Length - 1 && at + 12 <= names.Length; i++, at += 12 + DocFile.U16(names, at) * 2)
+        {
+            _context.Work(4);
+            _context.Held(50);
+            var end = DocFile.U16(starts.Records, i * 4);
+            if (end < ends.Length) ranges.TryAdd(DocFile.I32(names, at + 2 + DocFile.U16(names, at) * 2 + 2), (starts.Places[i], ends[end]));
+        }
+        _context.Held(places.Length * 400L);
+        for (var i = 0; i < places.Length - 1; i++)
+        {
+            var id = ListNumbers.Plain(i + 1);
+            var author = DocFile.U16(records, i * 30 + 20);
+            var about = i * 18;
+            var above = DocFile.I32(more, about + 6) > 0 && (long)i + DocFile.I32(more, about + 10) is >= 0 and var other && other < places.Length - 1 && other != i ? ListNumbers.Plain((int)other + 1) : null;
+            remarks.Add(new() { Id = id, Thread = id, Parent = above, Author = author < authors.Count ? authors[author] : null, Date = Revision.When(DocFile.I32(more, about)) });
+            _bounds.Add((places[i], _bounds.Count, MarkKind.Here, id));
+            if (!ranges.TryGetValue(DocFile.I32(records, i * 30 + 26), out var range) || range.To <= range.From) continue;
+            _bounds.Add((range.From, _bounds.Count, MarkKind.From, id));
+            _bounds.Add((range.To, _bounds.Count, MarkKind.To, id));
+        }
+        _bounds.Sort();
+        return remarks;
+    }
+
+    private void Comments(List<Block> to, List<Remark> remarks)
+    {
+        var range = _file.Range(4);
+        if (range.To <= range.From) return;
+        var (places, _) = _file.Places(DocFile.CommentTexts, 0);
+        // One after another, so that each text gets to its author; all at once, when the file does not say where they part.
+        var together = remarks.Count == 0 || places.Length < remarks.Count + 1 || places[0] != 0;
+        for (var i = 1; i <= remarks.Count && !together; i++) together = places[i] <= places[i - 1];
+        if (together || places[remarks.Count] < range.To - range.From - 1)
+        {
+            new Story(this, to, BlockRole.Comment).Read(range.From, range.To);
+            return;
+        }
+        for (var i = 0; i < remarks.Count; i++)
+        {
+            var (from, end) = Within(range, places[i], places[i + 1]);
+            to.Add(new Trace([]) { Role = BlockRole.Comment, Remark = remarks[i] });
+            new Story(this, to, BlockRole.Comment).Read(from, end);
+        }
     }
 
     private static (int From, int To) Within((int From, int To) range, int from, int to)
@@ -114,7 +172,7 @@ internal sealed class DocReader
     private sealed class Open
     {
         public List<EdgeRow> Rows { get; } = [];
-        public List<(string Text, IReadOnlyList<TextSpan> Spans)> Cells { get; set; } = [];
+        public List<(string Text, IReadOnlyList<TextSpan> Spans, IReadOnlyList<TextMark> Marks)> Cells { get; set; } = [];
         public List<Block> Cell { get; } = [];
         public bool AfterCell { get; set; }
     }
@@ -134,6 +192,7 @@ internal sealed class DocReader
         private readonly TextBuilder _text = new();
         private readonly StringBuilder _unseen = new();
         private readonly List<Block> _after = [];
+        private readonly List<TextMark> _loose = []; // of paragraphs that have no text any more; the next one in the same cell takes them
         private readonly List<Open> _tables = [];
         private readonly Stack<Field> _fields = new();
         private int _codes; // how many open fields are still in their code
@@ -141,6 +200,9 @@ internal sealed class DocReader
         private HiddenReason _reason;
         private DocFile.Setting _setting;
         private bool _floating;
+        private int _bound; // the next of the bounds of comments
+        private readonly Stack<bool> _lost = new(); // fields that are gone, and whether each is in its code
+        private int _lostCodes;
 
         public string? Mark { get; set; }
 
@@ -169,6 +231,7 @@ internal sealed class DocReader
                 var first = place;
                 for (; place < until && !fresh; place++)
                 {
+                    for (; main && _bound < reader._bounds.Count && reader._bounds[_bound].Place <= place; _bound++) _text.Comment(_context, reader._bounds[_bound].Kind, reader._bounds[_bound].Comment);
                     var sign = piece.Width == 1 ? Wide(bytes[place - first]) : (char)BinaryPrimitives.ReadUInt16LittleEndian(bytes[((place - first) * 2)..]);
                     if (sign is '\r' or '\a' or '\f' or '\u000E')
                     {
@@ -176,16 +239,22 @@ internal sealed class DocReader
                         _setting = _file.SettingAt((uint)(at + (place - first) * piece.Width), piece);
                         if (sign is '\f') _floating = false;
                         if (!letter.Deleted || sign == '\a') Finish(sign);
-                        else Put(" ", letter);
+                        else
+                        {
+                            _text.Gone(_context, _file.Revised(letter, true), "\n");
+                            Put(" ", letter);
+                        }
                         fresh = true;
                     }
                     else if (!letter.Deleted) Sign(sign, place, letter);
-                    else if (!_context.Warnings.Exists(static w => w.Kind == WarningKind.LeftOut)) _context.Warn(WarningKind.LeftOut, "Text that was deleted while changes were tracked was left out.");
+                    else Lost(sign, letter);
                 }
                 _context.Characters(place - first);
             }
             Finish('\r');
             Close(0);
+            if (_loose.Count > 0) to.Add(new Trace([.. _loose]) { Role = role });
+            _loose.Clear();
             if (_codes > 0) _context.Warn(WarningKind.LeftOut, "A field has no end, so the text after it could not be told from its code.");
         }
 
@@ -227,7 +296,7 @@ internal sealed class DocReader
             switch (sign)
             {
                 case '\u0002' when letter.Special:
-                    if (main && reader._marks.TryGetValue(place, out var mark)) _text.Append(mark, TextStyle.Superscript);
+                    if (main && reader._marks.TryGetValue(place, out var mark)) Number(mark, letter);
                     return;
                 case '(' when letter is { Special: true, Symbol: not 0 }:
                     Put(Symbols.Text(letter.Symbol) ?? (letter.Symbol is > 32 and < 0xD800 ? ((char)letter.Symbol).ToString() : null), letter);
@@ -248,6 +317,37 @@ internal sealed class DocReader
             Put(new ReadOnlySpan<char>(in sign), letter);
         }
 
+        /// <summary>Takes a letter that was deleted while changes were tracked.</summary>
+        private void Lost(char sign, in DocFile.Letter letter)
+        {
+            switch (sign)
+            {
+                case '\u0013':
+                    _context.Held(16);
+                    _lost.Push(true);
+                    _lostCodes++;
+                    return;
+                case '\u0014':
+                    if (!_lost.TryPop(out var code)) return;
+                    if (code) _lostCodes--;
+                    _lost.Push(false);
+                    return;
+                case '\u0015':
+                    if (_lost.TryPop(out var last) && last) _lostCodes--;
+                    return;
+            }
+            if (_lostCodes > 0 || _codes > 0) return;
+            if (sign == '\u0001' && letter.Special)
+            {
+                _context.Warn(WarningKind.LeftOut, "A picture that was deleted while changes were tracked was left out.");
+                return;
+            }
+            if (sign < ' ') sign = sign switch { '\v' => '\n', '\t' => '\t', '\u001E' => '-', _ => '\0' };
+            if (sign == '\0') return;
+            var known = letter is { Special: true, Symbol: not 0 } ? Symbols.Text(letter.Symbol) : sign is >= '\uF000' and <= '\uF0FF' ? Symbols.Text(sign) : null;
+            _text.Gone(_context, _file.Revised(letter, true), known is null ? new ReadOnlySpan<char>(in sign) : known);
+        }
+
         private void Put(ReadOnlySpan<char> text, in DocFile.Letter letter)
         {
             if (text.IsEmpty || _codes > 0) return;
@@ -265,11 +365,19 @@ internal sealed class DocReader
             var from = _text.Length;
             _text.Text.Append(text);
             _text.Mark(from, letter.Look.Style, _link);
+            if (letter.Inserted) _text.Changed(_context, from, _file.Revised(letter, false));
+        }
+
+        private void Number(string mark, in DocFile.Letter letter)
+        {
+            var from = _text.Length;
+            _text.Append(mark, TextStyle.Superscript);
+            if (letter.Inserted) _text.Changed(_context, from, _file.Revised(letter, false));
         }
 
         private void Reveal()
         {
-            if (_unseen.Length > 0) _context.Hide(Whole(_unseen.ToString().Trim()), _reason);
+            if (_unseen.Length > 0) _context.Hide(MarkCollector.Whole(_unseen.ToString().Trim()), _reason);
             _unseen.Clear();
         }
 
@@ -295,20 +403,31 @@ internal sealed class DocReader
         private void Finish(char sign)
         {
             Reveal();
-            var (text, spans) = _text.Take();
-            text = Whole(text);
+            var (text, spans) = _text.Take(out _, out var marks);
+            text = MarkCollector.Whole(text);
             var depth = Math.Min(_setting.Depth > 0 ? _setting.Depth : _setting.InTable || sign == '\a' ? 1 : 0, MostNested);
             if (sign == '\a' && depth == 0) depth = 1;
             Close(depth);
+            if (depth > 0 && _tables.Count == 0 && _loose.Count > 0)
+            {
+                to.Add(new Trace([.. _loose]) { Role = role }); // it stood in front of the table and not in its first cell
+                _loose.Clear();
+            }
             while (_tables.Count < depth) _tables.Add(new());
             var target = depth > 0 ? _tables[^1].Cell : to;
             string? mark = null;
             var item = _setting.List is > 0 and < 0x7FF and var list && !_setting.RowEnd && _file.Numbering.Next(ListNumbers.Plain(list), _setting.Level ?? 0, out mark, text.Length > 0);
-            if (text.Length > 0)
+            if (text.Length == 0) _loose.AddRange(marks);
+            else
             {
+                if (_loose.Count > 0)
+                {
+                    marks = [.. _loose.Select(static m => m with { At = 0 }), .. marks];
+                    _loose.Clear();
+                }
                 _context.Work(8);
-                if (depth == 0 && _file.HeadingOf(_setting) is { } level) target.Add(Heading(text, spans, Math.Min(level, 6), mark));
-                else target.Add(item ? new ListItem(text) { Spans = spans, Level = Math.Clamp(_setting.Level ?? 0, 0, 8), Marker = mark, Role = role } : new Paragraph(text) { Spans = spans, Role = role });
+                if (depth == 0 && _file.HeadingOf(_setting) is { } level) target.Add(Heading(text, spans, Math.Min(level, 6), mark, marks));
+                else target.Add(item ? new ListItem(text) { Spans = spans, Level = Math.Clamp(_setting.Level ?? 0, 0, 8), Marker = mark, Role = role, Marks = marks } : new Paragraph(text) { Spans = spans, Role = role, Marks = marks });
             }
             // Pictures and boxes cannot lie in a cell of the model, so they come after the table.
             if (depth == 0)
@@ -332,29 +451,20 @@ internal sealed class DocReader
             }
         }
 
-        /// <summary>The text with a sign for every half of a letter that has lost its other half, which no program could write down.</summary>
-        private static string Whole(string text)
-        {
-            if (!text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF')) return text;
-            var signs = text.ToCharArray();
-            for (var i = 0; i < signs.Length; i++)
-                if (char.IsHighSurrogate(signs[i]) && i + 1 < signs.Length && char.IsLowSurrogate(signs[i + 1])) i++;
-                else if (char.IsSurrogate(signs[i])) signs[i] = '\uFFFD';
-            return new(signs);
-        }
-
-        private Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark)
+        private Heading Heading(string text, IReadOnlyList<TextSpan> spans, int level, string? mark, IReadOnlyList<TextMark> marks)
         {
             text = text.Replace('\n', ' ');
-            return mark is null ? new(text, level) { Spans = spans, Role = role }
-                : new(mark + " " + text, level) { Spans = [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], Role = role };
+            return mark is null ? new(text, level) { Spans = spans, Role = role, Marks = marks }
+                : new(mark + " " + text, level) { Spans = [.. spans.Select(s => s with { Start = s.Start + mark.Length + 1 })], Role = role, Marks = TextBuilder.Moved(marks, mark.Length + 1) };
         }
 
-        private (string, IReadOnlyList<TextSpan>) Taken(Open table)
+        private (string, IReadOnlyList<TextSpan>, IReadOnlyList<TextMark>) Taken(Open table)
         {
-            var cell = TableBuilder.Flat(table.Cell, _context, _after);
+            var (text, spans) = TableBuilder.Flat(table.Cell, _context, _after, out var marks);
             table.Cell.Clear();
-            return cell;
+            if (_loose.Count > 0) marks = [.. marks, .. _loose.Select(m => m with { At = text.Length })];
+            _loose.Clear();
+            return (text, spans, marks);
         }
 
         /// <summary>Ends the tables that lie deeper than this.</summary>
@@ -367,12 +477,8 @@ internal sealed class DocReader
                 if (table.Cell.Count > 0) table.Cells.Add(Taken(table));
                 if (table.Cells.Count > 0) table.Rows.Add(new(table.Cells, null, null, false));
                 var target = _tables.Count > 0 ? _tables[^1].Cell : to;
-                if (EdgeTable.Build(table.Rows, _context, role) is { } made)
-                {
-                    // A table of one cell is a frame around text.
-                    if (made is { RowCount: 1, ColumnCount: 1 }) target.Add(new Paragraph(made.Cells[0].Text) { Spans = made.Cells[0].Spans, Role = role });
-                    else target.Add(made);
-                }
+                if (EdgeTable.Build(table.Rows, _context, role, out var left) is { } made) target.Add(made is { RowCount: 1, ColumnCount: 1 } ? made.Unframed() : made); // a table of one cell is a frame around text
+                else if (left is not null) _loose.AddRange(left.Marks);
                 if (_tables.Count > 0) continue;
                 to.AddRange(_after);
                 _after.Clear();
@@ -382,7 +488,7 @@ internal sealed class DocReader
         /// <summary>
         /// The specification marks the first cell of a merged set with 2 and the others with 1, and Word is said to write it the other way round. Either way the others are not shown: here they all get the same mark, and their text is set apart.
         /// </summary>
-        private IReadOnlyList<int>? OneWay(List<(string Text, IReadOnlyList<TextSpan> Spans)> cells, int[]? merged)
+        private IReadOnlyList<int>? OneWay(List<(string Text, IReadOnlyList<TextSpan> Spans, IReadOnlyList<TextMark> Marks)> cells, int[]? merged)
         {
             if (merged is null || merged.Length != cells.Count || !merged.Any(m => (m & 3) != 0)) return merged;
             var same = new int[merged.Length];
