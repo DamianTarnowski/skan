@@ -128,6 +128,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         if (IsHiddenLayer(form.Dict["OC"])) _hiddenDepth++;
         else if (!_open.Add(form)) return; // it draws itself
         _forms++;
+        context.Work(64); // two forms that each draw the next one twice make millions out of a few lines
         var (state, tm, line, floor) = (_s, _tm, _line, _savedCount);
         _s.Ctm = MatrixOf(form.Dict["Matrix"]) * _s.Ctm;
         if (!_formContents.TryGetValue(form, out var content))
@@ -270,6 +271,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     break;
                 case Op.InlinePicture:
                     var (dict, data) = lexer.InlinePicture();
+                    if (file.Get(dict["CS"] ?? dict["ColorSpace"]) is Name space && file.DictOf(resources["ColorSpace"])?[space.Value] is { } known) dict["CS"] = known;
                     Picture(null, dict, data);
                     break;
                 case Op.Shade:
@@ -394,7 +396,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         _marks.Push(new(file.Get(dict?["ActualText"]) is byte[] actual ? PdfText.Decode(actual) : null, _page.Glyphs.Count, _mark, isHidden));
         var inArtifact = _mark >= 0 && _page.Marks[_mark].IsArtifact;
         if (tag == "Artifact") Mark(new(-1, true, file.NameOf(dict?["Subtype"]) ?? file.NameOf(dict?["Type"])));
-        else if (!inArtifact && file.Get(dict?["MCID"]) is double and >= 0 and < int.MaxValue and var number) Mark(new((int)number, false, tag));
+        else if (!inArtifact && _forms == 0 && file.Get(dict?["MCID"]) is double and >= 0 and < int.MaxValue and var number) Mark(new((int)number, false, tag));
 
         void Mark(ContentMark mark)
         {

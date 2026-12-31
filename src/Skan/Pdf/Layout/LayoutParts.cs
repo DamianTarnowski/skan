@@ -55,6 +55,7 @@ internal sealed class LayoutLine
     public double Height => Bottom - Top;
     public Bounds Bounds => new(Left, Top, Right, Bottom);
     public bool IsBold => Words.Sum(w => w.IsBold ? w.Text.Length : 0) * 2 > Words.Sum(w => w.Text.Length);
+    public bool IsWhollyBold => Words.TrueForAll(w => w.IsBold || !w.Text.AsSpan().ContainsAnyExcept("0123456789.,:;()[]-\u2013\u2014\u2022*"));
     public bool IsItalic => Words.Sum(w => w.IsItalic ? w.Text.Length : 0) * 2 > Words.Sum(w => w.Text.Length);
     public bool IsMono => Words.TrueForAll(w => w.IsMono);
 
@@ -67,31 +68,34 @@ internal sealed class LayoutLine
         if (word.Size > Size || Words.Count == 1) (Size, Base, Angle) = (word.Size, word.Base, word.Angle);
     }
 
-    /// <summary>The dots that lead the eye from a title to its page number stand for nothing, and there may be a hundred of them: one sign is left.</summary>
+    /// <summary>The dots that lead the eye from a title to its page number stand for nothing. Dots that lead nowhere are a place to write in a form, and stay.</summary>
     private void LeaveOutDots()
     {
-        for (var i = 0; i < Words.Count; i++)
+        if (Words.Count == 0 || !IsPageNumber(Words[^1].Text.AsSpan().TrimStart('.'))) return;
+        var last = Words[^1];
+        if (last.Text[0] == '.') // "........3"
         {
-            var end = i;
-            var dots = 0;
-            for (; end < Words.Count && !Words[end].Text.AsSpan().ContainsAnyExcept(".…_·"); end++) dots += Words[end].Text.Length;
-            if (dots >= 4)
-            {
-                Words.RemoveRange(i, end - i);
-                IsSpread = true;
-                i--;
-            }
-            else if (Words[i].Text is { Length: > 5 } text && text.IndexOf(".....", StringComparison.Ordinal) is > 0 and var at) // "Introduction........3"
-            {
-                IsSpread = true;
-                var rest = text[at..].TrimStart('.');
-                var size = Words[i].Size;
-                Words[i] = Words[i].With(text[..at], Words[i].Left);
-                if (rest.Length > 0) Words.Insert(i + 1, Words[i].With(rest, Math.Max(Words[i].Left, Words[i].Right - rest.Length * size / 2)));
-            }
-            else i = Math.Max(i, end - 1);
+            var rest = last.Text.TrimStart('.');
+            if (last.Text.Length - rest.Length < 4) return;
+            Words[^1] = last.With(rest, Math.Max(last.Left, last.Right - rest.Length * last.Size / 2));
+            IsSpread = true;
+        }
+        var from = Words.Count - 1;
+        var dots = 0;
+        for (; from > 0 && !Words[from - 1].Text.AsSpan().ContainsAnyExcept(".\u2026_\u00B7"); from--) dots += Words[from - 1].Text.Length;
+        if (dots >= 4 || dots > 0 && IsSpread)
+        {
+            Words.RemoveRange(from, Words.Count - 1 - from);
+            IsSpread = true;
+        }
+        if (Words.Count > 1 && Words[^2].Text is var title && title.TrimEnd('.') is { Length: > 0 } bare && title.Length - bare.Length >= 4) // "Introduction........"
+        {
+            Words[^2] = Words[^2].With(bare, Words[^2].Left);
+            IsSpread = true;
         }
     }
+
+    private static bool IsPageNumber(ReadOnlySpan<char> text) => text.Length is > 0 and < 7 && (!text.ContainsAnyExceptInRange('0', '9') || !text.ContainsAnyExcept("ivxlc"));
 
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()

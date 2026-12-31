@@ -339,14 +339,20 @@ internal sealed class PdfFile
     /// <summary>The bytes of a stream, unpacked up to the filter that packs pictures.</summary>
     public ReadOnlyMemory<byte> Data(PdfStream stream, out (string Filter, Dict? Parameters)? picture)
     {
-        ReadOnlyMemory<byte> raw = _data.AsMemory(stream.Start, Math.Min(stream.Length, _length - stream.Start));
-        if (_crypt is not null && stream.Number >= 0 && NameOf(stream.Dict["Type"]) != "XRef")
-        {
-            _context.Unpacked(raw.Length);
-            raw = _crypt.Stream(raw, stream.Number, stream.Generation);
-        }
-        return PdfFilters.Decode(raw, Filters(stream.Dict), _context, out picture);
+        return PdfFilters.Decode(Raw(stream), Filters(stream.Dict), _context, out picture);
     }
+
+    /// <summary>The bytes as they are in the file, but for the encryption.</summary>
+    public ReadOnlyMemory<byte> Raw(PdfStream stream)
+    {
+        ReadOnlyMemory<byte> raw = _data.AsMemory(stream.Start, Math.Min(stream.Length, _length - stream.Start));
+        if (_crypt is null || stream.Number < 0 || NameOf(stream.Dict["Type"]) == "XRef") return raw;
+        _context.Unpacked(raw.Length);
+        return _crypt.Stream(raw, stream.Number, stream.Generation);
+    }
+
+    /// <summary>The same for a picture written in the middle of a page.</summary>
+    public ReadOnlyMemory<byte> Unpack(ReadOnlyMemory<byte> raw, Dict dict, out (string Filter, Dict? Parameters)? picture) => PdfFilters.Decode(raw, Filters(dict), _context, out picture);
 
     private List<(string, Dict?)> Filters(Dict dict)
     {

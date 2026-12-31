@@ -54,7 +54,32 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
     {
         var data = File.ReadAllBytes(file);
         watch.Restart();
-        if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is ReadResult.Done { Document: var document })
+        if (mode == "damage")
+        {
+            // Reads the file damaged in many ways; what matters is that nothing gets out of the library and that nothing takes long.
+            var slowest = 0.0;
+            for (var seed = int.Parse(Value("--seed", "1"), CultureInfo.InvariantCulture); all.Elapsed.TotalSeconds < seconds && pages < int.Parse(Value("--rounds", "20"), CultureInfo.InvariantCulture); seed++, pages++)
+            {
+                detail = $"seed {seed}";
+                var clock = Stopwatch.StartNew();
+                Document.Read(Skan.Tests.Damage.Do(data, seed), new() { FileName = Path.GetFileName(file), PictureData = seed % 2 == 0 });
+                if (clock.Elapsed.TotalSeconds > slowest) (slowest, text) = (clock.Elapsed.TotalSeconds, $"{clock.Elapsed.TotalSeconds:0.0} s with seed {seed}");
+            }
+            if (slowest > 10) outcome = "slow";
+            detail = text;
+        }
+        else if (mode == "take")
+        {
+            // Takes the odd pages out, reads them again and compares the words with those of the whole file: "ok" when they are the same.
+            if (Document.Read(data) is not ReadResult.Done { Document: var whole }) return;
+            int[] odd = [.. Enumerable.Range(1, Math.Min(whole.PageCount!.Value, 200)).Where(p => p % 2 == 1)];
+            var taken = PdfPages.Take(data, odd);
+            outcome = taken is PagesResult.Done { Data: var small } && Document.Read(small) is ReadResult.Done { Document: var again }
+                ? again.PageCount == odd.Length && odd.Select((p, i) => again.Pages[i].Words.Count == whole.Pages[p - 1].Words.Count && again.Pages[i].Words.Zip(whole.Pages[p - 1].Words, (a, b) => a.Text == b.Text && Math.Abs(a.Bounds.Left - b.Bounds.Left) < 0.01 && Math.Abs(a.Bounds.Top - b.Bounds.Top) < 0.01).All(same => same)).All(same => same) ? "ok" : "differs" : taken.ToString()!;
+            pages = odd.Length;
+            if (taken is PagesResult.Done { Data: var file2 }) File.WriteAllBytes(Path.Combine(output, Path.GetFileName(file)), file2.Span);
+        }
+        else if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is ReadResult.Done { Document: var document })
         {
             pages = document.Pages.Count;
             text = mode switch
@@ -71,7 +96,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
     catch (Exception e)
     {
         outcome = "exception";
-        detail = $"{e.GetType().Name} {(e.StackTrace ?? "").Split('\n')[0].Trim()} {e.Message}";
+        detail += $" {e.GetType().Name} {(e.StackTrace ?? "").Split('\n')[0].Trim()} {e.Message}";
     }
     var time = watch.Elapsed.TotalMilliseconds;
     File.WriteAllText(Path.Combine(output, Path.GetFileNameWithoutExtension(file) + (mode == "md" ? ".md" : ".txt")), text, new UTF8Encoding(false));
@@ -80,4 +105,4 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
 File.WriteAllLines(Path.Combine(output, "stats-0.tsv"), lines.Order(StringComparer.Ordinal));
 Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{lines.Count} of {files.Length} files in {all.Elapsed.TotalSeconds:F1} s, peak memory {Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB: ")
     + string.Join(", ", lines.GroupBy(l => l.Split('\t')[1]).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {g.Count()}")));
-foreach (var line in lines.Where(l => l.Split('\t')[1] == "exception").Take(12)) Console.WriteLine(line);
+foreach (var line in lines.Where(l => l.Split('\t')[1] is "exception" or "slow").Take(12)) Console.WriteLine(line);

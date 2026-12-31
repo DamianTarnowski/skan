@@ -40,6 +40,32 @@ internal static class Readers
         }
     }
 
+    public static PagesResult Take(ReadOnlyMemory<byte> pdf, int[] pages, ReadOptions options, ReadLimits limits, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (pdf.IsEmpty) return new PagesResult.Rejected(ReadRejection.Empty, "The file is empty.");
+        if (pdf.Length > limits.MaxBytes) return new PagesResult.Rejected(ReadRejection.TooManyBytes, $"The file is over {limits.MaxBytes} bytes.");
+        var context = new ReadContext(options, limits, cancellation);
+        try
+        {
+            if (Formats.Detect(pdf, null).Format != DocumentFormat.Pdf) return new PagesResult.Rejected(ReadRejection.UnknownFormat, "Pages can only be taken out of a PDF.");
+            if (pages.Length > limits.MaxPages) return new PagesResult.Rejected(ReadRejection.TooLarge, $"More pages were chosen than the limit of {limits.MaxPages}.");
+            var file = new PdfFile(pdf, context);
+            var all = file.Pages();
+            if (all.Count == 0) return new PagesResult.Rejected(ReadRejection.Damaged, "The PDF has no pages that can be read.");
+            if (pages.Max() > all.Count) return new PagesResult.Rejected(ReadRejection.Unsupported, $"The PDF has {all.Count} pages, and a page after the last one was chosen.");
+            return new PagesResult.Done(new PageTaker(file, context).Take(all, pages));
+        }
+        catch (ReadStopped stop)
+        {
+            return new PagesResult.Rejected(stop.Reason, stop.Message);
+        }
+        catch (Exception e) when (!Strict && e is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return new PagesResult.Rejected(ReadRejection.Damaged, $"The document cannot be read ({e.GetType().Name}).");
+        }
+    }
+
     private static Document Read(DocumentFormat format, ReadOnlyMemory<byte> data, ReadContext context) => format switch
     {
         DocumentFormat.Pdf => PdfReader.Read(data, context),
