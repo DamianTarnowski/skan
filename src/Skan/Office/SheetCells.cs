@@ -85,7 +85,7 @@ internal sealed class SheetCells(ReadContext context, int number)
 
     public void Add(int row, int column, in CellValue cell, XlsxStyles.Style style, bool since1904)
     {
-        context.Work(CellWork);
+        context.Work(CellWork + style.Format.Length / 2);
         var (text, spans, parts, value, formula) = (cell.Text, cell.Spans, cell.Parts, cell.Number, cell.Formula);
         var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!);
         if (string.IsNullOrEmpty(shown))
@@ -135,7 +135,10 @@ internal sealed class SheetCells(ReadContext context, int number)
             for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
             {
                 context.Work();
-                if (_cells[i] is var cell && cell.Column >= area.Left && cell.Column <= area.Right) _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
+                var cell = _cells[i];
+                if (cell.Column < area.Left || cell.Column > area.Right) continue;
+                context.Work(4);
+                _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
             }
         var covered = Covered();
         if (covered is null && _parts.Count == 0 && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_cells.Exists(c => c.Unseen is not null)) return;
@@ -170,7 +173,7 @@ internal sealed class SheetCells(ReadContext context, int number)
     /// <summary>A cell whose text has parts of different colours or sizes, without those people would not see; when there are no others, why the whole cell is not seen.</summary>
     private (SheetTables.Cell, HiddenReason?) Apart(SheetTables.Cell cell, List<TextPart> parts, Look letters)
     {
-        context.Work(parts.Count);
+        context.Work(4L * parts.Count);
         HiddenReason? first = null;
         bool seen = false, unseen = false;
         foreach (var part in parts)
@@ -216,7 +219,8 @@ internal sealed class SheetCells(ReadContext context, int number)
                 var cell = _cells[i];
                 if (cell.Column > area.Right || cell.Column < area.Left)
                 {
-                    // On to the next place the area reaches.
+                    // On to the next place the area reaches; finding it takes longer than a look at the next cell.
+                    context.Work(4);
                     i = First(cell.Column > area.Right ? cell.Row + 1 : cell.Row, area.Left) - 1;
                     continue;
                 }

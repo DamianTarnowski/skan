@@ -87,7 +87,7 @@ internal sealed class XlsReader
         private readonly XlsRecords _records = book._records;
         private readonly SheetCells _cells = new(book._context, number);
         private readonly List<Block> _headers = [], _footers = [], _shapes = [];
-        private readonly List<(int Row, int Column, int Object, string? Text)> _notes = [];
+        private readonly List<(int Row, int Column, int Object, StringBuilder? Text)> _notes = [];
         private readonly Dictionary<int, string> _noteTexts = [];
         private readonly Dictionary<(int, int), byte[]> _shared = [];
         private DocDrawings.Found _shape = new();
@@ -176,8 +176,13 @@ internal sealed class XlsReader
             Settle();
             if (_isFrozen) _cells.Frozen = frozen;
             // The model has no place for the cell a comment belongs to, so it is said in the text.
-            var comments = _notes.Select(n => (n.Row, n.Column, Text: n.Text ?? _noteTexts.GetValueOrDefault(n.Object) ?? "")).Where(n => n.Text.Length > 0)
-                .Select(n => new Paragraph($"{SheetCells.Letters(n.Column + 1)}{ListNumbers.Plain(n.Row + 1)}: {n.Text}") { Role = BlockRole.Comment, Page = number });
+            var comments = new List<Block>();
+            foreach (var (row, column, id, own) in _notes)
+            {
+                if ((own?.ToString() ?? _noteTexts.GetValueOrDefault(id)) is not { Length: > 0 } text) continue;
+                if (own is null) _context.Characters(text.Length); // a hundred thousand comments may name one text
+                comments.Add(new Paragraph($"{SheetCells.Letters(column + 1)}{ListNumbers.Plain(row + 1)}: {text}") { Role = BlockRole.Comment, Page = number });
+            }
             return [.. _headers, .. _cells.Tables(sheet.Name), .. _footers, .. _shapes, .. comments];
         }
 
@@ -340,8 +345,8 @@ internal sealed class XlsReader
             _records.Letters(Math.Min(length, _records.Length), false, text);
             _context.Characters(text.Length);
             // A long one goes on in records that name no cell.
-            if (row == 0xFFFF && _notes.Count > 0) _notes[^1] = _notes[^1] with { Text = _notes[^1].Text + text };
-            else _notes.Add((row, column, 0, text.ToString()));
+            if (row == 0xFFFF && _notes.Count > 0) _notes[^1].Text!.Append(text);
+            else _notes.Add((row, column, 0, text));
         }
 
         /// <summary>What is drawn next: its description and the number of its picture. The records are cut between the shapes, so those that hold others are entered as if they held nothing.</summary>
@@ -380,10 +385,10 @@ internal sealed class XlsReader
             if (count == 0) return;
             var letters = new StringBuilder();
             _records.Letters(count, false, letters);
-            _context.Characters(letters.Length);
             if (letters.ToString().Trim() is not { Length: > 0 } text) return;
-            if (_object.Kind == 0x19) _noteTexts[_object.Id] = text;
-            else _shapes.Add(new Paragraph(text) { Page = number });
+            if (_object.Kind == 0x19) { _noteTexts[_object.Id] = text; return; } // counted for each comment that names it
+            _context.Characters(letters.Length);
+            _shapes.Add(new Paragraph(text) { Page = number });
         }
     }
 }

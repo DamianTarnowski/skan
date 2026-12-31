@@ -133,12 +133,17 @@ public class XlsTests
     public void Excel_95_and_files_without_a_container()
     {
         byte[] Old(int row, int column, byte[] text) => Record(0x204, Place(row, column), U16(text.Length), text);
+        // Without a code page the letters must not be those of the computer the file is read on.
+        Assert.Equal("a\u00B9", Read(new XlsFile { Version = 0x500, Globals = Record(0x42, U16(0)) }.Sheet("s", Old(0, 0, [0x61, 0xB9])).Build()).Blocks.OfType<Table>().Single().Cells[0].Text);
         var old = new XlsFile { Version = 0x500, Globals = Record(0x42, U16(1250)) }.Sheet("Dane", Old(0, 0, [0xA3, 0xF3, 0x64, 0x9F]), Number(0, 1, 2.5));
         foreach (var file in (byte[][])[old.Build(), old.Stream()])
         {
             var document = Read(file);
             Assert.Equal((DocumentFormat.Xls, "Łódź", "2.5"), (document.Format, One(document).Cells[0].Text, One(document).Cells[1].Text));
         }
+        // A long comment is cut into records, and only the first says which cell it belongs to.
+        var pieces = Read(new XlsFile { Version = 0x500 }.Sheet("s", Record(0x1C, U16(4), U16(1), U16(6), "look "u8.ToArray()), Record(0x1C, U16(0xFFFF), U16(0), U16(4), "here"u8.ToArray())).Build());
+        Assert.Equal("B5: look here", Assert.IsType<Paragraph>(Assert.Single(pieces.Blocks)).Text);
         Assert.Equal("x", One(Read(Wrap(new XlsFile().Sheet("s", Label(0, 0, "x")).Stream(), "WORKBOOK"))).Cells[0].Text);
     }
 
@@ -173,7 +178,8 @@ public class XlsTests
 
     /// <summary>One file for each loop whose length the file decides, made to run as long as it can.</summary>
     public static TheoryData<string> Traps => ["record past the end", "texts by the billion", "text without letters", "reading by the billion", "empty continuations", "fonts of one text", "one text a million times", "merged by the million", "merged whole sheets",
-        "sheets in one place", "sheets by the thousand", "a sheet that starts itself", "deep formula", "swelling formula", "shared formula of many", "arguments of nothing", "hidden rows and columns", "link of four billion", "drawing in itself", "charts without end"];
+        "sheets in one place", "sheets by the thousand", "a sheet that starts itself", "deep formula", "swelling formula", "shared formula of many", "arguments of nothing", "hidden rows and columns", "link of four billion", "drawing in itself", "charts without end",
+        "comments of one text", "comment in pieces", "headers of every table", "links of whole columns", "merged beside the cells", "long format of every style", "long format of every cell", "text in many colours"];
 
     [Theory, MemberData(nameof(Traps))]
     public void A_file_made_to_hurt_ends_soon(string trap)
@@ -203,6 +209,19 @@ public class XlsTests
             "hidden rows and columns" => new XlsFile().Sheet("s", body, Many(60_000, r => Record(0x208, U16(r), new byte[10], U32(0x20))), Many(60_000, _ => Record(0x7D, U16(0), U16(0xFFFF), U16(1), U16(0), U16(1), U16(0)))),
             "link of four billion" => new XlsFile().Sheet("s", body, Many(20_000, _ => Record(0x1B8, U16(0), U16(0xFFFF), U16(0), U16(0xFF), new byte[20], U32(0x91), U32(uint.MaxValue), U32(uint.MaxValue)))),
             "drawing in itself" => new XlsFile().Sheet("s", body, Many(1_000, _ => Record(0xEC, Many(1_000, _ => [0x0F, 0, 0x04, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF])))),
+            "comments of one text" => new XlsFile().Sheet("s", Record(0x5D, U16(0x15), U16(18), U16(0x19), U16(1)), Record(0x1B6, new byte[10], U16(60_000), new byte[6]), Many(8, _ => Record(0x3C, [0], [.. Enumerable.Repeat((byte)'n', 7_500)])),
+                Many(100_000, i => Record(0x1C, U16(i % 4_096), U16(0), U16(0), U16(1)))),
+            "comment in pieces" => new XlsFile { Version = 0x500 }.Sheet("s", Record(0x1C, U16(0), U16(0), U16(1), [65]), Many(200_000, _ => Record(0x1C, U16(0xFFFF), U16(0), U16(1), [65]))),
+            "headers of every table" => Aliased(20, [.. Many(20_000, _ => Record(0x872, new byte[12], U16(5), new byte[5], U16(1), new byte[6], U16(65_000), U16(65_000), U16(0), U16(1), new byte[8], U32(1))), .. Many(21_000, i => Number(i * 3, 0, 1))]),
+            "links of whole columns" => new XlsFile().Sheet("s", Many(60_000, i => Number(i, 0, 1)), Many(5_000, _ => Record(0x1B8, U16(0), U16(0xFFFF), U16(0), U16(5), Link[8..]))),
+            "merged beside the cells" => new XlsFile().Sheet("s", Many(60_000, i => Number(i, 0, 1)), Many(100, _ => Merged([.. Enumerable.Repeat((0, 0xFFFF, 1, 5), 900)]))),
+            "long format of every style" => new XlsFile { Globals = [.. Record(0x41E, U16(200), U16(65_000), [0], new byte[8_000]), .. Many(8, _ => Record(0x3C, [0], new byte[7_200])), .. Font(), .. Many(60_000, _ => Style(0, 200))] }.Sheet("s", Many(60_000, i => Number(i, 0, 1, i))),
+            "long format of every cell" => Aliased(100, Many(60_000, i => Number(i, 0, 1)), [.. Format(200, "yy" + new string('@', 1_000)), .. Font(), .. Style(0, 200)]),
+            "text in many colours" => new XlsFile
+            {
+                Globals = [.. Many(5, _ => Font(colour: 9)), .. Font(colour: 8), .. Style(), .. Record(0xFC, U32(1), U32(1), U16(64_000), [8], U16(60_000)), .. Many(8, _ => Record(0x3C, [0], [.. Enumerable.Repeat((byte)'a', 8_000)])),
+                    .. Many(30, part => Record(0x3C, Many(2_000, i => [.. U16(part * 2_000 + i), .. U16(i % 2 == 0 ? 1 : 6)])))],
+            }.Sheet("s", Many(5_000, i => Shared(i, 0, 0))),
             _ => new XlsFile().Sheet("s", body, Many(300_000, i => Record(i % 2 == 0 ? 0x809 : 0x0A, U16(0x600), U16(0x20)))),
         };
         var bytes = file.Build();
@@ -214,10 +233,10 @@ public class XlsTests
     }
 
     /// <summary>A list of many sheets that are all the same one.</summary>
-    private static XlsFile Aliased(int count, byte[] records)
+    private static XlsFile Aliased(int count, byte[] records, byte[]? styles = null)
     {
         // The first place in the list is right for a list of its own length, so it is found by building the file twice.
-        byte[] List(uint place) => [.. Enumerable.Range(0, count).SelectMany(_ => Record(0x85, U32(place), [0, 0, 1, 0, 65]))];
+        byte[] List(uint place) => [.. styles ?? [], .. Enumerable.Range(0, count).SelectMany(_ => Record(0x85, U32(place), [0, 0, 1, 0, 65]))];
         var length = new XlsFile { Globals = List(0) }.Sheet("s").Stream().Length - 20 - 4;
         return new XlsFile { Globals = List((uint)length) }.Sheet("s", records);
     }
