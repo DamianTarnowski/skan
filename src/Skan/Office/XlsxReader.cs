@@ -298,13 +298,9 @@ internal sealed class XlsxReader
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
                 if (!int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said)) said = index is { Length: > 9 } && !index.AsSpan().ContainsAnyExceptInRange('0', '9') ? int.MaxValue : 0;
                 row = said is > 0 and <= SheetCells.LastRow ? said : row + 1;
-                if (said > SheetCells.LastRow)
-                {
-                    _context.Warn(WarningKind.LeftOut, Outside, number);
-                    continue;
-                }
+                var isBeyond = said > SheetCells.LastRow; // then only cells that say themselves where they stand have a place
                 if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
-                if (hidden is "1" or "true" || IsZero(height)) _cells.HideRow(row);
+                if (!isBeyond && (hidden is "1" or "true" || IsZero(height))) _cells.HideRow(row);
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
                 {
@@ -314,7 +310,7 @@ internal sealed class XlsxReader
                     // An address outside of every sheet must not put its text into the cell beside the last one.
                     var isOutside = reference is not null && (ownColumn == 0 && reference.AsSpan().TrimStart('$') is [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ..] || ownRow == 0 && reference.AsSpan().ContainsAnyInRange('1', '9'));
                     if (!isOutside) column = ownColumn > 0 ? ownColumn : column + 1;
-                    if (isOutside || column > SheetCells.LastColumn)
+                    if (isOutside || isBeyond && ownRow == 0 || column > SheetCells.LastColumn)
                     {
                         _context.Warn(WarningKind.LeftOut, Outside, number);
                         continue;

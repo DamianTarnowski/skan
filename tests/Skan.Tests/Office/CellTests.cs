@@ -99,8 +99,8 @@ public class CellTests
     [Fact]
     public void A_row_or_a_cell_below_the_last_one_does_not_take_the_place_of_another()
     {
-        var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"A2000000\"><v>2</v></c></row><row r=\"2000000\" hidden=\"1\"><c><v>3</v></c></row><row><c><v>4</v></c></row></sheetData>"]));
-        Assert.Equal([("A1", "1"), ("A3", "4")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
+        var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"A2000000\"><v>2</v></c></row><row r=\"2000000\" hidden=\"1\"><c><v>3</v></c><c r=\"C2\"><v>5</v></c></row><row><c><v>4</v></c></row></sheetData>"]));
+        Assert.Equal([("A1", "1"), ("C2", "5"), ("A3", "4")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
         Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
         Assert.Empty(document.Hidden);
     }
