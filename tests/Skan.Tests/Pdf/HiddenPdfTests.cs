@@ -11,6 +11,7 @@ public class HiddenPdfTests
     {
         ["under a black bar"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 60 490 200 25 re f")),
         ["under a white box"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "1 g 60 490 200 25 re f")),
+        ["under a box with round corners"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g {Round(60, 490, 200, 25)} f")),
         ["under a bar in two halves"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "0 g 60 490 200 14 re f 60 503 200 14 re f")),
         ["under a picture"] = (HiddenReason.Covered, () => With(b =>
         {
@@ -43,6 +44,10 @@ public class HiddenPdfTests
         b.Page(Around + $"/OC {name} BDC " + At(72, 500, text) + "EMC");
     });
 
+    /// <summary>A box whose corners are a little round, counterclockwise.</summary>
+    private static string Round(int x, int y, int width, int height) =>
+        $"{x + 1} {y} m {x + width - 1} {y} l {x + width} {y} {x + width} {y} {x + width} {y + 1} c {x + width} {y + height} l {x} {y + height} l {x} {y + 1} l {x} {y} {x} {y} {x + 1} {y} c";
+
     private static readonly Dictionary<string, Func<byte[]>> Honest = new()
     {
         ["white letters with a black outline"] = () => OnePage(Around + "q 2 Tr 1 g 0 G 0.4 w " + At(72, 500, "plain words", 30) + "Q"),
@@ -54,6 +59,8 @@ public class HiddenPdfTests
         ["on a box painted before them"] = () => OnePage(Around + "0.9 g 60 490 200 25 re f 0 g " + At(72, 500, "plain words")),
         ["inside of a window"] = () => OnePage(Around + "q 60 490 200 25 re W n " + At(72, 500, "plain words") + "Q"),
         ["as a window through which a picture shows"] = () => OnePage(Around + "q 7 Tr " + At(72, 500, "plain words") + "1 0 0 rg 60 490 200 25 re f Q"),
+        ["in a frame painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 50 480 220 45 re 50.5 519.5 219 -39 re f"),
+        ["in a frame with round corners painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g {Round(50, 480, 220, 45)} h 50.5 480.5 m 50.5 524.5 l 269.5 524.5 l 269.5 480.5 l h f"),
         ["with a line through them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 70 503 60 0.7 re f"),
         ["in a layer that is on"] = () => Layer("/D<</ON[@]>>", "/L", "plain words"),
     };

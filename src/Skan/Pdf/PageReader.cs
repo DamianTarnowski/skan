@@ -709,7 +709,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         // What covers the text under it. A pattern may have holes.
         var over = _s is { Opacity: >= 0.9, IsBlended: false } && _s.FillSpace != Space.Other ? Cover.Paint : Cover.None;
         var isDark = _s.Seen is Unknown or < 0xFEFEFE;
-        (Bounds Box, double Area)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
+        (Bounds Box, double Area, bool HasCurve)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
         for (var i = 0; i < _path.Count;)
         {
             var end = i + 1;
@@ -734,10 +734,13 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 double w = x1 - x0, h = y1 - y0;
                 var box = new Bounds(x0, y0, x1, y1);
                 // A frame painted as a figure with a hole: what is inside it is not painted.
-                if (outer is var (around, was) && x0 >= around.Left && x1 <= around.Right && y0 >= around.Top && y1 <= around.Bottom && (evenOdd || Math.Sign(was) != Math.Sign(area)))
+                if (outer is var (around, was, isRound) && x0 >= around.Left && x1 <= around.Right && y0 >= around.Top && y1 <= around.Bottom && (evenOdd || Math.Sign(was) != Math.Sign(area)))
                 {
-                    Frame(around);
-                    if (x0 - around.Left > 3 || y0 - around.Top > 3) Frame(box);
+                    if (!isRound || around.Width > 30 && around.Height > 10) // and not a letter drawn as a figure
+                    {
+                        Frame(around);
+                        if (x0 - around.Left > 3 || y0 - around.Top > 3) Frame(box);
+                    }
                     outer = null;
                     i = end;
                     continue;
@@ -745,10 +748,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 Settle();
                 if (h < 2.5 && w > 4 && !hasCurve) { if (isDark) AddRule(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2); }
                 else if (w < 2.5 && h > 4 && !hasCurve) { if (isDark) AddRule((x0 + x1) / 2, y0, (x0 + x1) / 2, y1); }
+                else if (w <= 4 && h <= 2.5) { if (isDark && Math.Max(w, h) > 0.2 && _page.Dots.Count < MostRules) _page.Dots.Add(new(x0, y0, x1, y1)); }
                 else if (w > 2.5 && h > 2.5)
                 {
-                    if (hasCurve) AddFill(box, _s.Seen == 0xFFFFFF ? Unknown : _s.Seen, Math.Abs(area) > 0.9 * w * h ? over : Cover.None);
-                    else if (Math.Abs(area) > 0.5 * w * h) outer = (box, area);
+                    if (Math.Abs(area) > (hasCurve ? 0.9 : 0.5) * w * h) outer = (box, area, hasCurve);
+                    else if (hasCurve) AddFill(box, _s.Seen == 0xFFFFFF ? Unknown : _s.Seen);
                     else if (isDark) // a thin figure that goes around, or an L
                         for (var k = i + 1; k < end; k++)
                             if (Math.Abs(_path[k].X - _path[k - 1].X) < 0.5 != Math.Abs(_path[k].Y - _path[k - 1].Y) < 0.5) AddRule(_path[k - 1].X, _path[k - 1].Y, _path[k].X, _path[k].Y);
@@ -761,7 +765,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
 
         void Settle()
         {
-            if (outer is var (box, area)) AddFill(box, _s.Seen, Math.Abs(area) > 0.9 * box.Width * box.Height ? over : Cover.None);
+            if (outer is var (box, area, isRound)) AddFill(box, isRound && _s.Seen == 0xFFFFFF ? Unknown : _s.Seen, Math.Abs(area) > 0.9 * box.Width * box.Height ? over : Cover.None);
             outer = null;
         }
 

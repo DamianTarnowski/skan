@@ -59,6 +59,8 @@ internal sealed class PageDrawing(double width, double height, List<Glyph>? glyp
     public double Height { get; } = height;
     public List<Glyph> Glyphs { get; } = glyphs ?? [];
     public List<Rule> Rules { get; } = [];
+    /// <summary>Painted points, so small that only many of them in a row are a line.</summary>
+    public List<Rule> Dots { get; } = [];
     public List<Fill> Fills { get; } = [];
     public List<DrawnPicture> Pictures { get; } = [];
     public List<ContentMark> Marks { get; } = [];
