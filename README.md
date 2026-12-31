@@ -45,7 +45,7 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | Word (`.docx`, `.doc`), RTF (`.rtf`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; changes as they would be accepted |
 | Excel (`.xlsx`, `.xls`), OpenDocument (`.ods`) | cells as Excel shows them, with number, formula and address; several tables in one sheet |
 | PowerPoint (`.pptx`), OpenDocument (`.odp`) | slides in order of reading, tables, charts as tables (`.pptx`), speaker notes |
-| Mail (`.eml`, `.msg`) | who, when, the text, attachments, mails inside mails, `winmail.dat` |
+| Mail (`.eml`, `.msg`) | who, when, the text, what is new in it and what is quoted, forwarded or a signature, attachments, mails inside mails, `winmail.dat` |
 | Books (`.epub`) | every part in the order of reading as a page with its name from the table of contents, notes, pictures; an encrypted book says so |
 | HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
 
@@ -54,6 +54,7 @@ It does not recognise letters in pictures. A page that is only a scan says so (`
 ## For AI
 
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
+- In a mail a chunk is either new text, a quoted mail, a forwarded one or a signature (`chunk.Role`), so an index can leave out what comes again with every answer.
 - `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
 - **Skan.Tool** is a command line tool and an MCP server: `dnx --prerelease Skan.Tool report.pdf`, or `dnx -y --prerelease Skan.Tool mcp --root folder` for an assistant.

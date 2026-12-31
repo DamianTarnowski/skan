@@ -60,6 +60,14 @@ void Show(Document document)
 
 `block.Role` tells footnotes, comments and what is printed on every page (`PageHeader`, `PageFooter`) from the body.
 
+## What is new in a mail
+
+```csharp
+string NewText(Document mail) => mail.ToMarkdown(new() { QuotedMails = false, Signatures = false });
+```
+
+In a mail `block.Role` is also `Quoted` (older mails it answers), `Forwarded` (a mail that is handed on) or `Signature`. All of it is in the output unless you leave it out as above; forwarded mails always stay, because the reader has not seen them. `MailMarkers = true` puts a comment such as `<!-- quoted -->` where each part starts. What is not sure counts as new text. A chunk never mixes them: `chunk.Role` says which one it is.
+
 ## Chunks for a search index
 
 ```csharp
@@ -109,9 +117,10 @@ skan report.pdf --chunks --max-tokens 400
 skan report.pdf --find "net income"      page and rectangles; ends with 1 when it is not there
 skan report.pdf --hidden                 text people would not see
 skan mail.eml --attachments saved        saves the files inside
+skan mail.eml --no-quoted --no-signatures  only what the sender wrote now, and what is forwarded
 skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never writes over a file that exists
 ```
 
 ## MCP server
 
-`skan mcp --root <folder>` has `read_document`, `find_quote`, `list_attachments`, `document_info` and `view_scanned_pages`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest.
+`skan mcp --root <folder>` has `read_document`, `find_quote`, `list_attachments`, `document_info` and `view_scanned_pages`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.

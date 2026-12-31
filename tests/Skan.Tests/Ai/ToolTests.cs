@@ -36,6 +36,21 @@ public class ToolTests
     }
 
     [Fact]
+    public async Task Older_mails_and_signatures_are_marked_or_left_out()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Add("a.eml", "Subject: Re: x\r\n\r\nYes.\r\n\r\nOn 29 Dec 2026 at 10:00, Jan wrote:\r\n> Today?\r\n-- \r\nAnna\r\n"u8.ToArray());
+        Assert.Equal("Yes.\nOn 29 Dec 2026 at 10:00, Jan wrote:\n> Today?\n--\nAnna\n", (await ToolProcess.RunAsync(folder.Path, null, "a.eml", "--text")).Output);
+        Assert.Equal("Yes.\n--\nAnna\n", (await ToolProcess.RunAsync(folder.Path, null, "a.eml", "--text", "--no-quoted")).Output);
+        Assert.Equal("Yes.\n", (await ToolProcess.RunAsync(folder.Path, null, "a.eml", "--no-quoted", "--no-signatures")).Output);
+        var marked = (await ToolProcess.RunAsync(folder.Path, null, "a.eml", "--mail-markers")).Output;
+        Assert.StartsWith("Yes.\n\n<!-- quoted -->\n\nOn 29", marked);
+        Assert.Contains("<!-- signature -->", marked);
+        var chunks = (await ToolProcess.RunAsync(folder.Path, null, "a.eml", "--chunks")).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonDocument.Parse(l).RootElement);
+        Assert.Equal([null, "quoted", "signature"], chunks.Select(c => c.TryGetProperty("role", out var role) ? role.GetString() : null));
+    }
+
+    [Fact]
     public async Task Pages_are_taken_out_into_a_new_pdf()
     {
         using var folder = new TemporaryFolder();
