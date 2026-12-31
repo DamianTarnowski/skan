@@ -137,6 +137,7 @@ public class BrokenPdfTests
     [InlineData("/Encoding/GB-H", "<56504E44>", "\u4E2D\u6587")]
     [InlineData("/Encoding/UniJIS-UTF16-H", "<30423044>", "\u3042\u3044")]
     [InlineData("/Encoding/Identity-H/ToUnicode/Identity-H", "<00410062>", "Ab")]
+    [InlineData("/Encoding/Identity-H/ToUnicode/Identity-H", "<004100920042009600800034>", "A\u2019B\u2013\u20AC4")] // the numbers of Windows, said to be Unicode
     public void Codes_without_a_map_are_read_by_the_name_of_their_encoding(string encoding, string shown, string text) =>
         Assert.Equal(text, Text(_ => $"<</Type/Font/Subtype/Type0/BaseFont/X{encoding}{Descendant}>>", shown));
 

@@ -336,6 +336,7 @@ internal sealed class PdfFont
             if (c is >= ' ' and < '\u007F') return text;
             if (c is '\t' or '\n' or '\r' or '\u00A0' or >= '\u2000' and <= '\u200A' or '\u202F' or '\u3000') return " ";
             if (c is '\0' or '\uFFFD' or '\uFFFF' or '\uFFFE' || char.IsSurrogate(c) || c < ' ') return null;
+            if (c is >= '\u007F' and <= '\u009F') return GlyphNames.Windows(c);
             if (c is >= '\uE000' and <= '\uF8FF') return GlyphNames.Private(c, Name);
             if (c is >= '\uFB00' and <= '\uFB06') return c switch { '\uFB00' => "ff", '\uFB01' => "fi", '\uFB02' => "fl", '\uFB03' => "ffi", '\uFB04' => "ffl", _ => "st" };
             return text;

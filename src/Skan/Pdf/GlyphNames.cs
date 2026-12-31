@@ -29,6 +29,9 @@ internal static class GlyphNames
     /// <summary>The names every CFF font may use by number.</summary>
     public static string[] Cff => CffNames.Value;
 
+    /// <summary>What programs mean by U+0080 to U+009F, which are no letters in Unicode: the characters that Windows has under the same numbers, or null.</summary>
+    public static string? Windows(char c) => c is >= '\u0080' and <= '\u009F' && Win128To159[c - 128] is var w and not '\0' ? w.ToString() : null;
+
     private static string WinFrom32()
     {
         var text = new StringBuilder();
