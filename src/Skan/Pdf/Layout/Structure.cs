@@ -35,6 +35,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         public double Left => Lines.Min(l => l.Left);
         public Bounds Bounds => Lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b));
         public double GapBefore { get; init; }
+        public bool IsAtEdge { get; init; } // of the page, where its running title stands
         public bool EndsColumn { get; set; }
         public int FirstLines { get; set; } // how many of the lines are on the first page or column, when it was joined; 0 when it was not
     }
@@ -232,7 +233,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (part.Count == 0) return;
             var text = new TextMaker(_words);
             foreach (var line in part) text.Add(line);
-            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsWhollyBold), GapBefore = before, Tag = TagOf(part[0], page) };
+            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsWhollyBold), GapBefore = before, Tag = TagOf(part[0], page), IsAtEdge = part[^1].Bottom < page.Height * 0.09 || part[0].Top > page.Height * 0.9 };
             (draft.Text, draft.Spans) = text.Done();
             draft.Mark = Lists.Mark(draft.Text, out var isBullet);
             draft.IsBullet = isBullet;
@@ -358,7 +359,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var letters = 0;
         foreach (var c in text) if (char.IsLetter(c)) letters++;
         if (letters < 2 || letters * 3 < text.Length) return false;
-        if (Lists.IsPart(text) && text[^1] is not (',' or ';' or '.' or ':') && !_contents.Contains(draft.Page)) return true;
+        if (Lists.IsPart(text) && text[^1] is not (',' or ';' or '.' or ':') && !draft.IsAtEdge && !_contents.Contains(draft.Page)) return true;
         if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && (draft.Mark == 0 || draft.Lines.Count > 1)) return false;
         if (IsCaption(text)) return false;
         if (draft.Size > 1.15 * _body) return true;

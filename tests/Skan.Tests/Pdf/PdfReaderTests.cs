@@ -83,6 +83,14 @@ public class PdfReaderTests
 
     // ---- tables ----
 
+    [Fact]
+    public void Small_words_beside_large_ones_are_not_raised()
+    {
+        var document = Strict.Read(OnePage(At(72, 740, "Return", 14) + At(130, 737, "Electronic submission only", 6) + At(72, 700, "The area is 109 m", 10) + At(72 + PdfBuilder.Width("The area is 109 m", 10) + 0.2, 704, "2", 6) + Lines(72, 660, 12, Prose)));
+        Assert.DoesNotContain(document.Blocks.OfType<TextBlock>().First().Spans, s => (s.Style & (TextStyle.Superscript | TextStyle.Subscript)) != 0);
+        Assert.Contains("109 m²", document.ToMarkdown());
+    }
+
     private static string Grid(double x, double top, double[] widths, double height, string[][] rows, bool vertical = true, bool horizontal = true)
     {
         var to = new StringBuilder("0.5 w\n");
@@ -249,11 +257,15 @@ public class PdfReaderTests
     [Fact]
     public void Chapters_have_one_level_and_their_titles_belong_to_them()
     {
-        var document = Strict.Read(OnePage(At(250, 780, "Chapter 1") + At(240, 760, "General rules", 10, "F2") + Lines(72, 730, 12, Prose) + At(250, 640, "Chapter 2") + At(240, 620, "Loans", 10, "F2") + Lines(72, 590, 12, Prose) + At(250, 500, "Chapter 3 Last rules") + Lines(72, 470, 12, Prose)));
+        var document = Strict.Read(OnePage(At(250, 750, "Chapter 1") + At(240, 735, "General rules", 10, "F2") + Lines(72, 715, 12, Prose) + At(250, 640, "Chapter 2") + At(240, 620, "Loans", 10, "F2") + Lines(72, 590, 12, Prose) + At(250, 500, "Chapter 3 Last rules") + Lines(72, 470, 12, Prose)));
         var headings = document.Blocks.OfType<Heading>().ToList();
         Assert.Equal(["Chapter 1 General rules", "Chapter 2 Loans", "Chapter 3 Last rules"], headings.Select(h => h.Text));
         Assert.Single(headings.Select(h => h.Level).Distinct());
     }
+
+    [Fact]
+    public void A_running_title_with_the_name_of_the_chapter_is_no_heading() =>
+        Assert.Empty(Strict.Read(OnePage(At(72, 805, "Chapter 5 Making noise") + Lines(72, 730, 12, Prose))).Blocks.OfType<Heading>());
 
     [Fact]
     public void Large_letters_under_the_text_of_every_page_do_not_cut_it_in_two()

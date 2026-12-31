@@ -110,7 +110,18 @@ internal sealed class LayoutLine
                 if (rise > 0.12) word.Script = TextStyle.Superscript;
                 else if (rise < -0.05) word.Script = TextStyle.Subscript;
             }
-            if (i > 0 && (word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size) word.IsJoined = true;
+        }
+        // Small words beside large ones on forms and labels are no exponents: those are short.
+        for (int from = 0, to; from < Words.Count; from = to)
+        {
+            var letters = 0;
+            for (to = from; to < Words.Count && Words[to].Script == Words[from].Script; to++) letters += Words[to].Text.Count(char.IsLetter);
+            if (Words[from].Script != 0 && letters >= 8) for (var i = from; i < to; i++) Words[i].Script = 0;
+        }
+        for (var i = 1; i < Words.Count; i++)
+        {
+            var word = Words[i];
+            if ((word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size) word.IsJoined = true;
         }
         _text = null;
         return this;
