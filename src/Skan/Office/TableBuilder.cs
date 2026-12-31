@@ -34,7 +34,7 @@ internal sealed class TableBuilder(ReadContext context)
     public void Add(string text, IReadOnlyList<TextSpan> spans, int columns = 1, int rows = 1, bool listed = false)
     {
         context.Work(4);
-        context.Held(64);
+        context.Held(200); // the cell that comes of it, without its text
         if (_row < 0) _row = 0;
         (columns, rows) = (Math.Clamp(columns, 1, WidestCell), Math.Max(rows, 1));
         _merged |= columns > 1;

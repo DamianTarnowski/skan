@@ -116,8 +116,9 @@ internal sealed partial class OdtReader
         var column = 1;
         for (var at = _xml.Enter(); _xml.Next(at);)
             if (_xml.Name is "table-cell" or "covered-table-cell") column = Cell(found, drawn, row, column);
-        // A row that says nothing may stand for a million others, and costs nothing.
-        if (found.Count == 0) { row = Math.Min(row + again, SheetCells.LastRow + 1); return; }
+        // A row that says nothing may stand for a million others, and costs nothing. Cells merged in this row alone say nothing either.
+        if (!found.Exists(f => f.Rows > 1 || f.Value is not { Text: null or "", Number: null, Formula: null })) { row = Math.Min(row + again, SheetCells.LastRow + 1); return; }
+        Count(row);
         for (; again > 0 && row <= SheetCells.LastRow; again--, row++)
         {
             if (isHidden) cells.HideRow(row);
@@ -125,16 +126,26 @@ internal sealed partial class OdtReader
             {
                 var (first, times, columns, rows, value, style) = found[i];
                 if (columns > 1 || rows > 1) cells.Merge(new(row, first, (int)Math.Min((long)row + rows - 1, SheetCells.LastRow), (int)Math.Min((long)first + columns - 1, SheetCells.LastColumn)));
-                for (var j = 0; j < times; j++)
-                {
-                    if (value.Formula is not null) _context.Characters(value.Formula.Length);
-                    cells.Add(row, first + j, value, style, false);
-                    value.IsCounted = false; // what stands in more than one place is counted for each
-                }
-                found[i] = found[i] with { Value = value };
+                for (var j = 0; j < times; j++) cells.Add(row, first + j, value, style, false);
             }
         }
         if (again > 0) _context.Warn(WarningKind.LeftOut, "Rows below the last one that a sheet can have were left out.");
+
+        // What stands in more than one place is counted for each, before any of it is made.
+        void Count(int row)
+        {
+            long rows = Math.Clamp(SheetCells.LastRow + 1 - row, 0, again), cells = 0, characters = 0;
+            for (var i = 0; i < found.Count; i++)
+            {
+                var (_, times, _, _, value, _) = found[i];
+                var places = times * rows;
+                cells += Math.Max(0, places - 1);
+                if (value is { IsShown: true, Text: { } text }) characters += Math.Max(0, value.IsCounted ? places - 1 : places) * text.Length;
+                if (value.Formula is not null) characters += places * value.Formula.Length;
+                found[i] = found[i] with { Value = value with { IsCounted = value.IsShown } };
+            }
+            _context.Copies(cells, characters);
+        }
     }
 
     /// <summary>Reads a cell and gives the column after it.</summary>

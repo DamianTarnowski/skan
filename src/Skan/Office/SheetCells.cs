@@ -29,7 +29,6 @@ internal record struct CellValue()
     public List<TextPart>? Parts { get; set; }
     public double? Number { get; set; }
     public string? Formula { get; set; }
-    public string? Address { get; set; }
     /// <summary>Whether <see cref="Text"/> is already as people see it, so that no format is put on it.</summary>
     public bool IsShown { get; set; }
     /// <summary>Whether the characters of the text were counted while it was read.</summary>
@@ -47,14 +46,14 @@ internal sealed class SheetCells(ReadContext context, int number)
     /// <summary>What a cell costs of the work a document may take: many times what its bytes do, because it stays in memory.</summary>
     private const int CellWork = 40;
 
-    private readonly List<SheetTables.Cell> _cells = [];
+    private PieceList<SheetTables.Cell> _cells = new();
     private readonly List<SheetTables.Area> _merged = [], _headers = [];
     private readonly List<(SheetTables.Area Area, string Link)> _links = [];
     private readonly bool[] _hiddenColumns = new bool[LastColumn + 1];
     private readonly HashSet<int> _hiddenRows = [];
-    private readonly Dictionary<(int Row, int Column), (List<TextPart> Parts, Look Cell)> _parts = [];
+    private readonly Dictionary<(int Row, int Column), (List<TextPart> Parts, XlsxStyles.Style Style)> _parts = [];
     private readonly StringBuilder _unseen = new();
-    private bool _sorted = true, _anyHiddenColumn;
+    private bool _sorted = true, _anyHiddenColumn, _anyUnseen;
 
     /// <summary>Whether rules of the sheet may give cells other colours than their own.</summary>
     public bool PaintedByRules { get; set; }
@@ -67,8 +66,10 @@ internal sealed class SheetCells(ReadContext context, int number)
     public void HideColumns(int from, int to)
     {
         (from, to) = (Math.Max(1, from), Math.Min(LastColumn, to));
-        for (var column = from; column <= to; column++) _hiddenColumns[column] = _anyHiddenColumn = true;
-        context.Work(Math.Max(0, to - from) / 64 + 1);
+        if (from > to) return;
+        _hiddenColumns.AsSpan(from, to - from + 1).Fill(true);
+        _anyHiddenColumn = true;
+        context.Work((to - from) / 64 + 1);
     }
 
     public void Merge(SheetTables.Area area)
@@ -108,9 +109,11 @@ internal sealed class SheetCells(ReadContext context, int number)
         if (!cell.IsCounted) context.Characters(shown!.Length);
         if (!ReferenceEquals(shown, text)) (spans, parts) = ([], null);
         if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
-        if (_cells.Count > 0 && _cells[^1] is var last && (last.Row > row || last.Row == row && last.Column >= column)) _sorted = false;
-        if (parts is not null) _parts[(row, column)] = (parts, style.Look); else if (_parts.Count > 0) _parts.Remove((row, column));
-        _cells.Add(new(row, column, shown!, spans, value, formula, cell.Address ?? Letters(column) + row.ToString(CultureInfo.InvariantCulture), style.Look.Unseen(0xFFFFFF)));
+        if (_cells.Count > 0 && Key(_cells[_cells.Count - 1]) >= Key(row, column)) _sorted = false;
+        if (parts is not null) _parts[(row, column)] = (parts, style); else if (_parts.Count > 0) _parts.Remove((row, column));
+        var unseen = style.Look.Unseen(0xFFFFFF);
+        _anyUnseen |= unseen is not null;
+        _cells.Add(new(row, column, shown!, spans, value, formula, unseen));
     }
 
     /// <summary>The tables of the sheet, when all of it was read.</summary>
@@ -126,29 +129,39 @@ internal sealed class SheetCells(ReadContext context, int number)
         if (!_sorted)
         {
             // A cell written twice counts as it was written last.
-            var order = _cells.Index().OrderBy(c => c.Item.Row).ThenBy(c => c.Item.Column).ThenBy(c => c.Index).Select(c => c.Item).ToList();
-            _cells.Clear();
-            foreach (var cell in order)
-                if (_cells.Count > 0 && _cells[^1].Row == cell.Row && _cells[^1].Column == cell.Column) _cells[^1] = cell; else _cells.Add(cell);
+            // The place takes 36 bits and the number of the cell the 27 below them, so that numbers are sorted and not cells.
+            const int bits = 27;
+            if (_cells.Count >= 1 << bits) throw new ReadStopped(ReadRejection.TooLarge, "A sheet has too many cells.");
+            var order = new long[_cells.Count];
+            for (var i = 0; i < order.Length; i++) order[i] = Key(_cells[i]) << bits | (uint)i;
+            Array.Sort(order);
+            context.Work(order.Length);
+            var sorted = new PieceList<SheetTables.Cell>();
+            foreach (var place in order)
+            {
+                ref var cell = ref _cells[(int)(place & (1 << bits) - 1)];
+                if (sorted.Count > 0 && Key(sorted[sorted.Count - 1]) == Key(cell)) sorted[sorted.Count - 1] = cell; else sorted.Add(cell);
+            }
+            _cells = sorted;
         }
         foreach (var (area, link) in _links) // most lead from one cell
             for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
             {
                 context.Work();
-                var cell = _cells[i];
+                ref var cell = ref _cells[i];
                 if (cell.Column < area.Left || cell.Column > area.Right) continue;
-                context.Work(4);
-                _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
+                context.Work(16); // it makes something new, and a hundred thousand links may lead from the same cells
+                cell = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
             }
         var covered = Covered();
-        if (covered is null && _parts.Count == 0 && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_cells.Exists(c => c.Unseen is not null)) return;
+        if (covered is null && _parts.Count == 0 && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_anyUnseen) return;
         HiddenReason? reason = null;
         int row = 0, kept = 0;
         for (var i = 0; i < _cells.Count; i++)
         {
             var cell = _cells[i];
             var why = covered is not null && covered[i] || _hiddenColumns[cell.Column] || _hiddenRows.Contains(cell.Row) ? HiddenReason.Marked : cell.Unseen;
-            if (why != HiddenReason.Marked && _parts.Count > 0 && _parts.TryGetValue((cell.Row, cell.Column), out var mixed)) (cell, why) = Apart(cell, mixed.Parts, mixed.Cell);
+            if (why != HiddenReason.Marked && _parts.Count > 0 && _parts.TryGetValue((cell.Row, cell.Column), out var mixed)) (cell, why) = Apart(cell, mixed.Parts, mixed.Style.Look);
             if (why == HiddenReason.SameColour && PaintedByRules) why = null; // a rule may give the cell another colour
             if (why is not null)
             {
@@ -160,7 +173,7 @@ internal sealed class SheetCells(ReadContext context, int number)
             }
             _cells[kept++] = cell;
         }
-        _cells.RemoveRange(kept, _cells.Count - kept);
+        _cells.Cut(kept);
         Flush();
 
         void Flush()
@@ -197,13 +210,18 @@ internal sealed class SheetCells(ReadContext context, int number)
         HiddenReason? Why(in TextPart part) => part.Look.Over(letters).Unseen(0xFFFFFF) is var why && why == HiddenReason.SameColour && PaintedByRules ? null : why;
     }
 
+    /// <summary>A number that orders places row by row.</summary>
+    private static long Key(int row, int column) => (long)row << 15 | (uint)column;
+
+    private static long Key(in SheetTables.Cell cell) => Key(cell.Row, cell.Column);
+
     private int First(int row, int column)
     {
         int low = 0, high = _cells.Count;
         while (low < high)
         {
             var middle = (low + high) / 2;
-            if (_cells[middle].Row < row || _cells[middle].Row == row && _cells[middle].Column < column) low = middle + 1; else high = middle;
+            if (Key(_cells[middle]) < Key(row, column)) low = middle + 1; else high = middle;
         }
         return low;
     }
@@ -216,7 +234,7 @@ internal sealed class SheetCells(ReadContext context, int number)
             for (var i = First(area.Top, area.Left); i < _cells.Count && _cells[i].Row <= area.Bottom; i++)
             {
                 context.Work();
-                var cell = _cells[i];
+                ref var cell = ref _cells[i];
                 if (cell.Column > area.Right || cell.Column < area.Left)
                 {
                     // On to the next place the area reaches; finding it takes longer than a look at the next cell.
@@ -257,6 +275,9 @@ internal sealed class SheetCells(ReadContext context, int number)
         for (; column > 0 && at > 0; column = (column - 1) / 26) letters[--at] = (char)('A' + (column - 1) % 26);
         return letters[at..].ToString();
     }
+
+    /// <summary>The address of a cell, such as B7.</summary>
+    public static string Address(int row, int column) => string.Create(CultureInfo.InvariantCulture, stackalloc char[24], $"{Letters(column)}{row}");
 
     /// <summary>Row and column of an address such as B7, counted from 1; 0 where it says none.</summary>
     public static (int Row, int Column) Place(ReadOnlySpan<char> text)

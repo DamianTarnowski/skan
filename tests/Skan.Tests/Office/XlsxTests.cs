@@ -123,6 +123,24 @@ public class XlsxTests
         Assert.True(watch.Elapsed < Patience.Seconds(20));
     }
 
+    [Fact]
+    public void A_million_groups_of_hidden_columns_cost_little()
+    {
+        var watch = Stopwatch.StartNew();
+        var file = Xlsx(["<cols>" + new StringBuilder().Insert(0, "<col min=\"1\" max=\"16384\" hidden=\"1\"/>", 900_000) + "</cols>" + Cells(("A1", "x"))]);
+        Assert.Equal("x", Assert.Single(Read(file).Hidden).Text);
+        Assert.True(watch.Elapsed < Patience.Seconds(10), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public void Cells_written_backwards_and_twice_come_in_order_and_as_they_were_written_last()
+    {
+        var rows = string.Concat(Enumerable.Range(0, 3_000).Select(i => $"<row r=\"{3_000 - i}\"><c r=\"B{3_000 - i}\"><v>{i}</v></c><c r=\"A{3_000 - i}\"><v>1</v></c></row>"));
+        var table = One(Read(Xlsx(["<sheetData>" + rows + "<row r=\"7\"><c r=\"A7\"><v>70</v></c></row></sheetData>"])));
+        Assert.Equal((6_000, "A1", "2999", "B3000", "0"), (table.Cells.Count, table.Cells[0].Address, table.Cells[1].Text, table.Cells[^1].Address, table.Cells[^1].Text));
+        Assert.Equal(("A7", "70"), (table.Cells[12].Address, table.Cells[12].Text));
+    }
+
     [Theory]
     [InlineData("0.00", 1.005, "1.01")]
     [InlineData("#,##0", 1234567, "1,234,567")]

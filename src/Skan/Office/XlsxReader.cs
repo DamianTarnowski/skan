@@ -15,6 +15,7 @@ internal sealed class XlsxReader
     private readonly string _main;
     private readonly List<Block> _blocks = [];
     private readonly List<DocumentPage> _pages = [];
+    private readonly TextBuilder _text = new(); // one for all, because there may be millions of texts
     private XlsxStyles _styles = null!;
     private List<Words>? _strings;
     private bool _since1904;
@@ -140,9 +141,9 @@ internal sealed class XlsxReader
     }
 
     /// <summary>A text that may be made of parts that look different. The reading written above Japanese words is left out, as Excel does unless told to show it.</summary>
-    private static Words Rich(XmlPart xml, bool count)
+    private Words Rich(XmlPart xml, bool count)
     {
-        var text = new TextBuilder();
+        var text = _text;
         List<TextPart>? parts = null;
         var judged = false;
         for (var at = xml.Enter(); xml.Next(at);)
@@ -284,15 +285,15 @@ internal sealed class XlsxReader
                     column = ownColumn > 0 ? ownColumn : column + 1;
                     if (column > SheetCells.LastColumn) continue;
                     if (xml.Enter() < 0) continue; // a cell with nothing but a style
-                    Cell(xml, ownRow > 0 ? ownRow : row, column, reference, style, type);
+                    Cell(xml, ownRow > 0 ? ownRow : row, column, style, type);
                 }
             }
         }
 
-        private void Cell(XmlPart xml, int row, int column, string? address, string? styleIndex, string? type)
+        private void Cell(XmlPart xml, int row, int column, string? styleIndex, string? type)
         {
             var style = book._styles[int.TryParse(styleIndex, NumberStyles.None, CultureInfo.InvariantCulture, out var index) ? index : 0];
-            var cell = new CellValue { Address = address, IsShown = type is "b" or "e", IsEmptyText = type is "str" };
+            var cell = new CellValue { IsShown = type is "b" or "e", IsEmptyText = type is "str" };
             string? text = null;
             double? value = null;
             var iso = false;
@@ -300,7 +301,7 @@ internal sealed class XlsxReader
                 switch (xml.Name)
                 {
                     case "f": cell.Formula = Formula(xml, row, column); break;
-                    case "is": (text, cell.Spans, cell.Parts) = Rich(xml, true); cell.IsCounted = true; break;
+                    case "is": (text, cell.Spans, cell.Parts) = book.Rich(xml, true); cell.IsCounted = true; break;
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
@@ -347,6 +348,7 @@ internal sealed class XlsxReader
             {
                 _context.Characters(first.Formula.Length);
                 formula = XlsxFormula.Move(first.Formula, row - first.Row, column - first.Column);
+                _context.Characters(Math.Max(0, formula.Length - first.Formula.Length)); // A1 may have become XFD1048576
             }
             return formula;
         }
