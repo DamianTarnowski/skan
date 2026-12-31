@@ -84,6 +84,7 @@ internal sealed class RtfText
 
         public override void Text(ReadOnlySpan<char> text, in Group group)
         {
+            context.Characters(text.Length);
             if (group.Hidden) { _hidden.Append(text); if (!context.KeepHidden) return; }
             if (text is "\n") _text.Line();
             else if (text is "\t") _text.Space();
@@ -98,7 +99,6 @@ internal sealed class RtfText
             else if (word.SequenceEqual("cell"u8))
             {
                 var (text, spans) = _text.Take();
-                context.Characters(text.Length);
                 if (text.Length > 0) _cells.Add(new(_row, _column, text) { Spans = spans });
                 _width = Math.Max(_width, ++_column);
             }
@@ -110,9 +110,7 @@ internal sealed class RtfText
             Flush();
             Table();
             if (_hidden.IsEmpty) return;
-            var text = _hidden.Take().Text;
-            context.Characters(text.Length);
-            context.Hide(text, HiddenReason.Marked);
+            context.Hide(_hidden.Take().Text, HiddenReason.Marked);
         }
 
         private void Flush()
@@ -121,7 +119,6 @@ internal sealed class RtfText
             if (_column == 0) Table(); // text after the last row, not in the middle of one
             var (text, spans) = _text.Take();
             if (text.Length == 0) return;
-            context.Characters(text.Length);
             Blocks.Add(new Paragraph(text) { Spans = spans });
         }
 
@@ -177,7 +174,7 @@ internal sealed class RtfText
                 }
                 else if (b == '*') unknown = true;
                 else if (left > 0) left--;
-                else if (b is (byte)'{' or (byte)'}' or (byte)'\\') pending.Add(b);
+                else if (b is (byte)'{' or (byte)'}' or (byte)'\\') { if (group.Place is Place.Text or Place.Tag) pending.Add(b); }
                 else if (b == '~') Say("\u00A0");
                 else if (b == '_') Say("\u2011");
                 else if (b is (byte)'\r' or (byte)'\n') Break();

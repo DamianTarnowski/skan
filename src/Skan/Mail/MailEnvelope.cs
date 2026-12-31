@@ -43,7 +43,7 @@ internal static class MailEnvelope
         var open = raw.LastIndexOf('<');
         if (open < 0) return MimeHeaders.Fold(MimeText.Words(raw.ToString()));
         var address = raw[(open + 1)..].TrimEnd("> ").Trim().ToString();
-        return Address(MimeHeaders.Fold(MimeText.Words(raw[..open].Trim().Trim('"').ToString().Replace("\\\"", "\"").Replace("\\\\", "\\"))), address)!;
+        return Address(MimeHeaders.Fold(MimeText.Words(raw[..open].Trim().Trim('"').ToString().Replace("\\\"", "\"").Replace("\\\\", "\\"))), address) ?? ""; // "<>" is how a mail that must not be answered names its sender
     }
 
     /// <summary>A name with its address, or the one there is.</summary>

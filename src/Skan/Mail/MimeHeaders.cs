@@ -37,7 +37,7 @@ internal sealed class MimeHeaders
             }
             if (line[0] is (byte)' ' or (byte)'\t')
             {
-                if (index >= 0 && value.Count < LongestValue) value.AddRange(line);
+                if (index >= 0 && value.Count < LongestValue) value.AddRange(line[..Math.Min(line.Length, LongestValue - value.Count)]);
                 body = next;
                 continue;
             }

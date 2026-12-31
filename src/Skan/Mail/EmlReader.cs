@@ -15,6 +15,9 @@ internal sealed class EmlParts(ReadContext context)
 {
     private const int MostParts = 10_000, MostDepth = 32;
 
+    /// <summary>The standard allows 70. Looking for one of a million letters could take a million steps at every place of the mail.</summary>
+    private const int LongestBoundary = 200;
+
     /// <summary>A part that people read. A mail often carries its text twice; then the plainer one is in <see cref="Otherwise"/>.</summary>
     private sealed record Shown(string Text, bool Html)
     {
@@ -85,7 +88,7 @@ internal sealed class EmlParts(ReadContext context)
         if (!type.Contains('/')) type = type is "text" or "" ? otherwise : "application/octet-stream";
         if (type.StartsWith("multipart/", StringComparison.Ordinal))
         {
-            var boundary = parameters.GetValueOrDefault("boundary") is { Length: > 0 } named ? Encoding.UTF8.GetBytes(named) : Guess(body.Span);
+            var boundary = parameters.GetValueOrDefault("boundary") is { Length: > 0 and <= LongestBoundary } named ? Encoding.UTF8.GetBytes("--" + named) : Guess(body.Span);
             if (depth == MostDepth) context.Warn(WarningKind.LeftOut, "Parts of the mail that lie too deep in other parts were left out.");
             else if (boundary.Length > 0) return Multipart(type, body, boundary, depth);
             if (depth == MostDepth) return [];
@@ -146,12 +149,13 @@ internal sealed class EmlParts(ReadContext context)
     }
 
     /// <summary>The text of the formatted mails there were before HTML (RFC 1341 and 1896), without its marks.</summary>
-    private static string Enriched(string text)
+    private string Enriched(string text)
     {
         var to = new StringBuilder(text.Length);
         var asWritten = 0;
         for (var rest = text.ReplaceLineEndings("\n").AsSpan(); !rest.IsEmpty;)
         {
+            context.Work();
             var next = rest.IndexOfAny('<', '\n');
             to.Append(next < 0 ? rest : rest[..next]);
             if (next < 0) break;
@@ -166,8 +170,8 @@ internal sealed class EmlParts(ReadContext context)
                 continue;
             }
             rest = rest[1..];
-            var close = rest.IndexOf('>');
-            if (rest.StartsWith("<") || close is < 0 or > 60)
+            var close = rest[..Math.Min(rest.Length, 61)].IndexOf('>');
+            if (rest.StartsWith("<") || close < 0)
             {
                 to.Append('<');
                 if (rest.StartsWith("<")) rest = rest[1..];
@@ -247,7 +251,7 @@ internal sealed class EmlParts(ReadContext context)
         };
     }
 
-    /// <summary>The parts between the lines of the boundary.</summary>
+    /// <summary>The parts between the lines of the boundary, which is given with the two hyphens in front of it.</summary>
     private static IEnumerable<ReadOnlyMemory<byte>> Split(ReadOnlyMemory<byte> body, byte[] boundary)
     {
         var at = Find(body.Span, boundary, 0, out var after, out var last);
@@ -271,15 +275,15 @@ internal sealed class EmlParts(ReadContext context)
             var next = body[from..].IndexOf(boundary);
             if (next < 0) return -1;
             var at = from + next;
-            from = at + boundary.Length;
-            if (at < 2 || body[at - 1] != '-' || body[at - 2] != '-' || at > 2 && body[at - 3] != '\n') continue;
-            var rest = body[from..];
-            last = rest.StartsWith("--"u8);
+            var rest = body[(at + boundary.Length)..];
             var end = rest.IndexOf((byte)'\n');
+            from = end < 0 ? body.Length : at + boundary.Length + end + 1; // a boundary stands only at the start of a line
+            if (at > 0 && body[at - 1] != '\n') continue;
+            last = rest.StartsWith("--"u8);
             // Another boundary may begin with this one.
             if (!last && !(end < 0 ? rest : rest[..end]).Trim(" \t\r"u8).IsEmpty) continue;
-            after = end < 0 ? body.Length : from + end + 1;
-            return at - 2;
+            after = from;
+            return at;
         }
         return -1;
     }
@@ -292,7 +296,7 @@ internal sealed class EmlParts(ReadContext context)
             var rest = body[at..];
             var end = rest.IndexOf((byte)'\n');
             var line = (end < 0 ? rest : rest[..end]).TrimEnd(" \t\r"u8);
-            if (line.Length is > 2 and < 200 && line.StartsWith("--"u8)) return line[2..].ToArray();
+            if (line.Length is > 2 and < 200 && line.StartsWith("--"u8)) return line.ToArray();
             if (end < 0) break;
             at += end + 1;
         }

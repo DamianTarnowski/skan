@@ -22,9 +22,8 @@ internal static class CompressedRtf
             context.Warn(WarningKind.Damaged, "The formatted text of the mail cannot be unpacked.");
             return [];
         }
-        // Two bytes give at most seventeen, so the size is known to be bearable before it is known.
-        var most = (int)Math.Min(context.UnpackedLeft + 1, packed.Length * 9L);
-        var to = new byte[most];
+        var most = (int)Math.Min(context.UnpackedLeft, context.LargestPart);
+        var to = new byte[Math.Min(most, 1 << 14)];
         Span<byte> window = stackalloc byte[Window];
         window.Clear();
         int length = 0, write = Encoding.ASCII.GetBytes(Start, window), at = 0;
@@ -34,27 +33,34 @@ internal static class CompressedRtf
             for (var bit = 0; bit < 8 && at < packed.Length; bit++, flags >>= 1)
             {
                 context.Work();
-                if ((flags & 1) == 0) { if (!Put(packed[at++], window)) return Full(); continue; }
+                if ((flags & 1) == 0) { Put(packed[at++], window); continue; }
                 if (at + 1 >= packed.Length) return Done();
                 var pair = packed[at] << 8 | packed[at + 1];
                 at += 2;
                 var from = pair >> 4;
                 if (from == write) return Done();
                 for (var count = (pair & 15) + 2; count > 0; count--, from = (from + 1) % Window)
-                    if (!Put(window[from], window)) return Full();
+                    Put(window[from], window);
             }
         }
         return Done();
 
-        bool Put(byte value, Span<byte> into)
+        void Put(byte value, Span<byte> into)
         {
-            if (length == to.Length) return false;
+            if (length == to.Length)
+            {
+                if (length == most) throw new ReadStopped(ReadRejection.TooLarge, $"The formatted text of the mail takes more than {most} bytes when unpacked.");
+                Array.Resize(ref to, (int)Math.Min(most, length * 2L));
+            }
             to[length++] = into[write] = value;
             write = (write + 1) % Window;
-            return true;
         }
 
-        byte[] Full() { context.Unpacked(length + 1L); return Done(); }
-        byte[] Done() { context.Unpacked(length); return to[..length]; }
+        byte[] Done()
+        {
+            context.Unpacked(length);
+            Array.Resize(ref to, length);
+            return to;
+        }
     }
 }

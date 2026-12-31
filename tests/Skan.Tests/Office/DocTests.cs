@@ -171,4 +171,18 @@ public class DocTests
             _ = Document.Read(broken); // no exception leaves, not even in tests
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Names_of_streams_may_be_in_any_letters(bool large)
+    {
+        var file = Doc("text\r");
+        foreach (var name in (ReadOnlySpan<string>)["WordDocument", "1Table"])
+        {
+            var at = file.AsSpan().IndexOf(Encoding.Unicode.GetBytes(name));
+            Encoding.Unicode.GetBytes(large ? name.ToUpperInvariant() : name.ToLowerInvariant()).CopyTo(file, at);
+        }
+        Assert.Equal("text\n", Read(file).ToMarkdown());
+    }
 }

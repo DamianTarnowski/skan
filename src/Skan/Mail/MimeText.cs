@@ -93,7 +93,7 @@ internal static class MimeText
     /// <summary>Bytes from uuencode, between the lines "begin" and "end" or without them.</summary>
     public static byte[] FromUu(ReadOnlySpan<byte> text)
     {
-        var bytes = new byte[text.Length];
+        var bytes = new byte[text.Length + 3]; // the last line may promise more than it holds
         var length = 0;
         while (!text.IsEmpty)
         {
@@ -126,9 +126,17 @@ internal static class MimeText
             var start = text.IndexOf("=?");
             if (start < 0) start = text.Length;
             var between = text[..start];
-            if (start == text.Length || !Word(text[start..], out var name, out var body, out var length))
+            var length = 0;
+            string name = "";
+            byte[] body = [];
+            if (start == text.Length || !Word(text[start..], out name, out body, out length))
             {
                 Flush();
+                if (start == text.Length || length < 0)
+                {
+                    to.Append(text); // nothing in it is a whole word
+                    break;
+                }
                 to.Append(text[..Math.Min(text.Length, start + 2)]);
                 text = text[Math.Min(text.Length, start + 2)..];
                 continue;
@@ -149,17 +157,23 @@ internal static class MimeText
         }
     }
 
+    /// <summary>Reads one encoded word. A length below zero says that no word is closed from here on, so that nobody looks for the end again and again.</summary>
     private static bool Word(ReadOnlySpan<char> text, out string charset, out byte[] body, out int length)
     {
         (charset, body, length) = ("", [], 0);
         var first = text[2..].IndexOf('?');
         if (first is <= 0 or > 60 || text.Length < first + 5 || text[first + 4] != '?') return false;
         var kind = text[first + 3];
+        if (kind is not ('B' or 'b' or 'Q' or 'q')) return false;
         var from = first + 5;
         var end = text[from..].IndexOf("?=");
+        if (end < 0)
+        {
+            length = -1;
+            return false;
+        }
         // "=?utf-8?Q?=41?=" begins with the marks of its end.
         if (end == 0 && text[(from + 1)..].IndexOf("?=") is > 0 and var second && text.Length > from + 2 && char.IsAsciiHexDigit(text[from + 1])) end = second + 1;
-        if (end < 0 || kind is not ('B' or 'b' or 'Q' or 'q')) return false;
         var name = text.Slice(2, first);
         if (name.IndexOf('*') is > 0 and var language) name = name[..language];
         charset = name.ToString();

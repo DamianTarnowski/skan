@@ -42,6 +42,7 @@ internal static class MailText
             depth = quoted;
             own = attribution;
             if (shown.IsWhiteSpace()) continue;
+            context.Characters(shown.Length + (joined ? 0 : 1 + 2 * quoted));
             if (!joined)
             {
                 if (paragraph.Length > 0) paragraph.Append('\n');
@@ -55,7 +56,6 @@ internal static class MailText
         void Flush()
         {
             if (paragraph.Length == 0) return;
-            context.Characters(paragraph.Length);
             to.Add(new Paragraph(paragraph.ToString().TrimEnd()));
             paragraph.Clear();
         }

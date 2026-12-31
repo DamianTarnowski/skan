@@ -9,6 +9,9 @@ internal sealed record CompoundEntry(int Id, string Name, byte Type, uint Left, 
 {
     public bool IsStorage => Type is 1 or 5;
     public bool IsStream => Type == 2;
+
+    /// <summary>Whether it has this name. The size of the letters does not count in a compound file ([MS-CFB] 2.6.4), and some programs write them all large or all small.</summary>
+    public bool Is(string name) => Name.Equals(name, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
