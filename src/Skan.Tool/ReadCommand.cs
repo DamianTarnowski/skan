@@ -45,10 +45,10 @@ internal static class ReadCommand
 
     private static int Write(Document document, Arguments arguments, Output output)
     {
-        var markdown = new MarkdownOptions { PageMarkers = arguments.PageMarkers };
+        var markdown = new MarkdownOptions { PageMarkers = arguments.PageMarkers, MailMarkers = arguments.MailMarkers, QuotedMails = !arguments.NoQuoted, Signatures = !arguments.NoSignatures };
         switch (arguments.Shape)
         {
-            case Shape.Text: output.Write(document.ToText()); break;
+            case Shape.Text: output.Write(document.ToText(quotedMails: !arguments.NoQuoted, signatures: !arguments.NoSignatures)); break;
             case Shape.Json: output.Write(document.ToJson() + "\n"); break;
             case Shape.Chunks:
                 foreach (var chunk in document.Chunks(new() { MaxTokens = arguments.MaxTokens, Overlap = arguments.Overlap, Markdown = markdown })) output.Write(Json.Line(w => Json.Write(w, chunk)) + "\n");

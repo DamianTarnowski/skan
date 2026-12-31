@@ -46,7 +46,9 @@
 
 ## Blocks
 
-Every block has `type`, and may have `page`, `bounds` and `role`: `body` (default), `pageHeader`, `pageFooter`, `footnote`, `comment`, `speakerNotes`.
+Every block has `type`, and may have `page`, `bounds` and `role`: `body` (default), `pageHeader`, `pageFooter`, `footnote`, `comment`, `speakerNotes`, and in a mail `quoted`, `forwarded`, `signature`.
+
+`quoted` is an older mail that this one answers, with the line above it that says who wrote it. `forwarded` is a mail that is handed on, with everything quoted inside it. What is not sure stays `body`.
 
 | `type` | Own properties |
 |---|---|

@@ -13,7 +13,7 @@ internal static class TnefReader
 
     public static bool IsTnef(ReadOnlySpan<byte> data) => data.StartsWith((ReadOnlySpan<byte>)[0x78, 0x9F, 0x3E, 0x22]);
 
-    public static (IReadOnlyList<Block> Blocks, List<Attachment> Attachments) Read(ReadOnlyMemory<byte> data, ReadContext context) => Read(data, context, 0);
+    public static (IReadOnlyList<Block> Blocks, List<Attachment> Attachments) Read(ReadOnlyMemory<byte> data, MailFacts facts, ReadContext context) => Read(data, facts, context, 0);
 
     /// <summary>What is known of a file until the next one begins.</summary>
     private sealed class File
@@ -23,7 +23,7 @@ internal static class TnefReader
         public bool IsMail;
     }
 
-    private static (IReadOnlyList<Block>, List<Attachment>) Read(ReadOnlyMemory<byte> data, ReadContext context, int depth)
+    private static (IReadOnlyList<Block>, List<Attachment>) Read(ReadOnlyMemory<byte> data, MailFacts facts, ReadContext context, int depth)
     {
         var old = Charsets.Page(1252)!;
         var attachments = new List<Attachment>();
@@ -80,7 +80,7 @@ internal static class TnefReader
             }
         }
         Finish();
-        return (MsgReader.Body(page, rtf, plain, context, null), attachments);
+        return (MsgReader.Body(page, rtf, plain, facts, context, null), attachments);
 
         void Finish()
         {
@@ -99,7 +99,7 @@ internal static class TnefReader
                 context.Warn(WarningKind.LeftOut, "Mails that lie too deep in other mails were left out.");
                 return;
             }
-            var (blocks, inner) = Read(found.Data, context, depth + 1);
+            var (blocks, inner) = Read(found.Data, new(name, false), context, depth + 1);
             attachments.Add(new(name ?? FileNames.For("application/ms-tnef", attachments.Count + 1), found.Data.ToArray()) { ContentType = "application/ms-tnef", Inner = new Document { Format = DocumentFormat.Eml, Blocks = blocks, Attachments = inner, Mail = new() { Subject = name } } });
         }
 

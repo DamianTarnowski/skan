@@ -81,15 +81,22 @@ internal sealed partial class HtmlPage
             blocks.RemoveRange(_caption, blocks.Count - _caption);
         }
 
-        public void Finish(List<Block> blocks, ReadContext context)
+        /// <summary>The number of the first block after the start of the table.</summary>
+        public int Start => start;
+
+        /// <param name="blocks">The blocks of the page.</param>
+        /// <param name="context">Limits.</param>
+        /// <param name="onlyLooks">Whether it is known that the table only lays out the page.</param>
+        /// <returns>Whether it holds data and its blocks became one.</returns>
+        public bool Finish(List<Block> blocks, ReadContext context, bool onlyLooks)
         {
             EndGroup(false, context);
             context.Work(blocks.Count - start); // what stands in the table is moved once for every table around it
             if (_name is { Length: 0 }) _name = null;
-            if (!HoldsData(blocks, context))
+            if (onlyLooks || !HoldsData(blocks, context))
             {
                 if (_name is not null) blocks.Insert(start, new Paragraph(_name));
-                return;
+                return false;
             }
 
             var columns = Columns(context);
@@ -120,6 +127,7 @@ internal sealed partial class HtmlPage
             // A table is nothing but headers only when somebody used them for their looks.
             var headers = _head > 0 ? _head : plain;
             blocks.Add(new Table(_row + 1, width, cells) { Name = _name, HeaderRows = headers > _row ? 0 : headers });
+            return true;
         }
 
         /// <summary>The number of each column when those in which no cell begins are left out; Word and Excel make many of them.</summary>

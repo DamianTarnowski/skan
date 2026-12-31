@@ -10,6 +10,12 @@ public sealed record Chunk(int Index, string Text)
     /// <summary>The headings it lies under, from the outermost, as plain text. One it starts with is included. When small sections were joined, those of the first one.</summary>
     public IReadOnlyList<string> Headings { get; init; } = [];
 
+    /// <summary>
+    /// What its new text belongs to. In a mail this tells what the sender wrote (<see cref="BlockRole.Body"/>) from what is <see cref="BlockRole.Quoted"/> or <see cref="BlockRole.Forwarded"/> and from
+    /// the <see cref="BlockRole.Signature"/>: these never share a chunk. Other parts, such as footnotes, may stand in one chunk with the text, and then it is <see cref="BlockRole.Body"/>.
+    /// </summary>
+    public BlockRole Role { get; init; }
+
     /// <summary>How many tokens <see cref="Text"/> has, by <see cref="ChunkOptions.CountTokens"/>.</summary>
     public int Tokens { get; init; }
 

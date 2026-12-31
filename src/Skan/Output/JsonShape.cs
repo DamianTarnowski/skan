@@ -22,6 +22,7 @@ internal static class JsonShape
     public static readonly (BlockRole Value, string Name)[] Roles =
     [
         (BlockRole.Body, "body"), (BlockRole.PageHeader, "pageHeader"), (BlockRole.PageFooter, "pageFooter"), (BlockRole.Footnote, "footnote"), (BlockRole.Comment, "comment"), (BlockRole.SpeakerNotes, "speakerNotes"),
+        (BlockRole.Quoted, "quoted"), (BlockRole.Forwarded, "forwarded"), (BlockRole.Signature, "signature"),
     ];
 
     public static readonly (TextStyle Value, string Name)[] Styles =

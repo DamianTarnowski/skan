@@ -31,6 +31,7 @@ internal sealed class EmlParts(ReadContext context)
     private readonly Dictionary<string, int> _identified = new(StringComparer.Ordinal);
     private int _parts;
     private bool _hasText;
+    private MailFacts _facts;
 
     public Document Read(ReadOnlyMemory<byte> data)
     {
@@ -38,6 +39,7 @@ internal sealed class EmlParts(ReadContext context)
         while (start < data.Length && data.Span[start] is (byte)'\r' or (byte)'\n' or (byte)' ' or 0xEF or 0xBB or 0xBF) start++;
         data = data[start..];
         var headers = MimeHeaders.Read(data.Span, context, out var body);
+        _facts = new(headers.Text("subject"), headers["in-reply-to"] is not null || headers["references"] is not null);
         var shown = Part(headers, data[body..], 0, "text/plain", alternative: false);
         var blocks = new List<Block>();
         foreach (var part in shown) Add(part, blocks);
@@ -62,11 +64,10 @@ internal sealed class EmlParts(ReadContext context)
     {
         if (!part.Html)
         {
-            MailText.Read(part.Text, part.Flowed, part.DeleteSpace, blocks, context);
+            blocks.AddRange(MailText.Read(part.Text, part.Flowed, part.DeleteSpace, _facts, context));
             return;
         }
-        var page = new HtmlPage(context, mail: true, Attached);
-        var read = page.Read(part.Text);
+        var read = MailText.ReadPage(part.Text, _facts, context, Attached);
         // Some programs send an empty page beside the real text.
         if (part.Otherwise is { } otherwise && !read.Any(b => b is not Picture)) foreach (var other in otherwise) Add(other, blocks);
         blocks.AddRange(read);
@@ -219,7 +220,7 @@ internal sealed class EmlParts(ReadContext context)
     {
         var data = Decoded(headers, body);
         if (data.IsEmpty && name is null) return;
-        if (TnefReader.IsTnef(data.Span) && TnefReader.Read(data, context) is var (blocks, attachments) && (blocks.Count > 0 || attachments.Count > 0))
+        if (TnefReader.IsTnef(data.Span) && TnefReader.Read(data, _facts, context) is var (blocks, attachments) && (blocks.Count > 0 || attachments.Count > 0))
         {
             // Outlook packs files into winmail.dat, which nobody else can open.
             if ((_parts += attachments.Count) > MostParts) throw TooMany();

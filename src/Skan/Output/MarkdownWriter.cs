@@ -12,9 +12,17 @@ internal static class MarkdownWriter
         var to = new StringBuilder();
         int? page = null;
         Block? previous = null;
+        var part = BlockRole.Body;
         foreach (var block in blocks)
         {
-            if (!options.PageHeadersAndFooters && block.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
+            if (options.LeavesOut(block)) continue;
+            if (options.MailMarkers && block.Part() is var now && now != part)
+            {
+                Gap(to);
+                to.Append("<!-- ").Append(now switch { BlockRole.Quoted => "quoted", BlockRole.Forwarded => "forwarded", BlockRole.Signature => "signature", _ => "new text" }).Append(" -->");
+                part = now;
+                previous = null;
+            }
             if (options.PageMarkers && block.Page is { } number && number != page)
             {
                 Gap(to);
@@ -180,12 +188,12 @@ internal static class MarkdownWriter
         static int End(int from, int span) => (int)Math.Min(int.MaxValue, (long)from + Math.Max(1, span));
     }
 
-    public static string Plain(IEnumerable<Block> blocks, bool pageHeadersAndFooters)
+    public static string Plain(IEnumerable<Block> blocks, MarkdownOptions options)
     {
         var to = new StringBuilder();
         foreach (var block in blocks)
         {
-            if (!pageHeadersAndFooters && block.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
+            if (options.LeavesOut(block)) continue;
             var start = to.Length;
             switch (block)
             {

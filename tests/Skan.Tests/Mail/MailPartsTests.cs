@@ -1,0 +1,277 @@
+using System.Diagnostics;
+using System.Text;
+using Skan.DataIngestion;
+using static Skan.Tests.Mail.MsgFile;
+
+namespace Skan.Tests.Mail;
+
+/// <summary>What the sender wrote now, older mails below or between it, forwarded mails and the signature.</summary>
+public class MailPartsTests
+{
+    private static readonly ReadOptions Named = new() { FileName = "mail.eml" };
+
+    private static Document Read(string mail) => Strict.Read(Encoding.UTF8.GetBytes(mail.ReplaceLineEndings("\r\n")), Named);
+    private static Document Plain(string text, string subject = "Re: x") => Read($"Subject: {subject}\nContent-Type: text/plain; charset=utf-8\n\n{text}");
+    private static Document Page(string html, string subject = "Re: x") => Read($"Subject: {subject}\nContent-Type: text/html; charset=utf-8\n\n{html}");
+
+    /// <summary>The text of each role, as "new: … | quoted: …", with a slash between lines.</summary>
+    private static string Parts(Document mail)
+    {
+        var to = new List<string>();
+        var last = (BlockRole?)null;
+        foreach (var block in mail.Blocks)
+        {
+            var text = new Document { Format = DocumentFormat.Text, Blocks = [block] }.ToText().TrimEnd('\n').Replace("\n", "/");
+            if (block.Role == last) to[^1] += "/" + text;
+            else to.Add((block.Role == BlockRole.Body ? "new" : block.Role.ToString().ToLowerInvariant()) + ": " + text);
+            last = block.Role;
+        }
+        return string.Join(" | ", to);
+    }
+
+    [Theory]
+    [InlineData("Yes.\n\nOn Tue, 29 Dec 2026 at 10:00, Jan Nowak\n<jan@example.com> wrote:\n> Today?\n>> Old.\n\nTomorrow.\n-- \nAnna", "new: Yes. | quoted: On Tue, 29 Dec 2026 at 10:00, Jan Nowak/<jan@example.com> wrote:/> Today?/> > Old. | new: Tomorrow. | signature: --/Anna")]
+    [InlineData("> One?\nFirst.\n> Two?\nSecond.", "quoted: > One? | new: First. | quoted: > Two? | new: Second.")]
+    [InlineData("Tak.\n\nW dniu 29.12.2026 o 10:00, Jan Nowak pisze:\n> Dziś?", "new: Tak. | quoted: W dniu 29.12.2026 o 10:00, Jan Nowak pisze:/> Dziś?")]
+    [InlineData("Ja.\n\nAm Di., 29. Dez. 2026 um 10:00 Uhr schrieb Jan Nowak <jan@example.com>:\n> Heute?", "new: Ja. | quoted: Am Di., 29. Dez. 2026 um 10:00 Uhr schrieb Jan Nowak <jan@example.com>:/> Heute?")]
+    [InlineData("Oui.\n\nLe mar. 29 déc. 2026 à 10:00, Jan Nowak <jan@example.com> a écrit :\n> Hier ?", "new: Oui. | quoted: Le mar. 29 déc. 2026 à 10:00, Jan Nowak <jan@example.com> a écrit :/> Hier ?")]
+    [InlineData("Sí.\n\nEl mar, 29 dic 2026 a las 10:00, Jan Nowak (<jan@example.com>) escribió:\n> ¿Hoy?", "new: Sí. | quoted: El mar, 29 dic 2026 a las 10:00, Jan Nowak (<jan@example.com>) escribió:/> ¿Hoy?")]
+    [InlineData("Sì.\n\nIl giorno mar 29 dic 2026 alle ore 10:00 Jan Nowak <jan@example.com> ha scritto:\n> Oggi?", "new: Sì. | quoted: Il giorno mar 29 dic 2026 alle ore 10:00 Jan Nowak <jan@example.com> ha scritto:/> Oggi?")]
+    [InlineData("OK\n\n2026-12-29 10:00 GMT+01:00 Jan Nowak <jan@example.com>:\n> Today?", "new: OK | quoted: 2026-12-29 10:00 GMT+01:00 Jan Nowak <jan@example.com>:/> Today?")]
+    [InlineData("OK\n\nOn 29 Dec 2026 at 10:00, Jan Nowak <jan@example.com\n> wrote:\n> Today?", "new: OK | quoted: On 29 Dec 2026 at 10:00, Jan Nowak <jan@example.com/> wrote:/> Today?")]
+    [InlineData("OK\nAnna    On Tuesday, 29 December 2026 at 10:00, Jan Nowak <jan@example.com> wrote:  \n \n Today?", "new: OK/Anna | quoted: On Tuesday, 29 December 2026 at 10:00, Jan Nowak <jan@example.com> wrote:/ Today?")]
+    public void Lines_of_mail_programs_and_marks(string text, string parts) => Assert.Equal(parts, Parts(Plain(text)));
+
+    [Theory]
+    [InlineData("Yes.\n\n-----Original Message-----\nFrom: Jan\nSent: Tuesday\n\nToday?", "Original Message")]
+    [InlineData("Tak.\n\n-----Wiadomość oryginalna-----\nOd: Jan\n\nDziś?", "Wiadomość oryginalna")]
+    [InlineData("Ja.\n\n-------- Ursprüngliche Nachricht --------\nVon: Jan\n\nHeute?", "Ursprüngliche Nachricht")]
+    [InlineData("Yes.\n\n________________________________\nFrom: Jan Nowak\nSent: Tuesday, December 29, 2026\nTo: Anna\nSubject: x\n\nToday?", "From: Jan")]
+    [InlineData("Tak.\n\nOd: Jan Nowak\nWysłano: wtorek, 29 grudnia 2026\nDo: Anna\nTemat: x\n\nDziś?", "Od: Jan")]
+    [InlineData("Ja.\n\nVon: Jan Nowak\nGesendet: Dienstag, 29. Dezember 2026\nAn: Anna\nCc: Ewa\nBetreff: x\n\nHeute?", "Von: Jan")]
+    [InlineData("Oui.\n\nDe : Jan Nowak\nEnvoyé : mardi 29 décembre 2026\nÀ : Anna\nObjet : x\n\nHier ?", "De : Jan")]
+    [InlineData("Sí.\n\nDe: Jan Nowak\nEnviado el: martes\nPara: Anna\nAsunto: x\n\n¿Hoy?", "De: Jan")]
+    [InlineData("Sì.\n\nDa: Jan Nowak\nInviato: martedì\nA: Anna\nOggetto: x\n\nOggi?", "Da: Jan")]
+    [InlineData("Yes.\n\n*From:* Jan Nowak\n*Sent:* Tuesday\n*To:* Anna\n*Subject:* x\n\nToday?", "From:")]
+    public void What_has_no_marks_goes_on_to_the_end(string text, string opens)
+    {
+        foreach (var mail in new[] { Plain(text), Page($"<p>{text.Replace("\n\n", "</p><p>").Replace("\n", "<br>")}</p>") })
+        {
+            Assert.Equal([BlockRole.Body, BlockRole.Quoted], mail.Blocks.Select(b => b.Role).Distinct());
+            Assert.Equal(text.Split('\n')[0], ((TextBlock)Assert.Single(mail.Blocks, b => b.Role == BlockRole.Body)).Text);
+            Assert.Contains(opens, mail.ToText());
+        }
+    }
+
+    [Theory]
+    [InlineData("<div>Yes.</div><br><div class=\"gmail_quote\"><div class=\"gmail_attr\">On Tue, 29 Dec 2026 at 10:00, Jan &lt;<a href=\"mailto:jan@example.com\">jan@example.com</a>&gt; wrote:<br></div><blockquote class=\"gmail_quote\">Today?</blockquote><div>Tomorrow.</div><blockquote class=\"gmail_quote\">Sure?</blockquote></div><div>Sure.</div>",
+        "new: Yes. | quoted: On Tue, 29 Dec 2026 at 10:00, Jan <jan@example.com> wrote:/Today? | new: Tomorrow. | quoted: Sure? | new: Sure.")]
+    [InlineData("<p>Yes.</p><div class=\"moz-cite-prefix\">On 12/29/26 10:00, Jan wrote:<br></div><blockquote type=\"cite\"><p>Today?</p></blockquote><p>Tomorrow.</p><blockquote type=cite>Sure?</blockquote><div class=\"moz-signature\">-- <br>Anna</div>",
+        "new: Yes. | quoted: On 12/29/26 10:00, Jan wrote:/Today? | new: Tomorrow. | quoted: Sure? | signature: --/Anna")]
+    [InlineData("<div>Yes.</div><div><br><blockquote type=\"cite\"><div>On 29 Dec 2026, at 10:00, Jan &lt;jan@example.com&gt; wrote:</div><div>Today?</div></blockquote></div>", "new: Yes. | quoted: On 29 Dec 2026, at 10:00, Jan <jan@example.com> wrote:/Today?")]
+    [InlineData("<div>Yes.</div><div id=\"appendonsend\"></div><hr><div id=\"divRplyFwdMsg\"><b>Fra:</b> Jan<br><b>Sendt:</b> tirsdag<br></div><div>I dag?</div>", "new: Yes. | quoted: Fra: Jan/Sendt: tirsdag/I dag?")]
+    [InlineData("<div>Yes.</div><div id=\"ms-outlook-mobile-signature\">Get <a href=\"https://aka.ms/x\">Outlook for iOS</a></div><div id=\"x_divRplyFwdMsg\">From: Jan</div>Today?", "new: Yes. | signature: Get Outlook for iOS | quoted: From: Jan/Today?")]
+    [InlineData("<div>Yes.</div><div id=\"ydp1yahoo_quoted\"><div>On Tuesday Jan wrote:</div>Today?</div>", "new: Yes. | quoted: On Tuesday Jan wrote:/Today?")]
+    [InlineData("<div>Yes.</div><div class=\"protonmail_signature_block\">Anna</div><div class=\"protonmail_quote\">On Tuesday Jan wrote:<blockquote>Today?</blockquote></div>", "new: Yes. | signature: Anna | quoted: On Tuesday Jan wrote:/Today?")]
+    [InlineData("<div>Yes.</div>----- Original Message -----<blockquote style=\"border-left: 2px solid\"><b>From:</b> Jan<br>Today?</blockquote><div>Below.</div>", "new: Yes. | quoted: ----- Original Message -----/From: Jan/Today? | new: Below.")]
+    [InlineData("Yes.<br>On 29 Dec 2026 at 10:00, Jan wrote:<br>&gt; <b>Today</b>?<br>&gt; Sure?<br>Tomorrow.", "new: Yes. | quoted: On 29 Dec 2026 at 10:00, Jan wrote:/> Today?/> Sure? | new: Tomorrow.")]
+    [InlineData("<span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna</div>", "signature: --/Anna")]
+    [InlineData("<div class=\"gmail_signature\">Hello, this is all.</div>", "new: Hello, this is all.")] // somebody wrote in the wrong box
+    [InlineData("<p>Yes.</p><span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna<br>Example Ltd</div>", "new: Yes. | signature: --/Anna/Example Ltd")]
+    public void Marks_of_pages(string html, string parts) => Assert.Equal(parts, Parts(Page(html)));
+
+    [Theory]
+    // Nobody is answered.
+    [InlineData("Try this:\n> SELECT 1\n> GO\nGood luck", "Hello")]
+    // The mail begins like a memo, and a journey has a start and an end.
+    [InlineData("From: Anna\nTo: all\nDate: 29 December\nSubject: keys\n\nPlease bring them back.", "Keys")]
+    [InlineData("Hi,\n\nFrom: Warsaw\nTo: Paris\nDate: 5 May 2026\n\nSee you there", "Re: journey")]
+    // Words that only look like the line above an older mail.
+    [InlineData("As I wrote:\n\nwe should meet.", "Re: x")]
+    [InlineData("On 5 May Jan wrote:\n\nnothing new, so I go on.", "Re: x")]
+    // The program diff.
+    [InlineData("The change:\n3c3\n< old\n---\n> new\nDone", "Re: patch")]
+    // A sign that a mailbox put in front of a word.
+    [InlineData("I see.\n>From here it goes on.\nBye", "Re: x")]
+    // A line of hyphens over a long text is no signature.
+    [InlineData("One\n--\nThis is a long line that somebody wrote below a line, so that the two parts of the mail stand apart, and it says that the meeting is moved to Friday at nine, because the room is taken on Thursday by the people of the third floor, who asked for it in March, and nobody told us so until this morning, when the doors were found closed and the lights were out in the whole building and there was no one who could have opened them for us before noon, which is why everybody went home again and nothing was decided about the new contract, the parking places, the kitchen, the bicycles in the yard or the plants on the stairs; so please come on Friday, bring the papers with you, tell your neighbours about it, and answer this mail when you cannot be there, so that we know how many chairs we have to carry up from the cellar and how much coffee has to be made.", "Re: x")]
+    public void What_is_not_sure_stays_the_text_of_the_sender(string text, string subject)
+    {
+        Assert.All(Plain(text, subject).Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+        Assert.All(Page(text.Replace("<", "&lt;").Replace("\n", "<br>"), subject).Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+    }
+
+    [Fact]
+    public void Boxes_that_hold_something_else_stay_the_text_of_the_sender()
+    {
+        Assert.Equal("new: The book says:/Anything/I agree.", Parts(Page("<p>The book says:</p><blockquote type=\"cite\">Anything</blockquote><p>I agree.</p>", "Books")));
+        Assert.Equal("new: The book says:/Anything/I agree.", Parts(Page("<p>The book says:</p><blockquote>Anything</blockquote><p>I agree.</p>")));
+        // A whole mail in the box of the signature, as it comes out when one is pasted into another.
+        Assert.Equal("new: Hello/The plan for spring:/We start in March.", Parts(Page("<p>Hello</p><div class=\"gmail_signature\"><p>The plan for spring:</p><p>We start in March.</p></div>")));
+    }
+
+    [Fact]
+    public void An_answer_after_an_unmarked_beginning_is_new() =>
+        Assert.Equal("quoted: On Tue, 29 Dec 2026 at 10:00, Jan <jan@example.com> wrote: | new: [...] | quoted: > Today? | new: Tomorrow.", Parts(Plain("On Tue, 29 Dec 2026 at 10:00, Jan <jan@example.com> wrote:\n\n[...]\n> Today?\n\nTomorrow.")));
+
+    [Theory]
+    [InlineData("See below.\n\n---------- Forwarded message ---------\nFrom: Jan <jan@example.com>\nSubject: offer\n\nThe price is 5.\n\nOn 1 Dec 2026 Ewa wrote:\n> How much?", "Fwd: offer")]
+    [InlineData("See below.\n\nFrom: Jan\nSent: Tuesday\nTo: Anna\nSubject: offer\n\nThe price is 5.", "FW: offer")]
+    [InlineData("See below.\n\nOd: Jan\nWysłano: wtorek\nDo: Anna\nTemat: oferta\n\nThe price is 5.", "PD: oferta")]
+    [InlineData("See below.\n\nVon: Jan\nGesendet: Dienstag\nAn: Anna\nBetreff: Angebot\n\nThe price is 5.", "[list] WG: Angebot")]
+    public void A_mail_that_is_handed_on_is_no_quotation(string text, string subject)
+    {
+        var mail = Plain(text, subject);
+        Assert.Equal([BlockRole.Body, BlockRole.Forwarded], mail.Blocks.Select(b => b.Role).Distinct());
+        Assert.Contains("The price is 5.", mail.ToMarkdown(new() { QuotedMails = false, Signatures = false }));
+    }
+
+    [Fact]
+    public void A_forwarded_page_and_one_of_apple_mail()
+    {
+        Assert.Equal("new: See below. | forwarded: ---------- Forwarded message ---------/From: Jan/The price is 5. | new: Bye",
+            Parts(Page("<div>See below.</div><div class=\"gmail_quote\"><div class=\"gmail_attr\">---------- Forwarded message ---------<br>From: <b>Jan</b></div><p>The price is 5.</p></div><div>Bye</div>", "Fwd: offer")));
+        Assert.Equal("new: See below. | forwarded: Begin forwarded message:/From: Jan/The price is 5.",
+            Parts(Page("<div>See below.</div><blockquote type=\"cite\"><div>Begin forwarded message:</div><div><b>From: </b>Jan</div><p>The price is 5.</p></blockquote>", "Fwd: offer")));
+    }
+
+    [Fact]
+    public void A_frame_around_new_and_old_does_not_hide_the_border_between_them()
+    {
+        var mail = Page("<table><tr><td>Yes.</td><td>and no</td></tr><tr><td><blockquote type=cite>Today?</blockquote></td><td>x</td></tr></table>");
+        Assert.Equal("new: Yes./and no | quoted: Today? | new: x", Parts(mail));
+        Assert.IsType<Table>(Assert.Single(Page("<table><tr><td>Name</td><td>Text</td></tr><tr><td>a</td><td><blockquote>b</blockquote></td></tr></table>").Blocks));
+        // A caption that goes in front of a taken apart table moves the marks.
+        Assert.Equal("new: Name/Yes. | quoted: Today?", Parts(Page("<table><caption>Name</caption><tr><td>Yes.</td></tr><tr><td><blockquote type=cite>Today?</blockquote></td></tr></table>")));
+    }
+
+    [Fact]
+    public void Links_and_looks_stay_where_a_block_is_cut()
+    {
+        var mail = Page("<b>Yes</b>, <a href=\"https://example.com/\">here</a>.<br>On 29 Dec 2026 at 10:00, <i>Jan</i> wrote:<br>&gt; <b>Today</b>?<br>&gt; Or not?");
+        Assert.Equal("**Yes**, [here](https://example.com/).", mail.ToMarkdown(new() { QuotedMails = false }).TrimEnd('\n'));
+        var quoted = Assert.IsType<Paragraph>(mail.Blocks[1]);
+        Assert.Equal(["Jan", "Today"], quoted.Spans.Select(s => quoted.Text.Substring(s.Start, s.Length)));
+    }
+
+    [Fact]
+    public void Mails_of_outlook_have_parts_too()
+    {
+        const string text = "Yes.\r\n\r\nFrom: Jan\r\nSent: Tuesday\r\nTo: Anna\r\nSubject: x\r\n\r\nToday?";
+        Assert.Equal([BlockRole.Body, BlockRole.Quoted, BlockRole.Quoted], Strict.Read(Build(new Folder().Text(0x0037, "RE: x").Text(0x1000, text).Close(32))).Blocks.Select(b => b.Role));
+        Assert.Equal(BlockRole.Forwarded, Strict.Read(Build(new Folder().Text(0x0037, "FW: x").Text(0x1000, text).Close(32))).Blocks[^1].Role);
+    }
+
+    // ---- The outputs
+
+    private const string Whole = "Yes.\n\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n> Today?\n\nTomorrow.\n-- \nAnna";
+
+    [Fact]
+    public void Everything_is_written_unless_told_otherwise()
+    {
+        var mail = Plain(Whole);
+        Assert.Equal("Yes.\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n> Today?\nTomorrow.\n--\nAnna\n", mail.ToText());
+        Assert.Equal("Yes.\nTomorrow.\n", mail.ToText(quotedMails: false, signatures: false));
+        Assert.Equal("Yes.\n\nTomorrow.\n", mail.ToMarkdown(new() { QuotedMails = false, Signatures = false }));
+        Assert.Equal("Yes.\n\n<!-- quoted -->\n\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n\n\\> Today?\n\n<!-- new text -->\n\nTomorrow.\n\n<!-- signature -->\n\n\\--  \nAnna\n", mail.ToMarkdown(new() { MailMarkers = true }));
+        Assert.Equal(mail.Blocks.Select(b => b.Role), Document.FromJson(mail.ToJson()).Blocks.Select(b => b.Role));
+        Assert.Contains("\"role\":\"quoted\"", mail.ToJson());
+        Assert.NotEmpty(mail.Locate("Today?"));
+    }
+
+    [Fact]
+    public void A_chunk_never_mixes_old_and_new()
+    {
+        var mail = Plain(Whole);
+        foreach (var options in new ChunkOptions[] { new(), new() { MinTokens = 0 }, new() { MaxTokens = 12, Overlap = 6 }, new() { MaxTokens = 5_000, MinTokens = 2_000 } })
+        {
+            var chunks = mail.Chunks(options);
+            Assert.Equal([BlockRole.Body, BlockRole.Quoted, BlockRole.Body, BlockRole.Signature], chunks.Select(c => c.Role).Aggregate(new List<BlockRole>(), (l, r) => { if (l.Count == 0 || l[^1] != r) l.Add(r); return l; }));
+            Assert.All(chunks, c => Assert.All(mail.Blocks.Skip(c.FirstBlock).Take(c.LastBlock - c.FirstBlock + 1), b => Assert.Equal(c.Role, b.Role)));
+        }
+        Assert.Equal(["Yes.\n\nTomorrow."], mail.Chunks(new() { Markdown = new() { QuotedMails = false, Signatures = false } }).Select(c => c.Text));
+        // A heading of the new text is not above the old one.
+        var headed = Page("<h1>Plan</h1><p>Yes.</p><blockquote type=cite>Today?</blockquote>").Chunks();
+        Assert.Equal(["# Plan\n\nYes.", "Today?"], headed.Select(c => c.Text));
+        Assert.Empty(headed[1].Headings);
+    }
+
+    [Fact]
+    public void A_pipeline_may_leave_them_out()
+    {
+        var mail = Plain(Whole);
+        Assert.Equal([null, "quoted", "quoted", null, "signature"], SkanDocumentReader.Convert(mail, "m").Sections[0].Elements.Select(e => e.Metadata.TryGetValue("role", out var role) ? role : null));
+        Assert.Equal(["Yes.", "Tomorrow."], SkanDocumentReader.Convert(mail, "m", quotedMails: false, signatures: false).Sections[0].Elements.Select(e => e.Text));
+    }
+
+    // ---- Mails that nobody should send
+
+    public static TheoryData<string> Hostile =>
+    [
+        "marks", "marks and answers", "deep marks", "attributions", "attributions without marks", "folded attributions", "labels", "heads", "heads of one mail", "separators", "rules", "dashes", "devices", "one paragraph", "addresses", "gaps",
+        "boxes", "boxes in boxes", "boxes side by side", "signatures", "signatures in tables", "captions", "names of classes", "bold marks", "set in",
+    ];
+
+    [Theory, MemberData(nameof(Hostile))]
+    public void Looking_for_parts_ends_quickly(string name)
+    {
+        static string Times(string piece, int times) => new StringBuilder(piece.Length * times).Insert(0, piece, times).ToString();
+        var mail = name switch
+        {
+            "marks" => Times("> x\n", 1_000_000),
+            "marks and answers" => Times("> x\ny\n", 500_000),
+            "deep marks" => Times(Times(">", 60) + " x\n", 100_000),
+            "attributions" => Times("On 29 Dec 2026 at 10:00, Jan wrote:\n> x\n", 200_000),
+            "attributions without marks" => Times("On 5 May Jan wrote:\n", 500_000),
+            "folded attributions" => Times("On 29 Dec 2026\n", 700_000),
+            "labels" => Times("From: a\n", 1_000_000),
+            "heads" => Times("From: a\nTo: b\nx\n", 500_000),
+            "heads of one mail" => "x\n" + Times("From: a\nSent: b\nTo: c\nSubject: d\n\ny\n", 200_000),
+            "separators" => Times("-----Original Message\n", 500_000),
+            "rules" => Times("__________\n", 700_000),
+            "dashes" => Times("-- \n", 1_000_000),
+            "devices" => Times("Sent from my x\n\n", 500_000),
+            "one paragraph" => "On 29 Dec 2026 " + Times("wrote ", 1_500_000) + ":",
+            "addresses" => Times("<a@b\n> wrote:\n", 500_000),
+            "gaps" => Times("x" + Times("    On 5 May wrote:", 90) + "\n", 5_000),
+            "boxes" => Times("<blockquote type=cite>", 100_000) + "x",
+            "boxes in boxes" => Times("<blockquote>x<div class=gmail_quote>y", 200_000),
+            "boxes side by side" => Times("<blockquote type=cite>x</blockquote>y", 200_000),
+            "signatures" => Times("x<div class=gmail_signature>y</div>", 200_000),
+            "signatures in tables" => Times("<table><tr><td>", 400) + Times("<div class=gmail_signature>y</div>", 100_000) + Times("</table>", 400),
+            "captions" => Times("<table><caption>a</caption><tr><td><div class=gmail_signature>x</div>", 200) + Times("<div class=gmail_signature>y</div>", 100_000) + Times("</table>", 200),
+            "names of classes" => $"<div class=\"{Times("x_", 2_000_000)}\">x<div class=\"{Times("gmail ", 1_000_000)}\">y",
+            "bold marks" => Times("&gt; <b>x</b><br>y<br>", 200_000),
+            _ => "On 29 Dec 2026 at 10:00, Jan wrote:" + Times("<blockquote>x</blockquote>y", 200_000),
+        };
+        var clock = Stopwatch.StartNew();
+        var result = Document.Read(Encoding.ASCII.GetBytes($"Subject: Re: x\nContent-Type: text/{(mail.Contains("</") || mail.Contains("<blockquote") || mail.Contains("<div") ? "html" : "plain")}\n\n{mail}"), Named);
+        var read = clock.ElapsedMilliseconds;
+        if (result is ReadResult.Done { Document: var document }) document.ToMarkdown(new() { MailMarkers = true });
+        TestContext.Current.SendDiagnosticMessage($"{name}: {read} ms, with Markdown {clock.ElapsedMilliseconds} ms, {(result is ReadResult.Done done ? done.Document.Blocks.Count + " blocks" : result)}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{name} took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void Broken_mails_lose_nothing()
+    {
+        string[] pieces = ["> a", ">", "On 29 Dec 2026 at 10:00, Jan wrote:", "<jan@example.com> wrote:", "b", "", "-- ", "--", "-----Original Message-----", "From: Jan", "Sent: x", "To: y", "Subject: z", "____________", ">From c", "Sent from my iPhone", "d    On 5 May 2026 10:00 Jan wrote:"];
+        string[] tags = ["<blockquote type=cite>", "</blockquote>", "<blockquote>", "<div class=gmail_quote>", "</div>", "<div id=divRplyFwdMsg>", "<div class=gmail_signature>", "<table><tr><td>", "<td>", "</table>", "<caption>", "<br>", "<p>", "<pre>", "</pre>", "<li>", "<h1>"];
+        var random = new Random(5);
+        for (var i = 0; i < 6_000; i++)
+        {
+            var html = i % 2 == 1;
+            var lines = Enumerable.Range(0, random.Next(1, 30)).Select(_ => html && random.Next(2) == 0 ? tags[random.Next(tags.Length)] : pieces[random.Next(pieces.Length)] is var line && html ? line.Replace("<", "&lt;") + "<br>" : line).ToArray();
+            string Letters(string subject)
+            {
+                var mail = html ? Page(string.Join("\n", lines), subject) : Plain(string.Join("\n", lines), subject);
+                Assert.All(mail.Chunks(new() { MaxTokens = 20 }), c => Assert.True(c.Role == mail.Blocks[c.FirstBlock].Role && c.Role == mail.Blocks[c.LastBlock].Role));
+                return string.Concat(mail.ToText().Where(c => !char.IsWhiteSpace(c)));
+            }
+            // With and without an answer the same letters come out, whatever they are taken for.
+            var (one, two) = (Letters("Re: x"), Letters("x"));
+            if (!html) Assert.Equal(one, two);
+            if (!html) Assert.Equal(string.Concat(string.Concat(lines).Where(char.IsLetter)), string.Concat(one.Where(char.IsLetter)));
+        }
+    }
+}

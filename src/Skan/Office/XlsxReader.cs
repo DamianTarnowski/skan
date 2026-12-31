@@ -77,7 +77,7 @@ internal sealed class XlsxReader
         }
         if (sheet.Hidden)
         {
-            _context.Hide(MarkdownWriter.Plain(blocks, true).Trim(), HiddenReason.Marked, number);
+            _context.Hide(MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
             if (!_context.KeepHidden) blocks.Clear();
         }
         _blocks.AddRange(blocks);

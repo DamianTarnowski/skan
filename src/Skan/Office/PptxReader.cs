@@ -68,7 +68,7 @@ internal sealed class PptxReader
         if (relations.Values.FirstOrDefault(r => r is { Type: "notesSlide", External: false }).Target is { } notes) Notes(notes, number, blocks);
         if (hidden)
         {
-            _context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, true).Trim(), HiddenReason.Marked, number);
+            _context.Hide(Skan.Output.MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
             if (!_context.KeepHidden) blocks.Clear();
         }
         _blocks.AddRange(blocks);

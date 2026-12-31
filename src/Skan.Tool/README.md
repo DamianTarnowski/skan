@@ -14,6 +14,8 @@ skan report.pdf --chunks                      # pieces for a search index, one J
 skan report.pdf --find "net income"           # the page and the rectangles of a quotation
 skan report.pdf --hidden                      # text people would not see
 skan mail.eml --attachments saved             # saves the files inside under safe names
+skan mail.eml --no-quoted --no-signatures     # without the older mails it quotes and the signature
+skan mail.eml --mail-markers                  # all of it, with a comment where each of them starts
 skan report.pdf --take 2,5-7 -o pages.pdf     # these pages as a new, small PDF
 cat report.pdf | skan -                       # from the standard input
 ```
@@ -30,7 +32,7 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 
 | Tool | What it does |
 |---|---|
-| `read_document` | The text as Markdown with page marks, in parts of a chosen size, for all pages or some |
+| `read_document` | The text as Markdown with page marks, in parts of a chosen size, for all pages or some; in a mail with marks for what is quoted, forwarded or a signature, or only the new text |
 | `find_quote` | Whether a quotation really stands in the document, on which page and where on it |
 | `list_attachments` | Files inside a mail or a PDF, which the other tools can open |
 | `document_info` | Format, pages, title, headings, pages that are only a scan, and text hidden from people |

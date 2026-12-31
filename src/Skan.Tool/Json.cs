@@ -41,6 +41,7 @@ internal static class Json
         to.WriteStartArray("headings");
         foreach (var heading in chunk.Headings) to.WriteStringValue(heading);
         to.WriteEndArray();
+        if (chunk.Role != BlockRole.Body) to.WriteString("role", Name(chunk.Role));
         Pages(to, chunk.Page, chunk.LastPage);
         to.WriteNumber("tokens", chunk.Tokens);
         if (chunk.Repeated > 0) to.WriteNumber("repeated", chunk.Repeated);

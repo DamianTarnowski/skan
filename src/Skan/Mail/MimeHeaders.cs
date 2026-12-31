@@ -8,7 +8,7 @@ internal sealed class MimeHeaders
 {
     private static readonly string[] Wanted =
     [
-        "subject", "from", "to", "cc", "date", "sender", "content-type", "content-disposition", "content-transfer-encoding", "content-id", "content-location", "content-description", "x-mailer", "user-agent", "content-class",
+        "subject", "from", "to", "cc", "date", "sender", "content-type", "content-disposition", "content-transfer-encoding", "content-id", "content-location", "content-description", "x-mailer", "user-agent", "content-class", "in-reply-to", "references",
     ];
 
     private const int MostParameters = 200, LongestValue = 1 << 20;

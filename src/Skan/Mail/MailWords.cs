@@ -1,0 +1,218 @@
+using System.Collections.Frozen;
+
+namespace Skan.Mail;
+
+/// <summary>What a line in the block of names and dates above an older mail is about.</summary>
+internal enum MailLabel : byte { None, From, Date, To, Subject, Other }
+
+/// <summary>What mail programs write around older mails, in the languages they speak. Each line is looked at once, from its ends or through a table, whatever stands in it.</summary>
+internal static class MailWords
+{
+    public const int LongestLine = 400;
+    private const int LongestLabel = 24, LongestSeparator = 120, LongestDevice = 100;
+
+    // "Wrote", at the end of a line such as "On … Anna wrote:". Longer forms first: the first that fits is taken.
+    private static readonly string[] WroteWords =
+    [
+        "wrote", "writes", "pisze", "napisał(a)", "napisał/a", "napisał/(a)", "napisała", "napisał", "schrieb", "geschrieben", "a écrit", "escribió", "ha escrito", "ha scritto", "scrive", "escreveu", "schreef", "het volgende geschreven", "skrev",
+        "napsal(a)", "napsala", "napsal", "napísal(a)", "napísala", "napísal", "kirjoitti", "a scris", "írta", "yazdı", "έγραψε", "đã viết", "написал(а)", "написала", "написал", "пишет", "писал(а)", "писал", "написав", "пише", "写道", "寫道", "のメール", "書きました", "작성",
+    ];
+
+    private static readonly string[] Opens = ["On ", "At ", "In article ", "W dniu ", "Dnia ", "Am ", "Le ", "El ", "Il ", "Op ", "Den ", "Em ", "No dia ", "Dne ", "Dňa ", "În ", "Pe ", "Στις ", "Vào ", "Quoting ", "Zitat von ", "Cytowanie ", "Citát ", "Quoted from ", "\"On ", "Mensaje citado por ", "Selon ", "Citando "];
+
+    private static readonly FrozenDictionary<string, MailLabel> Labels = Table(
+        (MailLabel.From, "From|Von|Od|De|Da|Van|Från|Fra|Lähettäjä|Kimden|Gönderen|От|От кого|Від|Feladó|Odesílatel|Odosielateľ|Από|发件人|發件人|寄件者|差出人|보낸 사람|보낸사람|Expéditeur|Remitente|Mittente"),
+        (MailLabel.Date, "Sent|Date|Gesendet|Gesendet am|Datum|Wysłano|Wysłane|Data|Data wysłania|Envoyé|Envoyé le|Date d'envoi|Enviado|Enviado el|Enviada em|Enviado em|Fecha|Inviato|Data invio|Verzonden|Skickat|Sendt|Dato|Lähetetty|Päivämäärä|Gönderildi|Gönderme Tarihi|Tarih|Отправлено|Дата|Відправлено|Elküldve|Dátum|Odesláno|Odoslané|Trimis|Ημερομηνία|发送时间|發送時間|寄件日期|日期|时间|送信日時|日時|日付|보낸 날짜|날짜|Sent at|Date Sent"),
+        (MailLabel.To, "To|An|Do|À|A|Para|Aan|Till|Til|Vastaanottaja|Kime|Alıcı|Кому|Címzett|Komu|Pro|Către|Προς|收件人|收件者|宛先|받는 사람|받는사람|Destinataire|Destinatario|Adresat"),
+        (MailLabel.Subject, "Subject|Betreff|Temat|Objet|Sujet|Asunto|Oggetto|Onderwerp|Ämne|Emne|Aihe|Konu|Тема|Předmět|Predmet|Tárgy|Assunto|Subiect|Θέμα|主题|主題|主旨|件名|제목|Re"),
+        (MailLabel.Other, "Reply-To|Antwort an|Répondre à|Odpowiedz do|Responder a|Cc|Bcc|DW|UDW|Kopia|Kopie|Copie|Copia|CC|Копия|Másolat|抄送|副本|참조|Attachments|Anlagen|Załączniki|Pièces jointes|Importance|Priority|Priorität|Wichtigkeit|Ważność|Reply To|Organization|Newsgroups|Message-ID|List-Id|Resent-From|Resent-To|Resent-Date|Posted At|Posted To|Conversation|Categories"));
+
+    private static readonly FrozenDictionary<string, MailLabel>.AlternateLookup<ReadOnlySpan<char>> LabelOf = Labels.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    private static readonly string[] Original =
+    [
+        "original message", "original-message", "original appointment", "original mail", "reply message", "ursprüngliche nachricht", "ursprüngliche mail", "originalnachricht", "original-nachricht", "original nachricht", "originalmail", "wiadomość oryginalna",
+        "oryginalna wiadomość", "treść oryginalnej wiadomości", "message d'origine", "message d’origine", "message original", "message initial", "e-mail d'origine", "mensaje original", "mensagem original", "messaggio originale", "messaggio originario",
+        "oorspronkelijk bericht", "origineel bericht", "ursprungligt meddelande", "originalmeddelande", "originalt meddelande", "oprindelig meddelelse", "original meddelelse", "opprinnelig melding", "alkuperäinen viesti", "исходное сообщение", "оригінальне повідомлення",
+        "původní zpráva", "původní e-mail", "pôvodná správa", "eredeti üzenet", "orijinal mesaj", "özgün ileti", "mesaj original", "αρχικό μήνυμα", "原始邮件", "原始郵件", "元のメッセージ", "원본 메시지", "원본 메일",
+    ];
+
+    private static readonly string[] Forwarded =
+    [
+        "forwarded message", "forwarded by", "forwarded mail", "forward message", "weitergeleitete nachricht", "weitergeleitet von", "przekazana wiadomość", "wiadomość przekazana", "treść przekazanej wiadomości", "przekazane przez", "message transféré", "message transmis",
+        "transféré par", "mensaje reenviado", "reenviado por", "mensagem encaminhada", "mensagem reencaminhada", "messaggio inoltrato", "inoltrato da", "doorgestuurd bericht", "vidarebefordrat meddelande", "vidarebefordrat brev", "videresendt", "välitetty viesti",
+        "пересылаемое сообщение", "пересланное сообщение", "перенаправленное сообщение", "переслане повідомлення", "přeposlaná zpráva", "preposlaná správa", "továbbított üzenet", "iletilen mesaj", "mesaj redirecționat", "转发的邮件", "轉寄郵件", "转发邮件", "転送メッセージ", "전달된 메시지",
+    ];
+
+    // Apple Mail writes these without lines around them.
+    private static readonly string[] Begins =
+    [
+        "Begin forwarded message:", "Anfang der weitergeleiteten Nachricht:", "Początek przekazywanej wiadomości:", "Début du message réexpédié :", "Début du message transféré :", "Inizio messaggio inoltrato:", "Inicio del mensaje reenviado:",
+        "Início da mensagem reencaminhada:", "Início da mensagem encaminhada:", "Begin doorgestuurd bericht:", "Vidarebefordrat brev:", "Start på videresendt besked:", "Videresendt melding:", "Начало переадресованного сообщения:", "Začátek přeposlané zprávy:",
+    ];
+
+    // What a telephone writes under a mail by itself.
+    private static readonly string[] Devices =
+    [
+        "Sent from my ", "Sent from iPhone", "Sent from Mail for ", "Sent from Yahoo Mail", "Sent from Outlook", "Sent from Samsung", "Sent via ", "Sent with ", "Get Outlook for ", "Sent from the ", "Sent on the run",
+        "Von meinem ", "Gesendet von ", "Gesendet mit ", "Diese Nachricht wurde von meinem ", "Holen Sie sich Outlook für ", "Outlook für ", "Wysłane z ", "Wysłano z ", "Wysłane przez ", "Pobierz aplikację Outlook dla ", "Pobierz program Outlook dla ",
+        "Envoyé de mon ", "Envoyé depuis ", "Envoyé à partir de ", "Obtenir Outlook pour ", "Télécharger Outlook pour ", "Enviado desde mi ", "Enviado desde ", "Obtener Outlook para ", "Enviado do meu ", "Enviado de ", "Obter o Outlook para ",
+        "Inviato da ", "Scarica Outlook per ", "Verzonden vanaf ", "Verstuurd vanaf ", "Outlook voor ", "Skickat från min ", "Sendt fra min ", "Hämta Outlook för ", "Hent Outlook til ", "Lähetetty ", "Отправлено с ", "Отправлено из ", "Odesláno z ", "Odoslané z ", "Elküldve az ", "iPhone'umdan gönderildi", "iPhoneから送信", "发自我的", "從我的", "나의 iPhone에서 보냄",
+    ];
+
+    private static readonly string[] Answers = ["re", "aw", "odp", "sv", "antw", "ref", "rif", "r", "ynt", "ответ", "vá", "bls", "回复", "回覆", "答复"];
+    private static readonly string[] Forwards = ["fw", "fwd", "wg", "pd", "tr", "rv", "enc", "i", "vb", "vl", "doorst", "ilt", "пер", "转发", "轉寄", "転送"];
+
+    /// <summary>Whether the subject says that the mail answers another or hands it on: "Re: …" and "Fwd: …" in many languages. The first word counts, being the last thing that was done.</summary>
+    public static (bool Answers, bool Forwards) OfSubject(string? subject)
+    {
+        var text = subject.AsSpan()[..Math.Min(subject?.Length ?? 0, 300)].TrimStart();
+        for (var i = 0; i < 4 && text.StartsWith("[") && text.IndexOf(']') is > 0 and var end; i++) text = text[(end + 1)..].TrimStart(); // the name of a mailing list
+        var colon = text.IndexOfAny(':', '：');
+        if (colon is <= 0 or > 12) return default;
+        var word = text[..colon].TrimEnd();
+        if (word.IndexOfAny('[', '(') is > 0 and var count) word = word[..count]; // Re[2]:
+        foreach (var known in Answers) if (word.Equals(known, StringComparison.OrdinalIgnoreCase)) return (true, false);
+        foreach (var known in Forwards) if (word.Equals(known, StringComparison.OrdinalIgnoreCase)) return (false, true);
+        return default;
+    }
+
+    /// <summary>What a line such as "From: Anna" is about, and what it says.</summary>
+    public static MailLabel Label(ReadOnlySpan<char> line, out ReadOnlySpan<char> value)
+    {
+        value = default;
+        line = line.TrimStart("* \u00A0\t|");
+        var colon = line[..Math.Min(line.Length, LongestLabel)].IndexOfAny(':', '：');
+        if (colon <= 0 || !LabelOf.TryGetValue(line[..colon].TrimEnd("* \u00A0"), out var label)) return MailLabel.None;
+        value = line[(colon + 1)..].Trim("* \u00A0\t");
+        return label;
+    }
+
+    /// <summary>Whether a line such as "-----Original Message-----" parts an older mail from what stands above it, and whether that mail is only handed on.</summary>
+    public static bool IsSeparator(ReadOnlySpan<char> line, out bool forwarded)
+    {
+        forwarded = false;
+        if (line.Length is < 6 or > LongestSeparator) return false;
+        foreach (var known in Begins) if (line.Equals(known, StringComparison.OrdinalIgnoreCase)) return forwarded = true;
+        if (Marks(line) < 2) return false;
+        var words = line.Trim("-_=*<> \u00A0");
+        foreach (var known in Forwarded) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return forwarded = true;
+        if (Marks(line[(line.Length - line.TrimStart("-_=*<> \u00A0").Length + words.Length)..]) < 2) return false;
+        foreach (var known in Original) if (words.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>Whether it is a line drawn with signs, as Outlook puts between two mails.</summary>
+    public static bool IsRule(ReadOnlySpan<char> line) => line.Length is >= 5 and <= LongestSeparator && !line.ContainsAnyExcept('_', '-');
+
+    private static int Marks(ReadOnlySpan<char> line)
+    {
+        var count = 0;
+        foreach (var c in line)
+            if (c is '-' or '_' or '=' or '*') count++; else if (c is not (' ' or '\u00A0')) break;
+        return count;
+    }
+
+    public static bool Opening(ReadOnlySpan<char> line)
+    {
+        foreach (var start in Opens) if (line.StartsWith(start, StringComparison.Ordinal)) return true;
+        if (line.IndexOf(" 于20") > 0 || line.IndexOf(" 於 20") > 0) return true; // "Anna <anna@example.com> 于2023年4月14日周五 14:08写道："
+        return line.Length > 9 && char.IsAsciiDigit(line[0]) && line[4] is '-' or '/' or '年' && char.IsAsciiDigit(line[3]);
+    }
+
+    /// <summary>Whether a line may be the last of "On … Anna wrote:"; the quick question before <see cref="IsAttribution"/>.</summary>
+    public static bool MayEndAttribution(ReadOnlySpan<char> line) => line.Length is > 0 and <= LongestLine && line[^1] is ':' or '：' or '-' or '>' or '*';
+
+    /// <summary>Whether it is the line that stands before a quotation, such as "On … Anna wrote:".</summary>
+    /// <param name="line">The line, or the few it was folded into.</param>
+    /// <param name="sure">Whether it says so clearly that what follows is a quotation even without a mark of its own.</param>
+    public static bool IsAttribution(ReadOnlySpan<char> line, out bool sure)
+    {
+        sure = false;
+        line = line.Trim();
+        if (line.Length is < 8 or > LongestLine) return false;
+        var framed = Marks(line) >= 2 && line[^1] == '-'; // "---- On … Anna wrote ----"
+        var colon = line[^1] is ':' or '：' || line.EndsWith(":*");
+        var words = line.Trim("-*:： \u00A0\n");
+        var opens = Opening(words);
+        // "2013/5/3 Anna Nowak <anna@example.com>" comes without a colon.
+        if (!framed && !colon && !(opens && char.IsAsciiDigit(words[0]) && words[^1] == '>')) return false;
+        var address = words.IndexOf('@') > 0;
+        var (digits, time) = Numbers(words);
+        var verb = Wrote(words);
+        var last = verb >= 0;
+        // "Am 5. März schrieb Anna Nowak:", "Anna Nowak wrote on 5 March:"
+        if (verb < 0) foreach (var known in Between) if (words.IndexOf(known, StringComparison.OrdinalIgnoreCase) is > 0 and var at) { verb = at; break; }
+        if (verb < 0)
+        {
+            // "2014-03-05 10:00 GMT+01:00 Anna Nowak <anna@example.com>:", "Quoting Anna <anna@example.com>:"
+            var signed = words.EndsWith(">") && colon == (line[^1] != '>') || words.EndsWith("]") || words.EndsWith(")");
+            if (!address || !signed || !(opens || time)) return false;
+            sure = opens && time && digits >= 6;
+            return true;
+        }
+        var few = Count(words) <= 5;
+        if (!last && !(opens && digits > 0) && !(digits > 0 && Count(words[..verb]) <= 5)) return false;
+        if (last && !(opens && digits > 0) && !few && !address && !(digits >= 6 && time)) return false;
+        sure = (opens || framed) && digits >= 4 && (time || address);
+        return true;
+    }
+
+    /// <summary>Whether a line that ends with a colon has "wrote" in front of it.</summary>
+    public static bool EndsWithWrote(ReadOnlySpan<char> line) => Wrote(line.TrimEnd(":： \u00A0")) >= 0;
+
+    /// <summary>Whether a line that begins with ">" only ends the address in the line before it: "&lt;anna@example.com", "&gt; wrote:".</summary>
+    public static bool EndsAddress(ReadOnlySpan<char> before, ReadOnlySpan<char> line) =>
+        line.Length is > 5 and <= 30 && line[0] == '>' && before.LastIndexOf('<') is >= 0 and var open && !before[open..].Contains('>') && before[open..].Contains('@') && EndsWithWrote(line);
+
+    // Where the last word begins when it is "wrote"; -1 when it is not.
+    private static int Wrote(ReadOnlySpan<char> words)
+    {
+        foreach (var known in WroteWords)
+        {
+            if (!words.EndsWith(known, StringComparison.OrdinalIgnoreCase)) continue;
+            var at = words.Length - known.Length;
+            if (at == 0 || !char.IsLetter(words[at - 1]) || known[0] >= '\u0E00') return at;
+        }
+        return -1;
+    }
+
+    private static readonly string[] Between = [" schrieb ", " schreef ", " skrev ", " wrote on ", " kirjoitti ", " wrote at ", " napisał(a) w dniu ", " napisał dnia ", " ezt írta (", " ezt írta: ("];
+
+    private static int Count(ReadOnlySpan<char> words)
+    {
+        var count = 1;
+        foreach (var c in words) if (c is ' ' or '\n') count++;
+        return count;
+    }
+
+    // How many digits there are, and whether a time of the day is among them.
+    private static (int Digits, bool Time) Numbers(ReadOnlySpan<char> text)
+    {
+        var digits = 0;
+        var time = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!char.IsAsciiDigit(text[i])) continue;
+            digits++;
+            time |= i + 3 < text.Length && text[i + 1] is ':' or '.' or 'h' && char.IsAsciiDigit(text[i + 2]) && char.IsAsciiDigit(text[i + 3]) && (i + 4 == text.Length || text[i + 4] != '.' && !char.IsAsciiDigit(text[i + 4]));
+        }
+        return (digits, time);
+    }
+
+    /// <summary>"Sent from my iPhone" and the like.</summary>
+    public static bool IsDevice(ReadOnlySpan<char> line)
+    {
+        if (line.Length is < 5 or > LongestDevice) return false;
+        line = line.TrimStart("-*_([ ");
+        foreach (var known in Devices) if (line.StartsWith(known, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static FrozenDictionary<string, MailLabel> Table(params ReadOnlySpan<(MailLabel Label, string Names)> rows)
+    {
+        var table = new Dictionary<string, MailLabel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (label, names) in rows) foreach (var name in names.Split('|')) table.TryAdd(name, label);
+        return table.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+}

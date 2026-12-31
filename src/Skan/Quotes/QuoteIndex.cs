@@ -44,8 +44,9 @@ internal sealed class QuoteIndex
         _document = document;
         // A quotation may go over a footnote or the numbers of a list, with them or without them, so the text is read both ways. What is printed on every page is apart from it.
         static bool Printed(Block b) => b.Role is BlockRole.PageHeader or BlockRole.PageFooter;
+        static bool Main(Block b) => b.Role is BlockRole.Body or BlockRole.Quoted or BlockRole.Forwarded or BlockRole.Signature; // nobody's sentence goes on after an older mail
         Add(b => !Printed(b), labels: true);
-        if (document.Blocks.Any(b => !Printed(b) && (b.Role != BlockRole.Body || b is ListItem { Marker.Length: > 0 }))) Add(b => b.Role == BlockRole.Body, labels: false);
+        if (document.Blocks.Any(b => !Printed(b) && (!Main(b) || b is ListItem { Marker.Length: > 0 }))) Add(Main, labels: false);
         if (document.Blocks.Any(Printed)) Add(Printed, labels: false);
     }
 

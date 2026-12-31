@@ -52,7 +52,7 @@ internal sealed class XlsReader
         else blocks = new Grid(this, sheet, number).Read();
         if (sheet.Hidden)
         {
-            _context.Hide(MarkdownWriter.Plain(blocks, true).Trim(), HiddenReason.Marked, number);
+            _context.Hide(MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
             if (!_context.KeepHidden) blocks.Clear();
         }
         _blocks.AddRange(blocks);

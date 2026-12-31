@@ -81,6 +81,7 @@ internal sealed partial class HtmlPage
             FlushMark();
             element.Note = _blocks.Count + 1;
         }
+        if (_mail && !muted) StartMarked(token, ref element);
         if (!muted) Enter(token, tag, ref element, box);
         if (!muted && element.Math != MathPart.None) StartPart(token, ref _open[_count - 1], ref element);
         _counts[(int)tag]++;

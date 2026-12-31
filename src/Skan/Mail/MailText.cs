@@ -1,5 +1,6 @@
 using System.Text;
 using Skan.Reading;
+using Skan.Web;
 
 namespace Skan.Mail;
 
@@ -8,26 +9,38 @@ namespace Skan.Mail;
 /// </summary>
 internal static class MailText
 {
-    private static readonly string[] Wrote = ["wrote:", "writes:", "pisze:", "napisał:", "napisała:", "napisał(a):", "napisał/a:", "schrieb:", "a écrit :", "a écrit:", "escribió:", "ha scritto:"];
-    private static readonly string[] Opens = ["On ", "W dniu ", "Dnia ", "Am ", "Le ", "El ", "Il ", "At "];
-
     /// <param name="text">The text.</param>
     /// <param name="flowed">Whether a space at the end of a line means that the paragraph goes on (RFC 3676).</param>
     /// <param name="deleteSpace">Whether that space is not a part of the text.</param>
-    /// <param name="to">Where the paragraphs go.</param>
+    /// <param name="facts">What the headers of the mail say.</param>
     /// <param name="context">Limits.</param>
-    public static void Read(string text, bool flowed, bool deleteSpace, List<Block> to, ReadContext context)
+    public static List<Block> Read(string text, bool flowed, bool deleteSpace, MailFacts facts, ReadContext context)
     {
+        var to = new List<Block>();
+        var signatures = new HashSet<int>();
         var paragraph = new StringBuilder();
         var rest = text.AsSpan();
         int depth = 0;
-        bool joined = false, own = false;
-        while (!rest.IsEmpty)
+        bool joined = false, own = false, wasQuoted = false;
+        ReadOnlySpan<char> before = default, pending = default;
+        while (!rest.IsEmpty || !pending.IsEmpty)
         {
             context.Work();
-            var line = Line(ref rest);
+            var line = pending.IsEmpty ? Line(ref rest) : pending;
+            pending = default;
             var quoted = Depth(line, out var from);
+            // Mailboxes put the sign in front of "From" at the start of a line.
+            if (quoted == 1 && from == 1 && !wasQuoted && line.StartsWith(">From ") && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
+            if (quoted == 1 && !wasQuoted && MailWords.EndsAddress(before[^Math.Min(before.Length, MailWords.LongestLine)..], line)) (quoted, from) = (0, 0);
+            before = line;
+            wasQuoted = quoted > 0;
             var body = line[from..];
+            // Yahoo writes its line about the older mail behind the last words of the sender.
+            if (quoted == 0 && !flowed && line.Length <= 2_000 && line.TrimEnd() is { Length: > 0 } whole && whole[^1] is ':' or '：' && whole.LastIndexOf("    ") is > 0 and var gap && IsAttribution(whole[(gap + 4)..]) && Opening(whole[(gap + 4)..]))
+            {
+                pending = whole[(gap + 4)..];
+                body = whole[..gap];
+            }
             if (flowed && body.StartsWith(' ')) body = body[1..];
             var signature = body is "-- ";
             var goesOn = flowed && !signature && body.EndsWith(' ');
@@ -38,6 +51,7 @@ internal static class MailText
             {
                 Flush();
                 joined = false;
+                if (signature && quoted == 0) signatures.Add(to.Count);
             }
             depth = quoted;
             own = attribution;
@@ -52,6 +66,8 @@ internal static class MailText
             joined = goesOn;
         }
         Flush();
+        MailParts.Tell(to, facts, context, null, signatures);
+        return to;
 
         void Flush()
         {
@@ -61,7 +77,16 @@ internal static class MailText
         }
     }
 
-    private static ReadOnlySpan<char> Line(ref ReadOnlySpan<char> rest)
+    /// <summary>The page of a mail.</summary>
+    public static List<Block> ReadPage(string html, MailFacts facts, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)>? attached)
+    {
+        var page = new HtmlPage(context, mail: true, attached);
+        var blocks = page.Read(html);
+        MailParts.Tell(blocks, facts, context, page.Parts);
+        return blocks;
+    }
+
+    private static ReadOnlySpan<char> Line(scoped ref ReadOnlySpan<char> rest)
     {
         var end = rest.IndexOfAny('\n', '\r');
         var line = end < 0 ? rest : rest[..end];
@@ -95,18 +120,11 @@ internal static class MailText
     /// <summary>"On … Anna wrote:", which stands before a quotation.</summary>
     private static bool IsAttribution(ReadOnlySpan<char> line)
     {
-        if (line.Length is < 10 or > 300 || line[^1] != ':') return false;
-        foreach (var end in Wrote)
-            if (line.EndsWith(end, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        if (line.Length is < 10 or > 300 || line[^1] is not (':' or '：')) return false;
+        return MailWords.EndsWithWrote(line);
     }
 
-    private static bool Opening(ReadOnlySpan<char> line)
-    {
-        foreach (var start in Opens)
-            if (line.StartsWith(start)) return true;
-        return false;
-    }
+    private static bool Opening(ReadOnlySpan<char> line) => MailWords.Opening(line);
 
     private static bool Opening(StringBuilder paragraph)
     {
