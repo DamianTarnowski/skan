@@ -26,12 +26,36 @@ internal sealed class AreaFinder(Document document)
     public void Find(List<PageArea> to, int block, int? cell, string text, int start, int stop)
     {
         var whole = document.Blocks[block];
+        if (whole is TextBlock { Parts: { Count: > 0 } parts })
+        {
+            // The parts are in order, so those before what is wanted are passed over quickly.
+            int i = 0, high = parts.Count;
+            while (i < high) if (parts[(i + high) / 2] is var middle && middle.Start + middle.Length <= start) i = (i + high) / 2 + 1; else high = (i + high) / 2;
+            for (; i < parts.Count && parts[i].Start < stop; i++)
+            {
+                var (from, end) = (parts[i].Start, Math.Min(text.Length, parts[i].Start + parts[i].Length));
+                if (end > from) Find(to, block, i, parts[i].Area.Page, parts[i].Area.Bounds, text.AsMemory(from, end - from), Math.Max(start, from) - from, Math.Min(stop, end) - from);
+            }
+            return;
+        }
         var part = cell is { } index ? ((Table)whole).Cells[index] : null;
         if ((part?.Page ?? whole.Page) is not { } page) return;
         // The place of the table is on its first page and says nothing about a cell on another.
-        var bounds = part is null ? whole.Bounds : part.Bounds ?? (page == whole.Page ? whole.Bounds : null);
+        Find(to, block, cell, page, part is null ? whole.Bounds : part.Bounds ?? (page == whole.Page ? whole.Bounds : null), text.AsMemory(), start, stop);
+    }
+
+    /// <param name="to">Where the areas go.</param>
+    /// <param name="block">The block.</param>
+    /// <param name="piece">Which cell of a table or part of a text it is.</param>
+    /// <param name="page">Its page.</param>
+    /// <param name="bounds">Its place there.</param>
+    /// <param name="text">Its text.</param>
+    /// <param name="start">Where what is wanted starts in it.</param>
+    /// <param name="stop">Where it ends.</param>
+    private void Find(List<PageArea> to, int block, int? piece, int page, Bounds? bounds, ReadOnlyMemory<char> text, int start, int stop)
+    {
         _pages ??= ByNumber();
-        if (_pages.TryGetValue(page, out var known) && known.Words.Count > 0 && Lines(to, block, cell, page, bounds, text, start, stop)) return;
+        if (_pages.TryGetValue(page, out var known) && known.Words.Count > 0 && Lines(to, block, piece, page, bounds, text, start, stop)) return;
         if (bounds is { } area) to.Add(new(page, area));
     }
 
@@ -42,13 +66,13 @@ internal sealed class AreaFinder(Document document)
         return pages;
     }
 
-    private bool Lines(List<PageArea> to, int block, int? cell, int page, Bounds? bounds, string text, int start, int stop)
+    private bool Lines(List<PageArea> to, int block, int? cell, int page, Bounds? bounds, ReadOnlyMemory<char> text, int start, int stop)
     {
         if (_steps <= 0) return false;
         if (_last.Block != block || _last.Cell != cell)
         {
             _steps -= StepsOfWord * (long)_pages![page].Words.Count + text.Length;
-            _last = (block, cell, bounds is { } area ? Of(_pages[page].Words.Where(w => Inside(w.Bounds, area))) : Letters.None, OfText(text));
+            _last = (block, cell, bounds is { } area ? Of(_pages[page].Words.Where(w => Inside(w.Bounds, area))) : Letters.None, OfText(text.ToString()));
             _steps -= StepsOfWord * (long)_last.OnPage.Words.Count;
         }
         var (from, end) = (IndexOf(_last.InText.From, start), IndexOf(_last.InText.From, stop));

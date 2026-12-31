@@ -12,6 +12,6 @@ IngestionDocument document = await reader.ReadAsync(new FileInfo("report.pdf"));
 - A section for every page, with its number; one section in formats without pages.
 - Headings with their levels, tables cell by cell, pictures with their descriptions.
 - What is printed at the top and bottom of every page is left out; `PageHeadersAndFooters = true` keeps it as `IngestionDocumentFooter`.
-- Metadata of sections: `title`, `author`, `language`, `created`, `modified`, and for a mail `from`, `to`, `subject`, `date`. Metadata of elements: `bounds` (left, top, right, bottom in points) and `role` when it is not the body.
+- Metadata of sections: `title`, `author`, `language`, `created`, `modified`, and for a mail `from`, `to`, `subject`, `date`. Metadata of elements: `bounds` (left, top, right, bottom in points), `lastPage` when it goes on over the page, and `role` when it is not the body.
 - Text that people would not see is left out. `OnRead` hands over the whole Skan document with it, and with the warnings and attachments.
 - A file that cannot be read throws `DocumentRejectedException` with the reason, as pipelines expect.

@@ -56,7 +56,19 @@ public abstract record TextBlock(string Text) : Block
 {
     /// <summary>Parts of <see cref="Text"/> that look different or lead somewhere, in order, not overlapping.</summary>
     public IReadOnlyList<TextSpan> Spans { get; init; } = [];
+
+    /// <summary>
+    /// Where the text stands when the end of a page or of a column cuts it: its parts in order, with nothing but a space between them. Empty when it stands in one place, which
+    /// <see cref="Block.Page"/> and <see cref="Block.Bounds"/> give; otherwise those are the place of the first part.
+    /// </summary>
+    public IReadOnlyList<TextPart> Parts { get; init; } = [];
 }
+
+/// <summary>A part of a text that goes on over a page or a column: from <paramref name="Start"/>, <paramref name="Length"/> characters (UTF-16). A word that was divided by a hyphen is cut where the hyphen stood.</summary>
+/// <param name="Start">Where it starts in the text.</param>
+/// <param name="Length">How long it is.</param>
+/// <param name="Area">Its page and its place there.</param>
+public readonly record struct TextPart(int Start, int Length, PageArea Area);
 
 /// <summary>A heading.</summary>
 /// <param name="Text">The text.</param>

@@ -102,7 +102,16 @@ internal sealed class JsonOut
         }
         if (block.Role != BlockRole.Body) _to.WriteString("role", JsonShape.NameOf(JsonShape.Roles, block.Role));
         Place(block.Page, block.Bounds);
-        if (block is TextBlock { Spans: var spans }) Write(spans);
+        if (block is TextBlock { Spans: var spans, Parts: var parts })
+        {
+            Write(spans);
+            List("parts", parts, part =>
+            {
+                _to.WriteNumber("start", part.Start);
+                _to.WriteNumber("length", part.Length);
+                Place(part.Area.Page, part.Area.Bounds);
+            });
+        }
         if (block is Table { Cells: var cells }) List("cells", cells, Write);
         _to.WriteEndObject();
     }

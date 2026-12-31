@@ -597,6 +597,11 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var text = Text(first);
         if (first.IsName || first.From == 0 && last.To == text.Length)
         {
+            if (block is TextBlock { Parts: { Count: > 0 } parts })
+            {
+                foreach (var part in parts) to.Add(part.Area);
+                return (null, null);
+            }
             if (block is { Page: { } page, Bounds: { } bounds }) to.Add(new(page, bounds));
             return (block.Page, block.Page);
         }

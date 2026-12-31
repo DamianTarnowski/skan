@@ -11,6 +11,9 @@ internal sealed record PageParts(int Number, double Width, double Height, Frame 
 
     /// <summary>What the structure of the document says about the same marks.</summary>
     public List<Tag?> Tags { get; init; } = [];
+
+    /// <summary>Level lines in the lower part of the page, the lowest first.</summary>
+    public List<Rule> Lines { get; init; } = [];
 }
 
 /// <summary>Makes paragraphs, headings and lists out of lines, by comparing them with the rest of the document.</summary>
@@ -37,7 +40,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         public double GapBefore { get; init; }
         public bool IsAtEdge { get; init; } // of the page, where its running title stands
         public bool EndsColumn { get; set; }
-        public int FirstLines { get; set; } // how many of the lines are on the first page or column, when it was joined; 0 when it was not
+        public bool ContinuesNote { get; set; } // which began on the page before, or in the column before
+        public IReadOnlyList<TextPart> Parts { get; init; } = []; // when it was joined over columns or pages
     }
 
     private double _body = 10;
@@ -67,7 +71,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             }
             Insert(order, from, page);
         }
-        Headings(order.OfType<Draft>().ToList());
+        var drafts = order.OfType<Draft>().ToList();
+        Headings(drafts);
+        Footnotes(drafts, pages.ToDictionary(p => p.Number));
         Join(order);
         Parts(order);
         return Finished(order);
@@ -359,30 +365,80 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 else draft.Level = Array.FindIndex(least, s => s <= draft.Size + 0.3) is > 0 and var found ? found : deepest;
             }
         }
-        Footnotes(drafts);
     }
 
     /// <summary>Small text at the foot of a page that begins with a raised number or a star. The number in the text is a raised one as well.</summary>
-    private void Footnotes(List<Draft> drafts)
+    private void Footnotes(List<Draft> drafts, Dictionary<int, PageParts> pages)
     {
         var page = -1;
         var isOpen = true; // going upwards, only notes and the frame of the page have been met so far
-        var above = new List<Draft>(); // lines that go on a note which begins higher up
+        var above = new List<Draft>(); // lines that go on a note which begins higher up, or on the page before
+        var rests = new Dictionary<int, List<Draft>>(); // of each page, those that no note of its own takes
+        var lasts = new Dictionary<int, Draft>(); // of each page, the lowest note
+        var highest = -1; // note of the page
+        var isRaised = false; // whether one of its notes begins with a raised number
         for (var i = drafts.Count - 1; i >= 0; i--)
         {
             context.Work();
             var draft = drafts[i];
-            if (draft.Page != page) (page, isOpen) = (draft.Page, true);
+            if (draft.Page != page)
+            {
+                Leave(isWhole: isOpen);
+                (page, isOpen, highest, isRaised) = (draft.Page, true, -1, false);
+            }
             if (draft.Lines[0].Angle != 0 || !isOpen) { above.Clear(); continue; }
             if (draft.Role is BlockRole.PageHeader or BlockRole.PageFooter) continue;
             var isNote = draft.Tag?.Kind == TagKind.Note || draft.Size < 0.95 * _body && StartsAsNote(draft);
-            if (draft.Level > 0 || draft.Role != BlockRole.Body || !isNote && draft.Size > 0.95 * _body) { isOpen = false; above.Clear(); continue; }
+            if (draft.Level > 0 || draft.Role != BlockRole.Body || !isNote && draft.Size > 0.95 * _body)
+            {
+                Leave(isWhole: false);
+                isOpen = false;
+                continue;
+            }
             if (!isNote) { above.Add(draft); continue; }
             draft.Role = BlockRole.Footnote;
-            foreach (var rest in above) if (rest.Page == page) rest.Role = BlockRole.Footnote;
+            lasts.TryAdd(page, draft);
+            isRaised |= IsRaised(draft);
+            highest = i;
+            foreach (var rest in above) rest.Role = BlockRole.Footnote;
+            above.Clear();
+        }
+        Leave(isWhole: isOpen);
+        foreach (var (number, rest) in rests)
+        {
+            if (!lasts.TryGetValue(number - 1, out var note)) continue;
+            context.Work(rest.Count);
+            // From the top: the first that takes up the last note of the page before. A line over it says so too, when that note was cut in the middle of a sentence or fills its page to the end.
+            var first = rest.FindLastIndex(d => Math.Abs(d.Size - note.Size) < 0.6 && (GoesOn(note, d, true) && d.Bounds.Top > 0.5 * pages[number].Height || LineOver(d, pages[number]) && !Lists.IsArticle(d.Text) && Lists.Mark(d.Text, out _) == 0));
+            if (first < 0) continue;
+            for (var i = first; i >= 0; i--) rest[i].Role = BlockRole.Footnote;
+            rest[first].ContinuesNote = note.Text[^1] is not ('.' or '!' or '?' or ':' or ';') || GoesOn(note, rest[first], true);
+        }
+
+        void Leave(bool isWhole)
+        {
+            // Right under the text, with nothing below, stands no foot of a page: small print of the text itself may begin with a number too. So may a whole page of it, such as an index.
+            var isMarked = highest >= 0 && (drafts[highest].Tag?.Kind == TagKind.Note || LineOver(drafts[highest], pages[page]));
+            if (highest >= 0 && !isMarked && (isWhole ? !isRaised : drafts[highest].GapBefore < 1.6 && drafts[highest].Bounds.Bottom < pages[page].Height * 0.4))
+            {
+                for (var i = highest; i < drafts.Count && drafts[i].Page == page; i++) if (drafts[i].Role == BlockRole.Footnote) drafts[i].Role = BlockRole.Body;
+                lasts.Remove(page);
+            }
+            else if (above.Count > 0 && !isWhole) rests[page] = [.. above];
+            if (!isMarked && !isRaised) lasts.Remove(page); // not sure enough that another page should go on with it
             above.Clear();
         }
     }
+
+    /// <summary>Whether a line stands right over the first line of a text, as over the notes at the foot of a page.</summary>
+    private static bool LineOver(Draft draft, PageParts page)
+    {
+        var top = draft.Lines[0].Top;
+        return page.Lines.Exists(r => r.Y0 < top + 1 && r.Y0 > top - 2.2 * draft.Size && r.X0 > draft.Left - 3 * draft.Size && r.X0 < draft.Left + 3 * draft.Size && r.X1 - r.X0 < page.Width * 0.85);
+    }
+
+    /// <summary>Whether it begins with a raised number or sign.</summary>
+    private static bool IsRaised(Draft draft) => draft.Lines[0].Words[0].Script == TextStyle.Superscript || draft.Spans.Count > 0 && draft.Spans[0] is { Start: 0 } span && span.Style.HasFlag(TextStyle.Superscript);
 
     private static bool StartsAsNote(Draft draft)
     {
@@ -391,7 +447,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var digits = 0;
         while (digits < text.Length && digits < 4 && char.IsAsciiDigit(text[digits])) digits++;
         if (digits == 0) return false;
-        return draft.Lines[0].Words[0].Script == TextStyle.Superscript || draft.Spans.Count > 0 && draft.Spans[0] is { Start: 0 } span && span.Style.HasFlag(TextStyle.Superscript) || digits < text.Length && text[digits] == ' ' && digits + 1 < text.Length && !char.IsAsciiDigit(text[digits + 1]);
+        return IsRaised(draft) || digits < text.Length && text[digits] == ' ' && digits + 1 < text.Length && !char.IsAsciiDigit(text[digits + 1]);
     }
 
     private bool MayBeHeading(Draft draft)
@@ -453,6 +509,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var output = new List<object>(order.Count);
         var open = new List<Draft>(); // the parts of the last paragraph, which stands at this place
         var at = -1;
+        var notes = new List<Draft>(); // the parts of the last note
+        var noteAt = -1;
         foreach (var item in order)
         {
             context.Work();
@@ -472,26 +530,62 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                     open.Add(draft);
                     at = output.Count;
                     break;
+                case Draft { Role: BlockRole.Footnote } draft:
+                    if (draft.ContinuesNote && notes.Count > 0)
+                    {
+                        notes.Add(draft);
+                        continue;
+                    }
+                    CloseNote();
+                    notes.Add(draft);
+                    noteAt = output.Count;
+                    break;
             }
             output.Add(item);
         }
         Close();
+        CloseNote();
         order.Clear();
         foreach (var item in output) order.Add(item is LongTable table ? table.Done() : item);
+
+        void CloseNote()
+        {
+            if (notes.Count > 1) output[noteAt] = Joined(notes);
+            notes.Clear();
+        }
 
         void Close()
         {
             if (open.Count > 1)
             {
-                var (first, lines) = (open[0], open.SelectMany(d => d.Lines).ToList());
-                var text = new TextMaker(_words);
-                foreach (var line in lines) text.Add(line);
-                var joined = new Draft(lines, first.Page, first.Frame) { Role = first.Role, Tag = first.Tag, Size = first.Size, IsBold = first.IsBold, GapBefore = first.GapBefore, EndsColumn = open[^1].EndsColumn, Mark = first.Mark, IsBullet = first.IsBullet, FirstLines = first.Lines.Count };
-                (joined.Text, joined.Spans) = text.Done();
-                output[at] = joined;
+                output[at] = Joined(open);
             }
             open.Clear();
         }
+    }
+
+    private Draft Joined(List<Draft> drafts)
+    {
+        var first = drafts[0];
+        var text = new TextMaker(_words);
+        var parts = new List<TextPart>(drafts.Count);
+        foreach (var draft in drafts)
+        {
+            var from = -1;
+            foreach (var line in draft.Lines)
+            {
+                text.Add(line);
+                if (from < 0) from = text.LineStart;
+            }
+            // The hyphen of a divided word went away, and so did the place it had in the part before.
+            if (parts.Count > 0 && parts[^1] is var last && last.Start + last.Length > from) parts[^1] = last with { Length = Math.Max(0, from - last.Start) };
+            parts.Add(new(from, text.Length - from, new(draft.Page, draft.Frame.Out(draft.Bounds))));
+        }
+        var (whole, spans) = text.Done();
+        return new([.. drafts.SelectMany(d => d.Lines)], first.Page, first.Frame)
+        {
+            Role = first.Role, Tag = first.Tag, Size = first.Size, IsBold = first.IsBold, GapBefore = first.GapBefore, EndsColumn = drafts[^1].EndsColumn, Mark = first.Mark, IsBullet = first.IsBullet, Text = whole, Spans = spans, Parts = parts,
+        };
     }
 
     private static bool GoesOn(Draft a, Draft b, bool isLong) =>
@@ -600,15 +694,14 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 var level = lists.Next(draft.Text.AsSpan(0, draft.Mark), draft.IsBullet, draft.Left, draft.Text[^1] == ':');
                 var start = draft.Mark;
                 while (start < draft.Text.Length && draft.Text[start] == ' ') start++;
-                made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = level, Spans = Shifted(draft.Spans, start) };
+                made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = level, Spans = Shifted(draft.Spans, start), Parts = [.. draft.Parts.Select((p, i) => i == 0 ? p with { Length = Math.Max(0, p.Length - start) } : p with { Start = p.Start - start })] };
             }
             else
             {
-                made = new Paragraph(draft.Text) { Spans = draft.Spans };
+                made = new Paragraph(draft.Text) { Spans = draft.Spans, Parts = draft.Parts };
             }
             if (made is not ListItem && draft.Role == BlockRole.Body) lists.Interrupt(draft.Level > 0);
-            var lines = draft.FirstLines > 0 ? draft.Lines.Take(draft.FirstLines) : draft.Lines;
-            output.Add(made with { Page = draft.Page, Role = draft.Role, Bounds = draft.Frame.Out(lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b))) });
+            output.Add(made with { Page = draft.Page, Role = draft.Role, Bounds = draft.Parts.Count > 0 ? draft.Parts[0].Area.Bounds : draft.Frame.Out(draft.Bounds) });
         }
         return output;
     }

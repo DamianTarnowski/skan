@@ -50,21 +50,24 @@ Every block has `type`, and may have `page`, `bounds` and `role`: `body` (defaul
 
 | `type` | Own properties |
 |---|---|
-| `heading` | `text`, `level` (1–6), `spans` |
-| `paragraph` | `text`, `spans` |
-| `listItem` | `text`, `spans`, `level` (how deep, default 0), `marker` ("1.", "b)"; missing for a bullet) |
-| `code` | `text`, `spans` |
+| `heading` | `text`, `level` (1–6), `spans`, `parts` |
+| `paragraph` | `text`, `spans`, `parts` |
+| `listItem` | `text`, `spans`, `parts`, `level` (how deep, default 0), `marker` ("1.", "b)"; missing for a bullet) |
+| `code` | `text`, `spans`, `parts` |
 | `table` | `rows`, `columns`, `headerRows` (default 0: not known), `name`, `lastPage`, `cells` |
 | `picture` | `description`, `contentType`, `pixelWidth`, `pixelHeight`, `size`; with the option `Data` also `data` (Base64) |
 
 A **span** has `start`, `length`, `style` (any of `bold`, `italic`, `strikethrough`, `superscript`, `subscript`, `code`) and `link` (only `http:`, `https:` and `mailto:`).
 Spans come in order and do not overlap.
 
+A **part** says where a piece of a text stands when the end of a page or a column cuts it: `start`, `length`, `page`, `bounds`. Parts come in order, with nothing but a space between them; the
+`page` and `bounds` of the block are those of the first. A text that stands in one place has none.
+
 A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
 Cells come row by row; empty ones are left out.
 
 ## Reading it back
 
-`FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), the order and the places of spans and cells, and
+`FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), the order and the places of spans, parts and cells, and
 the addresses of links. Whatever is wrong ends with a `JsonException` that says what and where, without quoting the document. Without the option `Data` the bytes of pictures
 and attachments are gone; everything else comes back the same, with places rounded.

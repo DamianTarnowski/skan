@@ -69,6 +69,7 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
             {
                 element.PageNumber = block.Page;
                 if (block.Bounds is { } bounds) element.Metadata["bounds"] = (double[])[bounds.Left, bounds.Top, bounds.Right, bounds.Bottom];
+                if (block switch { TextBlock { Parts: [.., var part] } => part.Area.Page, Table table => table.LastPage, _ => null } is { } last && last != block.Page) element.Metadata["lastPage"] = last;
                 if (block.Role != BlockRole.Body) element.Metadata["role"] = Name(block.Role);
                 section.Elements.Add(element);
             }

@@ -42,12 +42,19 @@ internal static class PdfReader
             else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
             var tagged = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[number - 1].Object, m.Number) : null);
-            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words, tags.HasTables ? tagged : null), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged });
+            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words, tags.HasTables ? tagged : null), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged, Lines = NoteLines(drawing, frame, context) });
         }
         return new()
         {
             Format = DocumentFormat.Pdf, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
         };
+    }
+
+    /// <summary>The level lines in the lower part of an upright page, one of which may stand over its notes.</summary>
+    private static List<Rule> NoteLines(PageDrawing page, Frame frame, ReadContext context)
+    {
+        context.Work(page.Rules.Count / 8);
+        return frame.Turn != 0 ? [] : [.. page.Rules.Where(r => r.Y1 - r.Y0 < 1 && r.X1 - r.X0 > 30 && r.Y0 > page.Height * 0.2).OrderByDescending(r => r.Y0).Take(40)];
     }
 
     private static void Link(LayoutWord word, Frame frame, PageDrawing page, ReadContext context)

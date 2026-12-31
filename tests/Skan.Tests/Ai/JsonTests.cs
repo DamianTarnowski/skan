@@ -19,6 +19,7 @@ public class JsonTests
             new Code("if (a < b)\n  c"),
             new Table(3, 2, [new(0, 0, "a") { RowSpan = 2 }, new(0, 1, "b"), new(2, 1, "1,5") { Number = 1.5, Formula = "A1*3", Address = "B3", Page = 2, Bounds = new(0, 0, 1, 1), Spans = [new(0, 1, TextStyle.Bold)] }]) { Name = "Sheet", HeaderRows = 1, Page = 1, LastPage = 2 },
             new Picture { Description = "a cat", ContentType = "image/png", Data = new byte[] { 1, 2, 3 }, PixelWidth = 10, PixelHeight = 20 },
+            new Paragraph("cut in two") { Page = 1, Bounds = new(1, 2, 3, 4), Parts = [new(0, 3, new(1, new(1, 2, 3, 4))), new(4, 6, new(2, new(5, 6, 7, 8)))] },
         ],
         Pages = [new(1) { Name = "iv", Width = 595.276, Height = 841.89, Words = [new("Title", new(1, 2, 3, 4)), new("😀", new(0, 0, 0.5, 1))] }, new(2) { Content = PageContent.ScanWithText }],
         Attachments = [new("data.xml", new byte[] { 60, 62 }) { ContentType = "text/xml", Description = "d", Relationship = "Data", IsInline = true }, new("mail.msg", default) { Inner = new() { Format = DocumentFormat.Msg, Blocks = [new Paragraph("inside")] } }],
@@ -40,6 +41,7 @@ public class JsonTests
         Assert.Equal(Full.Pages[0].Words, back.Pages[0].Words);
         Assert.Equal(Full.Blocks[1].Role, back.Blocks[1].Role);
         Assert.Equal(((TextBlock)Full.Blocks[1]).Spans, ((TextBlock)back.Blocks[1]).Spans);
+        Assert.Equal(((TextBlock)Full.Blocks[^1]).Parts, ((TextBlock)back.Blocks[^1]).Parts);
         Assert.Equal(Full.Hidden, back.Hidden);
         Assert.Equal(Full.Warnings, back.Warnings);
     }

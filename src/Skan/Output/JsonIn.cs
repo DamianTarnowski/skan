@@ -142,6 +142,7 @@ internal ref struct JsonIn
         BlockRole role = default;
         Bounds? bounds = null;
         List<TextSpan> spans = [];
+        List<TextPart> parts = [];
         List<TableCell> cells = [];
         byte[] data = [];
         Start(JsonTokenType.StartObject);
@@ -167,6 +168,7 @@ internal ref struct JsonIn
                 case "page": page = PageNumber(); break;
                 case "bounds": bounds = Bounds(); break;
                 case "spans": spans = Spans(); break;
+                case "parts": parts = Parts(); break;
                 default: _from.Skip(); break;
             }
         Block block = type switch
@@ -180,6 +182,7 @@ internal ref struct JsonIn
             null => throw Missing("type"),
             _ => throw Wrong("The type of a block is not known here."),
         };
+        if (block is TextBlock whole && parts.Count > 0) block = whole with { Parts = Checked(parts, whole.Text) };
         return block with { Role = role, Page = page, Bounds = bounds };
     }
 
@@ -257,6 +260,40 @@ internal ref struct JsonIn
             at = span.Start + span.Length;
         }
         return spans;
+    }
+
+    private List<TextPart> Parts()
+    {
+        var parts = new List<TextPart>();
+        Start(JsonTokenType.StartArray);
+        while (Item())
+        {
+            int? start = null, length = null, page = null;
+            Bounds? bounds = null;
+            Start(JsonTokenType.StartObject);
+            while (Property() is { } name)
+                switch (name)
+                {
+                    case "start": start = Whole(); break;
+                    case "length": length = Whole(); break;
+                    case "page": page = PageNumber(); break;
+                    case "bounds": bounds = Bounds(); break;
+                    default: _from.Skip(); break;
+                }
+            parts.Add(new(start ?? throw Missing("start"), length ?? throw Missing("length"), new(page ?? throw Missing("page"), bounds ?? throw Missing("bounds"))));
+        }
+        return parts;
+    }
+
+    private readonly IReadOnlyList<TextPart> Checked(IReadOnlyList<TextPart> parts, string text)
+    {
+        var at = 0;
+        foreach (var part in parts)
+        {
+            if (part.Start < at || part.Start > text.Length || part.Length > text.Length - part.Start) throw Wrong("The parts of a text must lie in it, in order and apart.");
+            at = part.Start + part.Length;
+        }
+        return parts;
     }
 
     private DocumentPage Page()

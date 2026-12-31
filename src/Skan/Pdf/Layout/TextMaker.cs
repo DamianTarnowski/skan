@@ -13,10 +13,17 @@ internal sealed class TextMaker(IReadOnlySet<string>? words = null)
 
     public bool IsEmpty => _text.Length == 0;
 
+    /// <summary>How long the text is so far.</summary>
+    public int Length => _text.Length;
+
+    /// <summary>Where the first word of the last line went.</summary>
+    public int LineStart { get; private set; }
+
     public TextMaker Add(LayoutLine line, TextStyle ignored = 0) => Add(line.Words, ignored);
 
     public TextMaker Add(IReadOnlyList<LayoutWord> line, TextStyle ignored = 0)
     {
+        var isFirst = true;
         for (var i = 0; i < line.Count; i++)
         {
             var word = line[i];
@@ -30,6 +37,7 @@ internal sealed class TextMaker(IReadOnlySet<string>? words = null)
                 _open = (_text.Length, style, word.Link);
             }
             else if (needsSpace) _text.Append(' ');
+            if (isFirst) (LineStart, isFirst) = (_text.Length, false);
             _text.Append(word.Text);
         }
         return this;

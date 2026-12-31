@@ -200,7 +200,7 @@ internal sealed class Tools(Folders folders)
         return new([about.ToString(), $"<document {mark}>\n{chunk.Text}\n</document {mark}>"]);
     }
 
-    private static int? LastPageOf(Block block) => block is Table { LastPage: { } last } ? last : block.Page;
+    private static int? LastPageOf(Block block) => block switch { Table { LastPage: { } last } => last, TextBlock { Parts: [.., var part] } => part.Area.Page, _ => block.Page };
 
     /// <summary>What a reader should know besides the text.</summary>
     private static IEnumerable<string> Notes(Document document, int first = 1, int last = int.MaxValue)
