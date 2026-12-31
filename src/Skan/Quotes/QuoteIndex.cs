@@ -111,23 +111,29 @@ internal sealed class QuoteIndex
         {
             var folded = FoldedText.Of(words);
             if (folded.Key.Length == 0) return;
-            foreach (var stream in _streams)
-            {
-                QuoteSearch.Hits(stream.Text, stream.Text.Key, folded, options, hit => Take(stream, hit, words, plain, ignoringCase: false));
-                if (!options.IgnoreCase) continue;
-                var lower = new FoldedText(folded.Key.ToLowerInvariant(), folded.Before, folded.Origins);
-                QuoteSearch.Hits(stream.Text, stream.Lower, lower, options, hit => Take(stream, hit, words, plain, ignoringCase: true));
-            }
+            foreach (var stream in _streams) QuoteSearch.Hits(stream.Text, stream.Text.Key, folded, options, hit => Take(stream, hit, words, plain, ignoringCase: false));
+            if (!options.IgnoreCase) return;
+            // Only after all the ways to read the text, or a place found in other letters would keep out the same one in the right letters.
+            var lower = new FoldedText(folded.Key.ToLowerInvariant(), folded.Before, folded.Origins);
+            foreach (var stream in _streams) QuoteSearch.Hits(stream.Text, stream.Lower, lower, options, hit => IsOfOtherLetters(stream, hit, folded.Key) ? Take(stream, hit, words, plain, ignoringCase: true) : true);
         }
 
+        // A place with the right letters was either given already or is over the limit of those.
+        static bool IsOfOtherLetters(Stream stream, Hit hit, string key) => !stream.Text.Key.AsSpan(hit.Start, hit.End - hit.Start).Trim('-').SequenceEqual(key.AsSpan().Trim('-'));
+
+        // Says whether more places are wanted.
         bool Take(Stream stream, Hit hit, string words, bool plain, bool ignoringCase)
         {
+            if (ignoringCase ? anyCase.Count >= options.MaxMatches : normalized.Count >= options.MaxMatches && (!plain || exact.Count >= options.MaxMatches)) return false;
             var (from, last) = (stream.Text.Origins[hit.Start], stream.Text.Origins[hit.End - 1]);
             var (first, final) = (stream.SegmentAt(from), stream.SegmentAt(last));
             var segments = stream.Segments;
             from -= segments[first].Base;
             var end = QuoteSearch.EndOf(segments[final].Text, last - segments[final].Base);
-            if (!seen.Add((segments[first].Block, segments[first].Cell, from))) return true;
+            var place = (segments[first].Block, segments[first].Cell, from);
+            if (seen.Contains(place)) return true;
+            // Of a million places over the limit no texts are made.
+            if (first == final && exact.Count >= options.MaxMatches && plain && !ignoringCase && QuoteSearch.Same(words.AsSpan().Trim(), segments[first].Text.AsSpan(from, end - from))) return true;
             var text = new StringBuilder();
             for (var i = first; i <= final; i++)
             {
@@ -139,6 +145,7 @@ internal sealed class QuoteIndex
                 : plain && QuoteSearch.Same(words.AsSpan().Trim(), text.ToString()) ? QuoteMatchKind.Exact : QuoteMatchKind.Normalized;
             var list = kind switch { QuoteMatchKind.Exact => exact, QuoteMatchKind.Normalized => normalized, _ => anyCase };
             if (list.Count >= options.MaxMatches) return true;
+            seen.Add(place);
             list.Add(Describe(new QuoteMatch(kind, text.ToString()), segments, first, from, final, end, areas));
             return true;
         }
