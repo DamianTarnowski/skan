@@ -28,13 +28,14 @@ internal sealed partial class HtmlPage
             _column = 0;
         }
 
-        public void StartGroup()
+        public void StartGroup(ReadContext context)
         {
-            if (_row + 1 > _groupStart) EndGroup(false);
+            if (_row + 1 > _groupStart) EndGroup(false, context);
         }
 
-        public void EndGroup(bool head)
+        public void EndGroup(bool head, ReadContext context)
         {
+            context.Work(_busy.Length / 16);
             if (head && _head == _groupStart) _head = _row + 1;
             _groupStart = _row + 1;
             _groups.Add(_groupStart);
@@ -49,7 +50,12 @@ internal sealed partial class HtmlPage
                 context.Work();
             }
             context.Work(columns);
-            if (_column + columns > _busy.Length) Array.Resize(ref _busy, Math.Max(_busy.Length * 2, _column + columns));
+            if (_column + columns > _busy.Length)
+            {
+                var length = Math.Max(_busy.Length * 2, _column + columns);
+                context.Held((length - _busy.Length) * 8L); // once here, and once more for the numbers of the columns
+                Array.Resize(ref _busy, length);
+            }
             var width = 1;
             while (width < columns && _busy[_column + width] <= _row) width++;
             rows = rows <= 0 ? int.MaxValue / 2 : Math.Min(rows, 65_534);
@@ -71,7 +77,7 @@ internal sealed partial class HtmlPage
 
         public void Finish(List<Block> blocks, ReadContext context)
         {
-            EndGroup(false);
+            EndGroup(false, context);
             if (_name is { Length: 0 }) _name = null;
             if (!HoldsData(blocks, context))
             {
@@ -89,6 +95,7 @@ internal sealed partial class HtmlPage
                 for (; next < cell.Start; next++) (outside ??= []).Add(blocks[next]);
                 next = Math.Max(next, cell.End);
                 var (text, spans) = Join(blocks, cell.Start, cell.End);
+                context.Work(text.Length / 8 + spans.Count); // a table in a table is written out again for every one around it
                 var column = columns[cell.Column];
                 width = Math.Max(width, column + 1);
                 if (text.Length == 0)

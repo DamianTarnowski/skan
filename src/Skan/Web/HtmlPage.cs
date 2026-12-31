@@ -27,7 +27,8 @@ internal sealed partial class HtmlPage
     private readonly InlineText _text = new(), _hidden = new();
     private char[] _decoded = new char[256];
     private HiddenReason _hiddenReason;
-    private int _count, _tooDeep;
+    private readonly Dictionary<(HtmlTag Tag, uint Name), int> _beyond = []; // elements too deep to be kept, whose ends are still to come
+    private int _count;
     private State _state;
     private string? _mark;
     private Uri? _base;
@@ -94,11 +95,32 @@ internal sealed partial class HtmlPage
     private void ReadStyles(ReadOnlySpan<char> html)
     {
         var scriptless = false;
-        while (html.IndexOf("<style", StringComparison.OrdinalIgnoreCase) is >= 0 and var start)
+        if (html.IndexOf("<style", StringComparison.OrdinalIgnoreCase) < 0) return;
+        while (html.IndexOf('<') is >= 0 and var start)
         {
-            // A style for browsers without scripts: only the last mark before it matters.
-            if (html[..start].LastIndexOf("noscript", StringComparison.OrdinalIgnoreCase) is > 0 and var mark) scriptless = html[mark - 1] == '<';
+            _context.Work();
             html = html[start..];
+            // What stands in a comment, or is written by a script, is no style of this page.
+            if (html.StartsWith("<!--"))
+            {
+                if (html[4..].IndexOf("-->") is not (>= 0 and var over)) return;
+                html = html[(over + 7)..];
+                continue;
+            }
+            if (html.StartsWith("<script", StringComparison.OrdinalIgnoreCase))
+            {
+                if (html.IndexOf("</script", StringComparison.OrdinalIgnoreCase) is not (>= 0 and var over)) return;
+                html = html[(over + 8)..];
+                continue;
+            }
+            // A style for browsers without scripts.
+            if (html.StartsWith("<noscript", StringComparison.OrdinalIgnoreCase)) scriptless = true;
+            else if (html.StartsWith("</noscript", StringComparison.OrdinalIgnoreCase)) scriptless = false;
+            if (!html.StartsWith("<style", StringComparison.OrdinalIgnoreCase))
+            {
+                html = html[1..];
+                continue;
+            }
             var open = html.IndexOf('>');
             if (open < 0) return;
             var media = html[..open].Contains("media", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("screen", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("all", StringComparison.OrdinalIgnoreCase);
@@ -246,9 +268,15 @@ internal sealed partial class HtmlPage
     private void End(HtmlTokens token)
     {
         var tag = token.Tag;
-        if (_tooDeep > 0) { _tooDeep--; return; } // it was left out when it began
         if (tag == HtmlTag.Br) { NewLine(); return; }
         if (tag is HtmlTag.Html or HtmlTag.Body or HtmlTag.Head) return; // what comes after them still belongs to the page
+        var name = tag == HtmlTag.Other ? Hash(token.Span) : 0;
+        if (_beyond.TryGetValue((tag, name), out var more))
+        {
+            // The end of an element that was left out when it began, or made room for another. Without this, too many ends would bring what follows out of an element that hides it.
+            if (more > 1) _beyond[(tag, name)] = more - 1; else _beyond.Remove((tag, name));
+            return;
+        }
         var heading = tag is >= HtmlTag.H1 and <= HtmlTag.H6;
         if (!heading && _counts[(int)tag] == 0)
         {
@@ -256,7 +284,6 @@ internal sealed partial class HtmlPage
             return;
         }
         var traits = HtmlTags.Traits(tag);
-        var name = tag == HtmlTag.Other ? Hash(token.Span) : 0;
         var tabular = tag == HtmlTag.Table || traits.HasFlag(HtmlTraits.Tabular);
         var blocks = false;
         for (var i = _count - 1; i > 0; i--)
@@ -281,6 +308,7 @@ internal sealed partial class HtmlPage
         ref var dead = ref _open[index];
         dead.Dead = true;
         _counts[(int)dead.Tag]--;
+        _context.Work((_count - index) / 8);
         for (var i = index; i < _count; i++)
         {
             _open[i].Look.Text &= ~dead.Own;
@@ -318,7 +346,7 @@ internal sealed partial class HtmlPage
                 _state = element.Before;
                 break;
             case HtmlTag.Thead or HtmlTag.Tbody or HtmlTag.Tfoot:
-                _grids.Peek().EndGroup(element.Tag == HtmlTag.Thead);
+                _grids.Peek().EndGroup(element.Tag == HtmlTag.Thead, _context);
                 break;
             case HtmlTag.Caption:
                 Flush();

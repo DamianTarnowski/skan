@@ -109,7 +109,13 @@ internal sealed class HtmlTokens(string html, ReadContext context)
         return HtmlToken.Text;
     }
 
-    private void Skip(int from, string until, int length) => _at = html.AsSpan(_at + from).IndexOf(until) is >= 0 and var end ? _at + from + end + length : html.Length;
+    private void Skip(int from, string until, int length)
+    {
+        var body = html.AsSpan(_at + from);
+        if (body.IndexOf(until) is >= 0 and var end) { _at += from + end + length; return; }
+        _at = html.Length;
+        BrokenOff = !body.IsWhiteSpace();
+    }
 
     private void Comment()
     {
