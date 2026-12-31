@@ -47,6 +47,8 @@ public class RtfTests
         Assert.Equal("see [here](https://example.org/a) and page 7\n", Markdown(
             @"see {\field{\*\fldinst{HYPERLINK ""https://example.org/a""}}{\fldrslt{\ul here}}} and page {\field{\*\fldinst PAGE}{\fldrslt 7}}\par"));
         Assert.Equal("bad\n", Markdown(@"{\field{\*\fldinst{HYPERLINK ""javascript:alert(1)""}}{\fldrslt bad}}\par"));
+        // Signs that somebody inserted are fields too, and Word leaves their result empty.
+        Assert.Equal("a•b→c☑d©e\n", Markdown(@"a{\field{\*\fldinst SYMBOL 183 \\f ""Symbol"" \\s 10}{\fldrslt\f1\fs20}}b{\field{\*\fldinst {SYMBOL 0xE0 \\f Wingdings}}{\fldrslt\'e0}}c{\field{\*\fldinst SYMBOL 254 \\f ""Wingdings"" \\h}}d{\field{\*\fldinst SYMBOL 169}{\fldrslt }}e\par"));
     }
 
     [Fact]
