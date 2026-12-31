@@ -59,7 +59,7 @@ public class TnefTests
         var deep = Tnef(Attribute(1, 0x0002800C, "last"u8.ToArray()));
         for (var i = 0; i < 40; i++) deep = Tnef(Attribute(2, 0x00069005, Properties(Property(0x3701, 0x0D, [.. new byte[16], .. deep]))));
         Read(deep);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{clock.Elapsed}");
 
         var random = new Random(8);
         for (var i = 0; i < 30_000; i++)

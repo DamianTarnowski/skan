@@ -18,6 +18,7 @@ internal sealed class TableFinder(ReadContext context)
     private const int MostRules = 6_000, MostCells = 40_000, MostLanes = 200;
 
     private readonly List<Bounds> _grounds = []; // of the cells that are painted row by row
+    private bool _isPainted; // a grid was turned down because painted rows go on over or under it
     private List<Tag?> _marks = []; // what the tags say of each mark of the page
 
     /// <summary>The tables that lines show. Their words are taken out of <paramref name="words"/>.</summary>
@@ -40,6 +41,7 @@ internal sealed class TableFinder(ReadContext context)
             if (fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
         }
         _grounds.Clear();
+        _isPainted = false;
         foreach (var (f, isRow) in Rows(painted))
         {
             if (isRow) _grounds.Add(f);
@@ -51,6 +53,8 @@ internal sealed class TableFinder(ReadContext context)
             var seams = Seams(across, down, words);
             if (seams.Count == 0 || across.Count + down.Count + seams.Count > MostRules || !Lattice(across, [.. down, .. seams], words, tables, 0.2)) Lattice(across, down, words, tables, 0.2);
         }
+        // Its lines take in only a part of a table whose cells are painted.
+        if (_isPainted && bands.Count is > 3 and < 2_000) Lattice([.. across, .. bands], [.. down, .. sides], words, tables, 0.6);
         if (across.Count + bands.Count is > 1 and < MostRules) Open([.. across, .. bands], down, words, tables);
         // Cells that are only painted. The bars of a chart are painted too, but hold little.
         if (tables.Count == 0 && bands.Count is > 3 and < 2_000) Lattice([.. across, .. bands], [.. down, .. sides], words, tables, 0.6);
@@ -196,10 +200,19 @@ internal sealed class TableFinder(ReadContext context)
     {
         painted = [.. painted.OrderBy(p => Math.Round(p.Top)).ThenBy(p => Math.Round(p.Bottom)).ThenBy(p => p.Left)];
         context.Work(painted.Count);
+        // The ground of a text inside the box of its cell says nothing more.
+        var outer = new List<Bounds>();
+        foreach (var p in painted) if (outer.Count == 0 || outer[^1] is var o && !(Math.Abs(p.Top - o.Top) < 1.5 && Math.Abs(p.Bottom - o.Bottom) < 1.5 && p.Left >= o.Left && p.Right <= o.Right)) outer.Add(p);
+        painted = outer;
+        // Two boxes side by side are the cells of a row when other pairs stand in the same columns.
+        var pairs = new Dictionary<(double, double), int>();
+        for (var i = 1; i < painted.Count; i++) if (IsNext(i)) pairs[Pair(i)] = pairs.GetValueOrDefault(Pair(i)) + 1;
+        bool IsNext(int i) => Math.Abs(painted[i].Top - painted[i - 1].Top) < 1.5 && Math.Abs(painted[i].Bottom - painted[i - 1].Bottom) < 1.5 && Math.Abs(painted[i].Left - painted[i - 1].Right) < 3.5;
+        (double, double) Pair(int i) => (Math.Round(painted[i - 1].Left), Math.Round(painted[i].Right));
         for (int from = 0, to; from < painted.Count; from = to)
         {
-            for (to = from + 1; to < painted.Count && Math.Abs(painted[to].Top - painted[from].Top) < 1.5 && Math.Abs(painted[to].Bottom - painted[from].Bottom) < 1.5 && Math.Abs(painted[to].Left - painted[to - 1].Right) < 3; to++) { }
-            for (var i = from; i < to; i++) yield return (painted[i], to - from >= 3);
+            for (to = from + 1; to < painted.Count && Math.Abs(painted[to].Top - painted[from].Top) < 1.5 && Math.Abs(painted[to].Bottom - painted[from].Bottom) < 1.5 && Math.Abs(painted[to].Left - painted[to - 1].Right) < 3.5; to++) { }
+            for (var i = from; i < to; i++) yield return (painted[i], to - from >= 3 || to - from == 2 && pairs.GetValueOrDefault(Pair(to - 1)) >= 3);
         }
     }
 
@@ -212,9 +225,9 @@ internal sealed class TableFinder(ReadContext context)
         var levels = new List<(Rule Whole, List<double> Seams)>();
         foreach (var r in across.OrderBy(r => Math.Round(r.Y0)).ThenBy(r => r.X0))
         {
-            if (levels.Count > 0 && levels[^1] is var (whole, seams) && Math.Abs(whole.Y0 - r.Y0) < 1.5 && Math.Abs(r.X0 - whole.X1) < 1)
+            if (levels.Count > 0 && levels[^1] is var (whole, seams) && Math.Abs(whole.Y0 - r.Y0) < 1.5 && r.X0 - whole.X1 is > -1 and < 3.5)
             {
-                seams.Add(r.X0);
+                seams.Add((r.X0 + whole.X1) / 2);
                 levels[^1] = (whole with { X1 = Math.Max(whole.X1, r.X1) }, seams);
             }
             else levels.Add((r, []));
@@ -342,6 +355,11 @@ internal sealed class TableFinder(ReadContext context)
         }
         if (content.Count < 3 || content.Keys.Select(k => k % columns).Distinct().Count() < 2) return null;
         if (rows == 1 && (content.Values.Max(w => LineBuilder.Rows(w, context).Count) < 2 || _grounds.Where(g => g.Top > ys[0] + 5 && g.Bottom < ys[1] + 5 && g.Left > xs[0] - 5 && g.Right < xs[^1] + 5).Select(g => Math.Round(g.Top)).Distinct().Count() >= 2)) return null; // its rows are painted
+        if (filled < 0.5 && GoesOn(xs, ys, words))
+        {
+            _isPainted = true;
+            return null;
+        }
         // The part of the grid each cell takes: from its corner as far right, then as far down, as it reaches.
         var cells = new List<GridCell>();
         var levels = new List<(GridCell, List<LayoutWord>, List<LayoutWord>[])>();
@@ -372,10 +390,13 @@ internal sealed class TableFinder(ReadContext context)
         cells = SplitRows(cells, ref rows);
         // A frame around a drawing has cells too, but hardly anything is in them.
         if (cells.Count(c => c.Words.Count > 0) is var full && (full < 3 || full < filled * cells.Count)) return null;
+        // Painted boxes with nothing but numbers in them are the bars of a chart.
+        if (filled > 0.5 && !cells.Exists(c => c.Words.Exists(w => w.Text.Any(char.IsLetter)))) return null;
+        if (IsPictures(cells, rows)) return null;
         var bounds = new Bounds(xs[0], ys[0], xs[^1], ys[^1]);
         if (Finished(cells, rows, columns, bounds, 0) is not { } table) return null;
         if (Finer(table, cells, xs, ys) is { } finer) table = finer;
-        table = WithoutCaption(table);
+        table = WithoutNote(WithoutCaption(table));
         Remove(words, table.Words);
         return table;
     }
@@ -389,6 +410,47 @@ internal sealed class TableFinder(ReadContext context)
             Rows = table.Rows - 1, Bounds = table.Bounds with { Top = box.Bottom }, HeaderRows = Math.Max(1, table.HeaderRows - 1),
             Cells = table.Cells.Skip(1).Select(c => c with { Row = c.Row - 1 }).ToList(), Words = table.Words.FindAll(w => (w.Top + w.Bottom) / 2 > box.Bottom),
         };
+    }
+
+    /// <summary>A last row that is nothing but "Source: ..." or "Note: ..." is none either.</summary>
+    private static PlacedTable WithoutNote(PlacedTable table)
+    {
+        if (table.Rows < 3 || table.Cells[^1] is not { RowSpan: 1, Column: 0 } last || last.ColumnSpan < table.Columns || last.Row != table.Rows - 1 || last.Bounds is not { } box) return table;
+        var colon = last.Text.IndexOf(':');
+        if (colon is < 4 or > 8 || last.Text.AsSpan(0, colon).ToString().ToLowerInvariant() is not ("source" or "sources" or "note" or "notes" or "źródło" or "uwaga" or "uwagi" or "quelle")) return table;
+        return table with
+        {
+            Rows = table.Rows - 1, Bounds = table.Bounds with { Bottom = box.Top },
+            Cells = table.Cells.SkipLast(1).ToList(), Words = table.Words.FindAll(w => (w.Top + w.Bottom) / 2 < box.Top),
+        };
+    }
+
+    /// <summary>Whether painted rows of cells go on over or under a grid, whose own rows are painted too.</summary>
+    private bool GoesOn(List<double> xs, List<double> ys, List<LayoutWord> words)
+    {
+        if (_grounds.Count is < 4 or > 5_000) return false;
+        context.Work(_grounds.Count * 3);
+        var own = _grounds.FindAll(g => g.Left > xs[0] - 5 && g.Right < xs[^1] + 5);
+        var rows = Snapped(own.Where(g => g.Top > ys[0] - 5 && g.Bottom < ys[^1] + 5).Select(g => g.Top)).Count;
+        if (rows > ys.Count - 1) return true;
+        if (rows * 5 < (ys.Count - 1) * 4) return false;
+        foreach (var next in (List<Bounds>[])[own.FindAll(g => Math.Abs(g.Bottom - ys[0]) < 5), own.FindAll(g => Math.Abs(g.Top - ys[^1]) < 5)])
+        {
+            if (next.Count is < 2 or > 100) continue;
+            context.Work((long)words.Count * next.Count / 4);
+            if (next.Count(g => words.Exists(w => w.Middle > g.Left && w.Middle < g.Right && w.Top > g.Top - 2 && w.Bottom < g.Bottom + 2)) >= 2) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Small charts in a grid, each under its title: rows of texts and much higher rows with nothing in them in turn.</summary>
+    private static bool IsPictures(List<GridCell> cells, int rows)
+    {
+        if (rows is < 2 or > 60) return false;
+        var texts = new List<double>();
+        var empty = new List<double>();
+        foreach (var row in cells.Where(c => c.RowSpan == 1).GroupBy(c => c.Row)) (row.Any(c => c.Words.Count > 0) ? texts : empty).Add(row.First().Bounds.Height);
+        return texts.Count > 0 && empty.Count >= texts.Count && empty.Min() > 2.5 * texts.Max();
     }
 
     /// <summary>
@@ -496,8 +558,11 @@ internal sealed class TableFinder(ReadContext context)
                 isSplit = filled.Count(f => f >= Math.Max(2, full.Count * 0.6)) >= 0.75 * lines.Count && lines.Count(l => l.Exists(w => of[w] == 0)) >= 0.7 * lines.Count && starts.Count(char.IsLower) * 10 <= 4 * starts.Count;
                 // Numbers do not run over several lines.
                 isSplit |= full.Count >= 3 && lines.Count(l => l.GroupBy(w => of[w]).Count(g => g.All(w => IsNumber(w.Text))) >= 2) >= Math.Max(3, 0.5 * lines.Count);
-                if (isSplit)
+                var starting = isSplit ? null : Blocks(lines, w => of[w], full.Count);
+                if (starting is not null) lines = [.. starting.Select((from, i) => lines.GetRange(from, (i + 1 < starting.Count ? starting[i + 1] : lines.Count) - from).SelectMany(l => l).ToList())];
+                if (isSplit || starting is not null)
                 {
+                    isSplit = true;
                     var tops = lines.Select(l => l.Min(w => w.Top)).ToList();
                     foreach (var cell in list)
                     {
@@ -518,6 +583,27 @@ internal sealed class TableFinder(ReadContext context)
         rows += added;
         output.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Column.CompareTo(b.Column));
         return output;
+    }
+
+    /// <summary>Rows with white between them instead of lines: after each white, all the columns start again at one height. The numbers of the first lines of such rows, or null.</summary>
+    private static List<int>? Blocks(List<List<LayoutWord>> lines, Func<LayoutWord, int> column, int columns)
+    {
+        if (columns < 2 || lines.Count < 4) return null;
+        var tops = lines.ConvertAll(l => l.Min(w => w.Top));
+        var steps = tops.Zip(tops.Skip(1), (a, b) => b - a).ToList();
+        var step = steps.Order().ElementAt(steps.Count / 4);
+        List<int> starts = [0];
+        var several = 0;
+        for (var i = 1; i < lines.Count; i++)
+        {
+            if (steps[i - 1] < 1.6 * step) continue;
+            // Only a heading of the rows under it may stand alone, and only in the first column.
+            var filled = lines[i].Select(column).Distinct().ToList();
+            if (filled.Count < columns && filled is not [0]) return null;
+            if (filled.Count == columns) several++;
+            starts.Add(i);
+        }
+        return several >= 2 || several == 1 && lines[0].Select(column).Distinct().Count() == columns ? starts : null;
     }
 
     /// <summary>Leaves out rows and columns that hold nothing, and writes the texts.</summary>
@@ -1010,6 +1096,9 @@ internal sealed class TableFinder(ReadContext context)
         var step = steps.Count > 0 ? steps[steps.Count / 2] : 0;
         // Where a line stands between all the rows, the lines alone decide.
         var isCut = cuts.Count >= 3 && Enumerable.Range(0, cuts.Count + 1).Count(g => Enumerable.Range(0, rows.Count).Count(i => group[i] == g && full.Contains(i)) <= 1) > 0.8 * (cuts.Count + 1);
+        // Lines over the first line across the page, few of them with something in the first column, are the headings, however many lines they take.
+        var head = cuts.Count > 0 ? group.Count(g => g == 0) : 0;
+        if (head is < 2 or > 8 || head * 3 > rows.Count || Enumerable.Range(0, head).Count(i => filled[i].Contains(0)) > Math.Max(1, head / 2) || rows.Take(head).Zip(rows.Skip(1).Take(head - 1), (a, b) => b[0].Base - a[0].Base > 1.7 * b[0].Size).Any(far => far)) head = 0;
         // The headings over several columns, and the first of the rows that make up the row of the table being built.
         var over = placed.Where(p => p.Last > p.First).ToLookup(p => p.Piece.Row);
         var start = 0;
@@ -1021,7 +1110,7 @@ internal sealed class TableFinder(ReadContext context)
             if (group[i] != group[i - 1]) goesOn = false;
             else if (rows[i][0].Base - rows[start][0].Base < 0.8 * size && !filled[i].Overlaps(Enumerable.Range(start, i - start).SelectMany(k => filled[k]))) goesOn = true; // a text set in the middle of the height of its row
             else if (Enumerable.Range(start, i - start).SelectMany(k => over[k]).Any(h => filled[i].Count(c => c >= h.First && c <= h.Last) >= 2)) goesOn = false;
-            else if (isCut) goesOn = true;
+            else if (isCut || i < head) goesOn = true;
             else if (gap > 1.7 * size || filled[i].Count > 0.7 * columns && columns > 2) goesOn = false;
             else if (!filled[i].Contains(0)) goesOn = !numbers[i] && (filled[i].Count == 1 || step > 1.15 * gap) && filled[i].Overlaps(filled[i - 1]);
             else goesOn = filled[i].Count * 2 <= columns && !numbers[i] && (char.IsLower(starts[i]) || starts[i] == '(' || step > 1.25 * gap && filled[i].Count == 1);

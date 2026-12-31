@@ -116,7 +116,7 @@ public class MsgTests
                 Document.Read(copy);
             }
         }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{clock.Elapsed}");
     }
 
     [Theory]
@@ -139,7 +139,7 @@ public class MsgTests
             var clock = Stopwatch.StartNew();
             var result = Document.Read(bytes);
             TestContext.Current.SendDiagnosticMessage($"{start}{piece}: {clock.ElapsedMilliseconds} ms, {result}");
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{piece} took {clock.Elapsed}");
+            Assert.True(clock.Elapsed < Patience.Seconds(30), $"{piece} took {clock.Elapsed}");
         }
     }
 

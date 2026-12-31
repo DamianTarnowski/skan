@@ -38,7 +38,7 @@ public sealed class McpTests : IDisposable
 
     private async Task<JsonElement> ReceiveAsync()
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var limit = new CancellationTokenSource(Patience.Seconds(60));
         var line = await _server.StandardOutput.ReadLineAsync(limit.Token);
         Assert.NotNull(line);
         var answer = JsonDocument.Parse(line).RootElement;
@@ -305,7 +305,7 @@ public sealed class McpTests : IDisposable
         var ids = new HashSet<int>();
         for (var i = 0; i < 20; i++) ids.Add((await ReceiveAsync()).GetProperty("id").GetInt32());
         Assert.Equal(20, ids.Count);
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(Patience.Seconds(30));
         await _server.WaitForExitAsync(limit.Token);
         Assert.Equal(0, _server.ExitCode);
         Assert.Equal("", await _server.StandardOutput.ReadToEndAsync());

@@ -230,7 +230,7 @@ public class LocateTests
         var quote = string.Concat(Enumerable.Repeat(part, 100_000 / part.Length)) + end;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.Empty(Doc(new Paragraph(text)).Locate(quote, new() { IgnoreCase = true }));
-        Assert.True(clock.Elapsed.TotalSeconds < 60, clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience.Seconds(60), clock.Elapsed.ToString());
     }
 
     private static DocumentPage Page(int number, params string[] lines) =>

@@ -282,6 +282,59 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void A_heading_over_the_headings_of_its_columns_is_a_row_of_its_own()
+    {
+        // Lines part the groups of columns, and nothing parts the two levels of the headings.
+        var document = Strict.Read(OnePage(string.Concat(new[] { 740, 710, 640 }.Select(y => $"72 {y} m 520 {y} l S ")) + string.Concat(new[] { 72, 160, 340, 520 }.Select(x => $"{x} 740 m {x} 640 l S ")) + "250 710 m 250 640 l S 430 710 m 430 640 l S "
+            + At(76, 728, "Age") + At(222, 728, "Teachers") + At(402, 728, "Students") + At(190, 715, "Men") + At(280, 715, "Women") + At(370, 715, "Men") + At(460, 715, "Women")
+            + string.Concat(Enumerable.Range(0, 4).Select(i => At(76, 696 - i * 16, $"{i + 2}0-{i + 2}9") + At(190, 696 - i * 16, $"{i + 10}") + At(280, 696 - i * 16, $"{i + 20}") + At(370, 696 - i * 16, $"{i + 30}") + At(460, 696 - i * 16, $"{i + 40}")))));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((6, 5), (table.RowCount, table.ColumnCount));
+        Assert.Equal(("Teachers", 2, 1), (table[0, 1]!.Text, table[0, 1]!.ColumnSpan, table[0, 1]!.RowSpan));
+        Assert.Equal(["Men", "Women", "Men", "Women"], Enumerable.Range(1, 4).Select(c => table[1, c]!.Text));
+        Assert.Equal("43", table[5, 4]!.Text);
+    }
+
+    [Fact]
+    public void White_between_rows_parts_them_when_all_columns_start_again()
+    {
+        // Two rows of the grid, and in each of them a name and two rows with white over them.
+        static string Row(double y, string a, string[] b, string[] c) => At(84, y, a) + Lines(164, y, 12, b) + Lines(344, y, 12, c);
+        var document = Strict.Read(OnePage(string.Concat(new[] { 740, 720, 610 }.Select(y => $"72 {y} m 520 {y} l S ")) + string.Concat(new[] { 72, 160, 340, 520 }.Select(x => $"{x} 740 m {x} 610 l S "))
+            + At(76, 726, "Source") + At(164, 726, "Definition") + At(344, 726, "Examples") + At(76, 706, "Mobile:")
+            + Row(682, "On-road", ["Emissions from vehicles that", "are driven on public roads"], ["Cars and buses", "and light trucks"]) + Row(646, "Non-road", ["Emissions from engines that", "are used off the roads"], ["Ships, lawn mowers", "and garden tools"])));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((4, 3), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["Source", "Mobile:", "On-road", "Non-road"], table.Cells.Where(c => c.Column == 0).Select(c => c.Text));
+        Assert.Equal("Emissions from engines that are used off the roads", table[3, 1]!.Text);
+    }
+
+    [Fact]
+    public void Rows_that_are_only_painted_belong_to_the_grid_beside_them()
+    {
+        // Thin lines stand under some of the rows only, and all the cells are painted.
+        double[] ends = [72, 250, 340, 430];
+        string Paint(double top) => "0.8 g " + string.Concat(ends.Zip(ends.Skip(1), (a, b) => $"{a} {top - 25} {b - a - 0.5} 24 re f ")) + "0 g ";
+        string Line(double y) => string.Concat(ends.Zip(ends.Skip(1), (a, b) => $"{a} {y} m {b} {y} l S "));
+        var document = Strict.Read(OnePage(string.Concat(Enumerable.Range(0, 7).Select(i => Paint(740 - i * 26))) + Line(688.5) + Line(662.5) + Line(636.5) + Line(610.5)
+            + string.Concat(Enumerable.Range(0, 7).Select(i => At(76, 726 - i * 26, i == 0 ? "What was counted" : $"Things of kind {(char)('A' + i)}") + At(280, 726 - i * 26, i == 0 ? "2010" : $"{i * 7}") + At(370, 726 - i * 26, i == 0 ? "2011" : $"{i * 9}")))));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((7, 3), (table.RowCount, table.ColumnCount));
+        Assert.Equal("54", table[6, 2]!.Text);
+    }
+
+    [Fact]
+    public void A_caption_and_a_note_inside_the_frame_are_no_rows()
+    {
+        var document = Strict.Read(OnePage(string.Concat(new[] { 740, 720, 700, 680, 660, 640 }.Select(y => $"72 {y} m 520 {y} l S ")) + "72 740 m 72 640 l S 520 740 m 520 640 l S 300 720 m 300 660 l S "
+            + At(76, 726, "Table B-2: What the schools had") + At(76, 706, "School") + At(304, 706, "Pupils") + At(76, 686, "First") + At(304, 686, "120") + At(76, 666, "Second") + At(304, 666, "98") + At(76, 646, "Source: the office of the town.")));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((3, 2, "School"), (table.RowCount, table.ColumnCount, table[0, 0]!.Text));
+        Assert.Contains("Table B-2: What the schools had", document.ToText());
+        Assert.Contains("Source: the office of the town.", document.ToText());
+    }
+
+    [Fact]
     public void A_chart_is_no_table()
     {
         // Lines for the eye, an axis with numbers in even steps, and names beside the points.

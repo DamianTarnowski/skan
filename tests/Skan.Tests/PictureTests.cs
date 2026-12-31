@@ -306,7 +306,7 @@ public class PictureTests
             Assert.True(rows is null or { Length: 250 * 2000 });
         }
         catch (ReadStopped) { }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"It took {clock.Elapsed}.");
+        Assert.True(clock.Elapsed < Patience.Seconds(20), $"It took {clock.Elapsed}.");
     }
 
     [Fact]
@@ -329,7 +329,7 @@ public class PictureTests
                         }
                         catch (ReadStopped) { }
                     }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), $"It took {clock.Elapsed}.");
+        Assert.True(clock.Elapsed < Patience.Seconds(60), $"It took {clock.Elapsed}.");
     }
 
     [Fact]
