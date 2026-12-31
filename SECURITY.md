@@ -10,6 +10,6 @@ These count:
 - a file that makes Skan open another file or an address in the network,
 - a name of an attachment that leads out of the folder it is saved to.
 
-Two things are not bugs. The text of a document may hold instructions meant for a language model; Skan gives back what the page says and cannot tell what it is for. And `TextSpan.Link` is the address as the file has it, whatever it is; Markdown and HTML get only links that start with `http`, `mailto`, `tel` or `#`.
+Two things are not bugs. The text of a document may hold instructions meant for a language model; Skan gives back what the page says and cannot tell what it is for. And links are only looked at for what they are: those to web pages and mailboxes stay, whoever they belong to, and all others are dropped.
 
 Fixes go into the newest version only.

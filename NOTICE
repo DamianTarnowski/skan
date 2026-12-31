@@ -1,6 +1,11 @@
 Skan
 Copyright 2026 Damian Tarnowski
 
+The names of characters in src/Skan/Web/HtmlEntities.Names.cs are those of the
+HTML Living Standard, https://html.spec.whatwg.org/, Copyright WHATWG (Apple,
+Google, Mozilla, Microsoft), which gives what goes into source code under the
+BSD 3-Clause licence, with the same terms as below.
+
 The tables in src/Skan/Pdf/Data, which say what the names and the numbers of
 glyphs stand for, are made by eng/make_tables.py from two sets of data that
 Adobe publishes under the BSD 3-Clause licence:
@@ -13,7 +18,7 @@ Adobe publishes under the BSD 3-Clause licence:
   https://github.com/adobe-type-tools/cmap-resources
   Copyright 1990-2023 Adobe. All rights reserved.
 
-The licence of both:
+The licence of these:
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are

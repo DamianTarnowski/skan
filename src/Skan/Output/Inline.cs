@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Skan.Reading;
 
 namespace Skan.Output;
 
@@ -46,9 +47,9 @@ internal static class Inline
             Encoded(to, text[at..span.Start]);
             var tags = new List<string>();
             var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
-            if (styles && IsHarmless(span.Link))
+            if (styles && Address(span) is { } link)
             {
-                to.Append("<a href=\"").Append(WebUtility.HtmlEncode(span.Link)).Append("\">");
+                to.Append("<a href=\"").Append(WebUtility.HtmlEncode(link)).Append("\">");
                 tags.Add("a");
             }
             var part = text.Substring(span.Start, span.Length);
@@ -84,9 +85,8 @@ internal static class Inline
     private static readonly (TextStyle Style, string Tag)[] Tags =
         [(TextStyle.Bold, "b"), (TextStyle.Italic, "i"), (TextStyle.Strikethrough, "s"), (TextStyle.Code, "code"), (TextStyle.Superscript, "sup"), (TextStyle.Subscript, "sub")];
 
-    /// <summary>Whether a link only leads somewhere. What a file gives as an address may as well be a script or a program on the reader's disk.</summary>
-    private static bool IsHarmless(string? link) =>
-        link is not null && (link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) || link.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) || link.StartsWith('#'));
+    /// <summary>The address, when it leads to a place in the document or to where <see cref="Links.Safe"/> lets it. Readers look at it as well, but a document may also be put together by a program or come from JSON.</summary>
+    private static string? Address(TextSpan span) => span.Link is ['#', ..] here ? here : Links.Safe(span.Link);
 
     private static bool Fits(TextSpan span, int at, string text) => span.Start >= at && span.Length > 0 && span.Length <= text.Length - span.Start;
 
@@ -98,7 +98,7 @@ internal static class Inline
         var lead = text.IndexOf(body[0]);
         to.Append(text[..lead]);
         var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
-        var link = styles && IsHarmless(span.Link) ? span.Link : null;
+        var link = styles ? Address(span) : null;
         if (link is not null) to.Append('[');
         if (style.HasFlag(TextStyle.Code)) to.Append('`').Append(body).Append('`');
         else
