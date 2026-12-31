@@ -10,7 +10,7 @@ internal static class AsRecognized
 {
     /// <param name="document">The document as it was read, with its words.</param>
     /// <param name="data">Its file, for the lines that are drawn on the pages.</param>
-    /// <param name="how">Points by which each side of a box may be off, degrees, the share of the words that are lost, and then "ink" for boxes around the ink alone, "lines" to tell the lines that are drawn, "text" for the text alone: "1.5,0.7,0.02,ink,lines".</param>
+    /// <param name="how">Points by which each side of a box may be off, degrees, the share of the words that are lost, and then "ink" for boxes around the ink alone, "lines" to tell the lines that are drawn, "text" for the text alone, "again" for a page that has its text already, as from an earlier OCR: "1.5,0.7,0.02,ink,lines".</param>
     public static Document Make(Document document, byte[] data, string how)
     {
         if (how.StartsWith("words:", StringComparison.Ordinal)) return Read(document, how[6..]);
@@ -18,7 +18,8 @@ internal static class AsRecognized
         double Number(int i) => double.Parse(parts[i], CultureInfo.InvariantCulture);
         var (off, turn, lost) = (Number(0), Number(1) * Math.PI / 180, Number(2));
         var random = new Random(20270101);
-        var bare = document with { Blocks = [], Pages = [.. document.Pages.Select(p => p with { Words = [], Content = PageContent.Scan, ScannedParts = [] })] };
+        var isAgain = parts.Contains("again");
+        var bare = document with { Blocks = isAgain ? document.Blocks : [], Pages = [.. document.Pages.Select(p => p with { Words = isAgain ? p.Words : [], Content = isAgain ? PageContent.ScanWithText : PageContent.Scan, ScannedParts = [] })] };
         var context = new ReadContext(new(), new(), default);
         var file = parts.Contains("lines") ? new Skan.Pdf.PdfFile(data, context) : null;
         var pages = file?.Pages();
