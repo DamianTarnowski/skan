@@ -123,7 +123,7 @@ public class HtmlTests
         { "comment", "<!--", "" }, { "comment 2", "<!-- --!", "" }, { "attribute", "<a href=\"", "" }, { "close b", "</b>", "<b><p><b><p><b>" }, { "li", "<li><p>x", "" }, { "ul", "<ul><li>x", "" },
         { "a", "<a href=http://x.example>x", "" }, { "b in p", "<p><b><div>x</b>", "" }, { "td", "<td colspan=1000 rowspan=60000>x", "<table>" }, { "td narrow", "<tr><td rowspan=60000>x", "<table>" },
         { "script", "<script></scrip", "" }, { "title", "<title></titl", "" }, { "attributes", " a=b", "<p" }, { "br", "x<br><br>", "" }, { "hidden", "x<i hidden>y</i>", "" }, { "p in li", "<p>x", "<ul><li>" },
-        { "class", "<i class='a b c d e'>x</i>", "<style>.a{color:red}.b{color:red}.c{color:red}</style>" }, { "css", "a{display:none", "<style>" }, { "css media", "@media print{", "<style>" }, { "css comment", "/*", "<style>" },
+        { "class", "<i class='a b c d e'>x</i>", "<style>.a{color:red}.b{color:red}.c{color:red}</style>" }, { "many rules", "<p>x", "<style>" + string.Concat(Enumerable.Repeat("p{margin:1 1 1 1}", 20_000)) + "</style>" }, { "css", "a{display:none", "<style>" }, { "css media", "@media print{", "<style>" }, { "css comment", "/*", "<style>" },
         { "deep hidden", "<div>x", "<div hidden>" }, { "caption", "<caption>x", "<table>" }, { "thead", "<thead><tr><th>x", "<table>" }, { "span closers", "<span></x-y>", "" }, { "at", "<a@b", "" }, { "h1", "<h1>1.", "" },
     };
 
