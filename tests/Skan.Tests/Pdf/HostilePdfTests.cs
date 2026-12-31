@@ -193,6 +193,8 @@ public class HostilePdfTests(ITestOutputHelper log)
         ["a tagged table of a hundred thousand cells"] = () => Tagged(1, 100_000, 100, "", i => (20 + i % 100 * 5.6, 830 - i / 100 * 0.8)),
         ["tagged cells over a thousand rows and columns"] = () => Tagged(1, 60_000, 3, "/A<</RowSpan 10000/ColSpan 1000>>", i => (20 + i % 100 * 5.6, 830 - i / 100 * 0.8)),
         ["lines in pieces around small tables"] = () => OnePage(Repeat(5_900, i => $"{20 + i % 10 * 50} {830 - i / 10 * 1.3:0.0} m {70 + i % 10 * 50} {830 - i / 10 * 1.3:0.0} l S ".Replace(',', '.')) + "BT /F1 1 Tf " + Repeat(60_000, i => $"1 0 0 1 {21 + i % 100 * 5:0.0} {829.2 - i / 100 * 1.3:0.0} Tm (a) Tj ".Replace(',', '.')) + "ET"),
+        ["painted cells around small grids"] = () => OnePage("0.9 g " + Repeat(4_900, i => $"{20 + i % 70 * 8} {830 - i / 70 * 11} 7.9 10.5 re f ".Replace(',', '.')) + "0 g " + Repeat(1_400, i => $"{20 + i % 35 * 16} {830 - i / 35 * 19} 14 15 re S ") + "BT /F1 1 Tf " + Repeat(90_000, i => $"1 0 0 1 {21 + i % 300 * 1.8:0.0} {839 - i / 300 * 2.6:0.0} Tm (a) Tj ".Replace(',', '.')) + "ET"),
+        ["headings cut off from two hundred tables"] = () => OnePage(Repeat(400, i => $"20 {835 - i * 2} m 580 {835 - i * 2} l S " + (i % 2 == 0 ? "" : Repeat(8, k => $"{80 + k * 60} {835 - i * 2} m {80 + k * 60} {833 - i * 2} l S "))) + "BT /F1 1 Tf " + Repeat(400 * 27, i => $"1 0 0 1 {25 + i % 27 * 20} {833.6 - i / 27 * 2:0.0} Tm ({(i / 27 % 2 == 0 ? "ab" : "12")}) Tj ".Replace(',', '.')) + "ET"),
         ["a table over two thousand pages"] = () => ManyPages(2_000, p => Repeat(41, i => $"72 {770 - i * 18} m 500 {770 - i * 18} l S ") + Repeat(4, i => $"{72 + i * 142.6:0.0} 50 m {72 + i * 142.6:0.0} 770 l S ".Replace(',', '.')) + Repeat(40, i => At(80, 757 - i * 18, $"cell {p}") + At(222, 757 - i * 18, $"{i}") + At(365, 757 - i * 18, "x"))),
     };
 
@@ -208,7 +210,7 @@ public class HostilePdfTests(ITestOutputHelper log)
             var clock = Stopwatch.StartNew();
             var result = Document.Read(data, options, cancellationToken: TestContext.Current.CancellationToken);
             log.WriteLine($"{clock.Elapsed.TotalSeconds:0.00} s  {result}");
-            Assert.True(clock.Elapsed.TotalSeconds < 60, $"{clock.Elapsed.TotalSeconds:0} s"); // far too much, but the machine may be busy
+            Assert.True(clock.Elapsed < Patience.Seconds(60), $"{clock.Elapsed.TotalSeconds:0} s"); // far too much, but the machine may be busy
         }
         _ = PdfPages.Take(data, [1], cancellationToken: TestContext.Current.CancellationToken);
     }

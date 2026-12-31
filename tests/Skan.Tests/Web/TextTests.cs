@@ -87,7 +87,7 @@ public class TextTests
             var clock = Stopwatch.StartNew();
             var result = Document.Read(bytes, new() { FileName = name });
             TestContext.Current.SendDiagnosticMessage($"{name} {piece.ReplaceLineEndings("^")}: {clock.ElapsedMilliseconds} ms, {result}");
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{piece} took {clock.Elapsed}");
+            Assert.True(clock.Elapsed < Patience.Seconds(30), $"{piece} took {clock.Elapsed}");
         }
     }
 

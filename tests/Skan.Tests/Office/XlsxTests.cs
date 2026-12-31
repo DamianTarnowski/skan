@@ -110,7 +110,7 @@ public class XlsxTests
         for (var i = 1; i <= 10_000; i++) cells.Append("<c t=\"s\"><v>0</v></c>");
         var watch = Stopwatch.StartNew();
         Assert.Equal(ReadRejection.TooLarge, Refused(Xlsx([cells.Append("</row></sheetData>").ToString()], ("xl/sharedStrings.xml", Strings(new string('a', 1_000_000))))).Reason);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+        Assert.True(watch.Elapsed < Patience.Seconds(10));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public class XlsxTests
         var merges = string.Concat(Enumerable.Range(1, 90_000).Select(i => $"<mergeCell ref=\"A1:XFD{1_000_000 + i % 9}\"/>"));
         var watch = Stopwatch.StartNew();
         Assert.Equal(ReadRejection.TooLarge, Refused(Xlsx(["<sheetData>" + cells + "</sheetData><mergeCells>" + merges + "</mergeCells>"])).Reason);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20));
+        Assert.True(watch.Elapsed < Patience.Seconds(20));
     }
 
     [Theory]

@@ -28,7 +28,7 @@ internal static class ToolProcess
             process.StandardInput.Close();
         }
         catch (IOException) { } // it did not want the input
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var limit = new CancellationTokenSource(Patience.Seconds(60));
         await process.WaitForExitAsync(limit.Token);
         return (process.ExitCode, await output, await error);
     }

@@ -158,7 +158,7 @@ public class EmlTests
         var clock = Stopwatch.StartNew();
         var result = Document.Read(bytes, Named);
         TestContext.Current.SendDiagnosticMessage($"{name}: {clock.ElapsedMilliseconds} ms, {result}");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{name} took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{name} took {clock.Elapsed}");
     }
 
     [Fact]

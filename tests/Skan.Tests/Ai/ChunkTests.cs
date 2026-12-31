@@ -293,7 +293,7 @@ public partial class ChunkTests
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 var chunks = Doc(d.Item2).Chunks(new() { MaxTokens = most, MinTokens = 0, Overlap = most / 10 });
-                Assert.True(clock.Elapsed.TotalSeconds < 60, $"{d.Item1}, {most}: {clock.Elapsed}");
+                Assert.True(clock.Elapsed < Patience.Seconds(60), $"{d.Item1}, {most}: {clock.Elapsed}");
                 Assert.True(d.Item1 is "empty" or "lines" || chunks.Count > 0, d.Item1);
             }
         });

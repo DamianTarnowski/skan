@@ -136,7 +136,7 @@ public class HtmlTests
         var clock = Stopwatch.StartNew();
         var result = Document.Read(bytes, new() { FileName = "x.html" });
         TestContext.Current.SendDiagnosticMessage($"{name}: {clock.ElapsedMilliseconds} ms, {result}");
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{name} took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{name} took {clock.Elapsed}");
         Assert.True(result is ReadResult.Done or ReadResult.Rejected { Reason: ReadRejection.TooLarge });
     }
 
