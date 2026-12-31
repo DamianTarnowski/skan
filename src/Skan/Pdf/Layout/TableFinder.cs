@@ -1434,7 +1434,7 @@ internal sealed class TableFinder(ReadContext context)
     {
         if (!placed.Exists(p => p.Piece.Words.Exists(w => w.Text.Any(char.IsLetter)))) return true;
         // The index of a book: in every column most of the entries end with the numbers of their pages.
-        if (rows.Count >= 6 && Enumerable.Range(0, lanes.Count).All(c => placed.Where(p => p.First == c && p.Last == c).ToList() is { Count: >= 4 } own && own.Count(p => IsEntry(p.Piece.Words)) * 2 > own.Count)) return true;
+        if (rows.Count >= 6 && Enumerable.Range(0, lanes.Count).All(c => placed.Where(p => p.First == c && p.Last == c).ToList() is { Count: >= 4 } own && own.Count(p => IsEntry(p.Piece.Words) || IsReference(p.Piece.Words)) * 2 > own.Count)) return true;
         // One whose entries name sections: "Air changes 10.6", "See also Ventilation".
         if (rows.Count >= 6 && placed.Count(p => p.Piece.Words is [{ Text: "See" or "see" }, _, ..]) is >= 2 and var see && placed.Count(p => IsReference(p.Piece.Words)) + see is var all && all * 3 > placed.Count) return true;
         // The marks of a list, or the dots of a table of contents.

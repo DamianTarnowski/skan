@@ -129,6 +129,79 @@ public class OpenTableTests
     }
 
     [Fact]
+    public void A_table_printed_up_the_page_beside_level_text_leaves_the_text_whole()
+    {
+        string Up(double along, double across, string text) => FormattableString.Invariant($"BT /F1 9 Tf 0 1 -1 0 {390 + across} {330 + along} Tm ({text}) Tj ET ");
+        string[][] rows = [["Place", "January", "March"], .. Enumerable.Range(1, 9).Select(i => new[] { $"Station {i}", $"{i}.5", $"{i * 3}.1" })];
+        string[] text = [.. Enumerable.Range(0, 40).Select(i => $"and line {i} of a long paragraph goes on beside the table")];
+        var document = Strict.Read(OnePage(Lines(60, 760, 12, text) + string.Concat(rows.SelectMany((r, i) => r.Select((c, k) => Up(new[] { 0, 110, 200 }[k], 14 * i, c))))));
+        Assert.Equal(rows.SelectMany(r => r), Texts(Assert.Single(document.Blocks.OfType<Table>())));
+        Assert.Equal(string.Join(' ', text), Assert.Single(document.Blocks.OfType<TextBlock>()).Text);
+    }
+
+    [Theory]
+    [InlineData("three")]
+    [InlineData("box")]
+    [InlineData("groups")]
+    public void Rows_in_lower_case_and_of_yes_and_no_stay_rows(string style)
+    {
+        string[] things = ["window green", "lamp", "old ladder", "bottle", "wooden table", "market", "river", "narrow bridge"];
+        string[][] rows = [["Feature", "Basic", "Plus", "Full"], .. Enumerable.Range(0, 24).Select(i => new[] { things[i * 5 % 8], i % 3 == 0 ? "yes" : "no", i % 2 == 0 ? "yes" : "no", i % 5 == 0 ? "no" : "yes" })];
+        var content = string.Concat(rows.SelectMany((r, i) => r.Select((c, k) => At(new[] { 76, 260, 330, 400 }[k], 690 - 12 * i, c)))) + Line(702) + Line(686) + Line(398);
+        if (style == "box") content += "0.6 w 72 702 m 72 398 l S 460 702 m 460 398 l S ";
+        if (style == "groups") content += Line(626) + Line(566) + Line(506) + Line(446);
+        var table = Assert.Single(Strict.Read(OnePage(content)).Blocks.OfType<Table>());
+        Assert.Equal((25, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal(rows.SelectMany(r => r), Texts(table));
+    }
+
+    [Fact]
+    public void Two_tables_with_only_white_between_them_are_two()
+    {
+        string[] names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+        string One(double top, string title) => string.Concat(new string[][] { [title, "Pieces", "Price", "Sum"] }.Concat(names.Select((n, i) => new[] { n, $"{i + 1}", $"{i * 7 + 2}.50", $"{i * 17 + 5}.00" }))
+            .SelectMany((r, i) => r.Select((c, k) => At(new[] { 76, 200, 300, 400 }[k], top - 14 * i, c))));
+        var document = Strict.Read(OnePage(One(720, "Fruit") + One(590, "Vegetable")));
+        Assert.Equal([7, 7], document.Blocks.OfType<Table>().Select(t => t.RowCount));
+    }
+
+    [Fact]
+    public void Places_to_fill_in_are_not_lost()
+    {
+        string Field(double x, double top, string name) => At(x, top, name) + At(x, top - 14, new string('.', 60));
+        var document = Strict.Read(OnePage(At(72, 780, "Application form", 16) + string.Concat(Enumerable.Range(0, 8).Select(i => Field(72, 740 - 40 * i, $"{i + 1}. {Names[i % 7]} of the person") + Field(320, 740 - 40 * i, $"{Names[(i + 3) % 7]} of the place")))));
+        Assert.Equal(16 * 60 + 8, document.ToText().Count(c => c == '.'));
+    }
+
+    [Fact]
+    public void A_grid_with_places_to_fill_in_is_still_a_grid()
+    {
+        var content = string.Concat(Enumerable.Range(0, 6).Select(i => At(76, 688 - 20 * i, $"The {Names[i]} name") + At(216, 688 - 20 * i, new string('.', 60)))) + string.Concat(Enumerable.Range(0, 7).Select(i => Line(702 - 20 * i, 72, 400)))
+            + "0.6 w 72 702 m 72 582 l S 210 702 m 210 582 l S 400 702 m 400 582 l S ";
+        var table = Assert.Single(Strict.Read(OnePage(content)).Blocks.OfType<Table>());
+        Assert.Equal((6, 2), (table.RowCount, table.ColumnCount));
+        Assert.All(table.Cells.Where(c => c.Column == 1), c => Assert.Equal(new string('.', 60), c.Text));
+    }
+
+    [Fact]
+    public void An_index_that_names_sections_is_no_table()
+    {
+        string[] left = ["Access control 2.8", "Access for fire service 15.1", "Accessibility 0.8", "Access rooms 1.4", "Air changes 10.6", "Alarms 1.29", "Appliances 9.27", "Atria 2.7", "Balconies 2.21", "Bars 4.7", "Basements 2.6"];
+        string[] right = ["Ceilings 6.3", "Chimneys 9.30", "Cinemas 5.6", "Compartments 8.11", "Corridors 2.23", "Dead ends 2.28", "Doors 5.6", "Ducts 9.2", "Escape lighting 5.25", "Exits 5.28", "Facades 12.6"];
+        var document = Strict.Read(OnePage(string.Concat(left.Select((l, i) => At(72, 700 - 13 * i, l) + At(300, 700 - 13 * i, right[i])))));
+        Assert.Empty(document.Blocks.OfType<Table>());
+    }
+
+    [Fact]
+    public void Small_print_is_written_once()
+    {
+        string[] names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
+        var content = string.Concat(new[] { new[] { "Name", "Value", "Town" } }.Concat(names.Select((n, i) => new[] { n, $"{i + 1}3.5", names[^(i + 1)] })).SelectMany((r, i) => r.Select((c, k) => At(new[] { 76, 190, 300 }[k], 697.7 - 2.88 * i, c, 2.4)))) + Line(700) + Line(697.12) + Line(679.84);
+        var words = Strict.Read(OnePage(content)).ToText().Split([' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(["1 Name", "1 Town", "1 Value", "2 Alpha", "2 Zeta"], words.CountBy(w => w).Where(w => w.Key is "Name" or "Value" or "Town" or "Alpha" or "Zeta").Select(w => $"{w.Value} {w.Key}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void Tables_under_each_other_stay_apart()
     {
         string One(double top, string name) => Line(top) + At(76, top - 12, "No.") + At(120, top - 12, "Search") + At(420, top - 12, "Results") + Line(top - 18)

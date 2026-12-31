@@ -34,6 +34,11 @@ public class HiddenPdfTests
         ["in a layer that is off because all are"] = (HiddenReason.Marked, () => Layer("/D<</BaseState/OFF>>", "/L")),
         ["in a group of layers that are off"] = (HiddenReason.Marked, () => Layer("/D<</OFF[@]>>", "/M")),
         ["as what a drawing is said to mean"] = (HiddenReason.NotDrawn, () => OnePage(Around + "/Span<</ActualText(secret words that nobody has drawn on this page)>> BDC " + At(72, 500, ".") + "EMC")),
+        ["under a round box with a tiny opening far from them"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g {Round(50, 480, 420, 45)} h {Hole(460, 482, 1, 1)} f")),
+        ["under a box with a tiny opening far from them"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g 50 480 420 45 re {Hole(460, 482, 1, 1)} f")),
+        ["under a white box with a thin slanted opening"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + "1 g 50 480 420 45 re 55 485 m 55 485.4 l 460 520.4 l 460 520 l h f 0 g")),
+        ["under a box whose opening is painted again"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g 50 480 420 45 re {Hole(60, 485, 200, 35)} {Hole(62, 487, 196, 31)} f")),
+        ["under the thick side of a round frame"] = (HiddenReason.Covered, () => OnePage(Around + At(72, 500, "secret words") + $"0 g {Round(50, 480, 420, 45)} h {Hole(200, 485, 200, 35)} f")),
     };
 
     private static byte[] Layer(string settings, string name, string text = "secret words") => With(b =>
@@ -48,6 +53,9 @@ public class HiddenPdfTests
     private static string Round(int x, int y, int width, int height) =>
         $"{x + 1} {y} m {x + width - 1} {y} l {x + width} {y} {x + width} {y} {x + width} {y + 1} c {x + width} {y + height} l {x} {y + height} l {x} {y + 1} l {x} {y} {x} {y} {x + 1} {y} c";
 
+    /// <summary>A figure that runs the other way round than the box around it, so that it leaves it open.</summary>
+    private static string Hole(int x, int y, int width, int height) => $"{x} {y} m {x} {y + height} l {x + width} {y + height} l {x + width} {y} l h";
+
     private static readonly Dictionary<string, Func<byte[]>> Honest = new()
     {
         ["white letters with a black outline"] = () => OnePage(Around + "q 2 Tr 1 g 0 G 0.4 w " + At(72, 500, "plain words", 30) + "Q"),
@@ -61,6 +69,8 @@ public class HiddenPdfTests
         ["as a window through which a picture shows"] = () => OnePage(Around + "q 7 Tr " + At(72, 500, "plain words") + "1 0 0 rg 60 490 200 25 re f Q"),
         ["in a frame painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 50 480 220 45 re 50.5 519.5 219 -39 re f"),
         ["in a frame with round corners painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g {Round(50, 480, 220, 45)} h 50.5 480.5 m 50.5 524.5 l 269.5 524.5 l 269.5 480.5 l h f"),
+        ["in the second window of a round frame painted after them"] = () => OnePage(Around + At(72, 500, "plain words") + $"0 g {Round(50, 480, 420, 45)} h {Hole(300, 485, 100, 35)} {Hole(60, 485, 200, 35)} f"),
+        ["in white on a dark round panel that has an opening elsewhere"] = () => OnePage(Around + $"0 0 0.4 rg {Round(50, 480, 420, 45)} h {Hole(400, 485, 20, 20)} f 1 g " + At(72, 500, "plain words") + "0 g"),
         ["with a line through them"] = () => OnePage(Around + At(72, 500, "plain words") + "0 g 70 503 60 0.7 re f"),
         ["in a layer that is on"] = () => Layer("/D<</ON[@]>>", "/L", "plain words"),
     };
