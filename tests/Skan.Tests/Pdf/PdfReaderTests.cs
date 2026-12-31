@@ -335,6 +335,24 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void White_between_the_lines_under_the_cells_parts_the_columns()
+    {
+        // A cell with no line under it goes on in the next row.
+        static string Line(double y, params (double From, double To)[] pieces) => string.Concat(pieces.Select(p => $"{p.From} {y} m {p.To} {y} l S "));
+        (double, double) a = (72, 150), b = (160, 320), c = (330, 420), d = (430, 520);
+        var document = Strict.Read(OnePage(Line(720, (330, 520)) + Line(700, a, b, c, d) + Line(680, a, b, c, d) + Line(660, c, d) + Line(640, a, b, c, d) + Line(620, c, d) + Line(600, a, b, c, d)
+            + At(330, 726, "Longest way out when it leads") + At(72, 706, "Group") + At(160, 706, "Use of the house") + At(330, 706, "one way") + At(430, 706, "two ways")
+            + At(72, 686, "2") + At(160, 686, "Homes") + At(330, 686, "9 m") + At(430, 686, "18 m")
+            + At(72, 666, "6") + At(160, 666, "Workshops") + At(330, 666, "25 m") + At(430, 666, "45 m") + At(330, 646, "12 m") + At(430, 646, "25 m")
+            + At(72, 626, "7") + At(160, 626, "Stores") + At(330, 626, "18 m") + At(430, 626, "35 m") + At(330, 606, "9 m") + At(430, 606, "18 m")));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((7, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal(2, table[0, 2]!.ColumnSpan);
+        Assert.Equal(("Workshops", 2), (table[3, 1]!.Text, table[3, 1]!.RowSpan));
+        Assert.Equal(["one way", "9 m", "25 m", "12 m", "18 m", "9 m"], Enumerable.Range(1, 6).Select(r => table[r, 2]!.Text));
+    }
+
+    [Fact]
     public void A_chart_is_no_table()
     {
         // Lines for the eye, an axis with numbers in even steps, and names beside the points.
