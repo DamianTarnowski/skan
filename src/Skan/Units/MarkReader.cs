@@ -1,0 +1,387 @@
+using System.Globalization;
+
+namespace Skan.Units;
+
+/// <summary>Reads what the blocks of a document start with. Looks only at the first characters of each, except for counting quotation marks.</summary>
+internal sealed class MarkReader(Tongue tongue)
+{
+    private const int Looked = 400, MostMarks = 5, MostParts = 8;
+    private static readonly System.Buffers.SearchValues<char> Opening = System.Buffers.SearchValues.Create("„“«”»");
+
+    // The start of the text without the numbers of footnotes and without doubled spaces; for each character its place in the block and whether it is raised.
+    private readonly char[] _text = new char[Looked + 1];
+    private readonly int[] _from = new int[Looked + 1];
+    private readonly bool[] _raised = new bool[Looked + 1];
+    private int _length;
+
+    public Lead Read(int index, Block block)
+    {
+        var lead = new Lead { Block = index, Left = block.Bounds?.Left, Page = block.Page, IsHeading = block is Heading };
+        if (block is not TextBlock text) return lead;
+        var item = block as ListItem;
+        lead.IsText = true;
+        lead.IsItem = item is not null;
+        lead.IsBullet = item is { Marker: null };
+        lead.Length = text.Text.Length;
+        lead.IsBold = text.Spans is [{ Start: 0 } span, ..] && span.Length >= text.Text.Length && span.Style.HasFlag(TextStyle.Bold);
+        Take(item?.Marker, text);
+        var marks = new List<Mark>();
+        var at = 0;
+        while (marks.Count < MostMarks && One(ref at, marks, item?.Marker is not null) is { } mark) marks.Add(mark);
+        if (marks.Count > 0) lead.Marks = [.. marks];
+        while (at < _length && _text[at] == ' ') at++;
+        if (_length < Looked) lead.Rest = Clean(at);
+        if (at < _length)
+        {
+            lead.StartsLower = char.IsLower(_text[at]);
+            lead.StartsWithDash = IsDash(_text[at]) && at + 1 < _length && _text[at + 1] == ' ';
+        }
+        Ends(lead, text.Text);
+        lead.StartsQuote = lead.Open > 0 && text.Text.AsSpan().TrimStart() is ['„' or '“' or '«', ..];
+        return lead;
+    }
+
+    private string Clean(int from)
+    {
+        var to = from;
+        Span<char> kept = stackalloc char[Looked];
+        for (var i = from; i < _length; i++)
+            if (!_raised[i] || i > from && char.IsAsciiDigit(_text[i - 1])) kept[to++ - from] = _text[i];
+        return new string(kept[..(to - from)]).Trim();
+    }
+
+    // ---- The start of a block
+
+    private void Take(string? marker, TextBlock block)
+    {
+        _length = 0;
+        if (marker is not null)
+        {
+            foreach (var c in marker.AsSpan(0, Math.Min(marker.Length, 60))) Put(c, 0, false);
+            Put(' ', 0, false);
+        }
+        var text = block.Text;
+        var spans = block.Spans;
+        var next = 0;
+        for (var i = 0; i < text.Length && _length < Looked; i++)
+        {
+            while (next < spans.Count && spans[next].Start + spans[next].Length <= i) next++;
+            if (!(next < spans.Count && spans[next].Start <= i && spans[next].Style.HasFlag(TextStyle.Superscript)) && !IsRaised(text[i]))
+            {
+                Put(text[i], i, false);
+                continue;
+            }
+            // A raised run: a part of the number, as in 109², or the number of a footnote.
+            var end = i;
+            var note = false;
+            for (var span = next; end < text.Length && end - i < 40; end++)
+            {
+                while (span < spans.Count && spans[span].Start + spans[span].Length <= end) span++;
+                if (!(span < spans.Count && spans[span].Start <= end && spans[span].Style.HasFlag(TextStyle.Superscript)) && !IsRaised(text[end])) break;
+                note |= !char.IsLetterOrDigit(Lowered(text[end]));
+            }
+            if (!note && _length > 0 && char.IsAsciiDigit(_text[_length - 1]))
+                for (var k = i; k < end; k++) Put(Lowered(text[k]), k, true);
+            i = end - 1;
+        }
+
+        void Put(char c, int from, bool raised)
+        {
+            if (char.IsWhiteSpace(c) || c is '\u200B' or '\u00AD') c = ' ';
+            if (_length >= Looked || c == ' ' && (_length == 0 || _text[_length - 1] == ' ')) return;
+            (_text[_length], _from[_length], _raised[_length]) = (c, from, raised);
+            _length++;
+        }
+    }
+
+    private static bool IsRaised(char c) => c is '²' or '³' or '¹' or '⁰' or >= '⁴' and <= '⁹' or '⁾';
+
+    private static char Lowered(char c) => c switch { '¹' => '1', '²' => '2', '³' => '3', '⁰' => '0', >= '⁴' and <= '⁹' => (char)(c - '⁴' + '4'), '⁾' => ')', _ => c };
+
+    private static bool IsDash(char c) => c is '-' or '–' or '—' or '−';
+
+    private char At(int i) => i < _length ? _text[i] : '\0';
+
+    private Mark? One(ref int at, List<Mark> before, bool hasMarker)
+    {
+        var from = at;
+        while (At(from) == ' ') from++;
+        var quoted = false;
+        // „Art. 5 …, or with straight quotation marks, which open only when a unit follows them.
+        if (At(from) is '„' or '“' or '«' or '"' or '”' && !(before.Count > 0 && before[^1].Quoted)) (quoted, from) = (true, from + 1);
+        else if (At(from) == ',' && At(from + 1) == ',') (quoted, from) = (true, from + 2);
+        while (At(from) == ' ') from++;
+        if (from >= _length) return null;
+        var end = from;
+        // "Art. 531. § 1. …" is the only place where a word follows a mark.
+        var mark = before.Count == 0 || before is [{ Word: ProvisionKind.Article }] && _text[from] == '§' ? Word(ref end) : null;
+        if (mark is null)
+        {
+            end = from;
+            mark = Bare(ref end, before, hasMarker);
+        }
+        if (mark is not { } found) return null;
+        at = end;
+        return found with { Start = _from[from], Quoted = quoted };
+    }
+
+    private Mark? Word(ref int at)
+    {
+        var from = at;
+        while (at < _length && at - from < 14 && (char.IsLetter(_text[at]) || _text[at] == '§' && at == from)) if (_text[at++] == '§') break;
+        if (at == from || !(char.IsUpper(_text[from]) || _text[from] == '§')) return null;
+        Span<char> upper = stackalloc char[14];
+        var length = _text.AsSpan(from, at - from).ToUpperInvariant(upper);
+        if (!UnitWords.Starts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(upper[..length], out var known)) return null;
+        var (kind, label) = known;
+        // "Teil" and "Titel" are common words of other meaning; so is "Part" and "Title", but then no number follows.
+        if (kind == ProvisionKind.Article && At(at) == '.') at++;
+        while (At(at) == ' ') at++;
+        if (Same("nr", at) || Same("no", at)) { at += 2; if (At(at) == '.') at++; while (At(at) == ' ') at++; }
+        var number = at;
+        // In Polish and German "§ 1.1." is the first paragraph of § 1; elsewhere 1.1 is one number.
+        var mark = Number(ref at, dotted: kind is ProvisionKind.Section or ProvisionKind.Clause or ProvisionKind.Article && tongue == Tongue.English, any: true);
+        if (mark is null)
+        {
+            at = number;
+            // An act has often a single annex, without a number: "Załącznik do ustawy z dnia…".
+            if (kind != ProvisionKind.Annex || !(at >= _length || Same("do ", at) || Same("to ", at) || Same("zu", at) || At(at) is '(' or ':')) return null;
+            return new Mark(Digits.None, Around.None, "", new(0)) { Word = kind, Label = label };
+        }
+        var dot = At(at) is '.' or ':';
+        if (dot) at++;
+        if (At(at) is not ('\0' or ' ' or '–' or '—' or '-')) 
+        {
+            // "Art. 5.2)": the number of a footnote that nobody raised.
+            var note = at;
+            while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
+            if (dot && note > at && At(note) == ')') at = note + 1;
+            else if (!(dot && char.IsAsciiDigit(At(at)) && kind is ProvisionKind.Section or ProvisionKind.Article)) return null;
+        }
+        var next = at;
+        while (At(next) == ' ') next++;
+        var c = At(next);
+        // What follows tells a start from a sentence that begins with "§ 5 ust. 1 stosuje się…" or "Section 4.2 applies to…".
+        if (kind == ProvisionKind.Annex ? char.IsLower(c) && !Same("do ", next) && !Same("to ", next) && !Same("zu", next) : c is ',' or ';' or ')' || char.IsLower(c) && !(dot && kind is >= ProvisionKind.Article && _length - next > 30 && !Same("ust", next) && !Same("pkt", next) && !Same("abs", next)))
+            return null;
+        return mark.Value with { Word = kind, Label = label };
+    }
+
+    private bool Same(string word, int at)
+    {
+        for (var i = 0; i < word.Length; i++)
+            if (char.ToLowerInvariant(At(at + i)) != word[i]) return false;
+        return word.Length != 2 || !char.IsLetter(At(at + 2));
+    }
+
+    /// <summary>A number after a word, or before a dot or a bracket.</summary>
+    private Mark? Number(ref int at, bool dotted, bool any)
+    {
+        var from = at;
+        if (char.IsAsciiDigit(At(at)))
+        {
+            var main = 0;
+            while (char.IsAsciiDigit(At(at)) && !_raised[at])
+            {
+                if (at - from >= 6) return null;
+                main = main * 10 + (_text[at++] - '0');
+            }
+            var before = "";
+            var parts = 1;
+            while (dotted && At(at) == '.' && char.IsAsciiDigit(At(at + 1)) && parts < MostParts)
+            {
+                before = new(_text, from, at - from);
+                if (++at < _length && _text[at] == '0' && char.IsAsciiDigit(At(at + 1))) return null; // a date
+                main = 0;
+                var start = at;
+                while (char.IsAsciiDigit(At(at)) && !_raised[at])
+                {
+                    if (at - start >= 6) return null;
+                    main = main * 10 + (_text[at++] - '0');
+                }
+                parts++;
+            }
+            if (dotted && At(at) == '.' && char.IsAsciiDigit(At(at + 1))) return null; // more levels than anything has
+            var raised = 0;
+            var high = at;
+            while (at < _length && _raised[at] && char.IsAsciiDigit(_text[at]) && at - high < 4) raised = raised * 10 + (_text[at++] - '0');
+            var letters = at;
+            while (at < _length && at - letters < 4 && char.IsAsciiLetterLower(_text[at])) at++;
+            if (at - letters > 3 || char.IsLetterOrDigit(At(at))) return null;
+            var suffix = new string(_text, letters, at - letters);
+            var number = high == letters ? new string(_text, from, at - from) : string.Concat(_text.AsSpan(from, high - from), Up(_text.AsSpan(high, letters - high)), suffix);
+            return new(parts > 1 ? Digits.Dotted : Digits.Number, Around.None, number, new(main, raised, suffix, before));
+        }
+        if (!any) return null;
+        while (char.IsLetter(At(at)) && at - from < 14) at++;
+        if (at == from || char.IsLetterOrDigit(At(at))) return null;
+        var word = _text.AsSpan(from, at - from);
+        if (UpperRoman(word) is { } roman) return new(Digits.UpperRoman, Around.None, new(word), new(roman.Value, 0, roman.Letters)) { Roman = roman.Value };
+        if (word.Length == 1 && char.IsAsciiLetterUpper(word[0])) return new(Digits.UpperLetter, Around.None, new(word), new(word[0] - 'A' + 1));
+        var upper = new string(word).ToUpperInvariant();
+        if (UnitWords.Ordinals.TryGetValue(upper, out var ordinal)) return new(Digits.Number, Around.None, ordinal.ToString(CultureInfo.InvariantCulture), new(ordinal));
+        return UnitWords.Names.Contains(upper) ? new(Digits.Number, Around.None, upper.ToLowerInvariant(), new(0, 0, upper)) : null;
+    }
+
+    private static string Up(ReadOnlySpan<char> digits)
+    {
+        Span<char> to = stackalloc char[digits.Length];
+        for (var i = 0; i < digits.Length; i++) to[i] = "⁰¹²³⁴⁵⁶⁷⁸⁹"[digits[i] - '0'];
+        return new(to);
+    }
+
+    /// <summary>XII, or IVa.</summary>
+    private static (int Value, string Letters)? UpperRoman(ReadOnlySpan<char> word)
+    {
+        var end = word.IndexOfAnyExcept("IVXLC");
+        if (end < 0) end = word.Length;
+        if (end == 0 || end > 9 || word.Length - end > 2 || end < word.Length && word[end..].ContainsAnyExceptInRange('a', 'z')) return null;
+        return Roman(word[..end]) is > 0 and var value ? (value, new(word[end..])) : null;
+    }
+
+    /// <summary>What a Roman number is worth; 0 when it is none.</summary>
+    public static int Roman(ReadOnlySpan<char> word)
+    {
+        if (word.Length is 0 or > 9) return 0;
+        var value = 0;
+        var last = 1000;
+        foreach (var c in word)
+        {
+            var one = char.ToUpperInvariant(c) switch { 'I' => 1, 'V' => 5, 'X' => 10, 'L' => 50, 'C' => 100, _ => 0 };
+            if (one == 0) return 0;
+            value += one > last ? one - 2 * last : one;
+            last = one;
+        }
+        // Written back, it has to be the same: IIX and VV are no numbers.
+        Span<char> back = stackalloc char[24];
+        var length = 0;
+        var rest = value;
+        foreach (var (worth, sign) in ((int, string)[])[(100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")])
+            for (; rest >= worth && length < 20; rest -= worth) foreach (var c in sign) back[length++] = c;
+        return word.Equals(back[..length], StringComparison.OrdinalIgnoreCase) ? value : 0;
+    }
+
+    private Mark? Bare(ref int at, List<Mark> before, bool hasMarker)
+    {
+        var from = at;
+        var c = At(at);
+        if (IsDash(c))
+        {
+            if (before.Count > 0) return null;
+            at++;
+            if (At(at) != ' ') return null;
+            var twice = IsDash(At(at + 1)) && At(at + 2) == ' ';
+            if (twice) at += 2;
+            return new(Digits.Dash, twice ? Around.Brackets : Around.None, "", new(0));
+        }
+        var open = c == '(';
+        if (open) at++;
+        if (Number(ref at, dotted: !open, any: false) is { } number)
+        {
+            var next = At(at);
+            if (open)
+            {
+                if (next != ')' || number.Digits == Digits.Dotted) return null;
+                at++;
+                return Free(at) ? number with { Around = Around.Brackets } : null;
+            }
+            var around = Around.None;
+            if (next == '.') { at++; around = Around.Dot; next = At(at); if (next == ')') at++; }
+            else if (next == ')') { at++; around = Around.Bracket; }
+            // The number of a footnote that touches the mark: "1a.2)", "14)4)".
+            var note = at;
+            while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
+            if (around != Around.None && note > at && At(note) == ')') at = note + 1;
+            if (!Free(at)) return null;
+            if (around == Around.None)
+            {
+                // "2.5 million" is no clause, "2.5 Payment" may be; a number alone is one only in front of a title.
+                var text = at;
+                while (At(text) == ' ') text++;
+                if (char.IsLower(At(text)) || text >= _length && !hasMarker || number.Digits != Digits.Dotted && before.Count > 0) return null;
+            }
+            return number with { Around = number.Digits == Digits.Dotted ? Around.None : around };
+        }
+        at = open ? from + 1 : from;
+        var start = at;
+        while (at - start < 6 && char.IsAsciiLetter(At(at))) at++;
+        var word = _text.AsSpan(start, at - start);
+        if (word.IsEmpty || at < _length && _raised[at]) return null;
+        var closing = At(at) == ')' ? open ? Around.Brackets : Around.Bracket : !open && At(at) == '.' && hasMarker | char.IsAsciiLetterLower(word[0]) && At(at + 1) == ' ' ? Around.Dot : Around.None;
+        if (closing == Around.None) return null;
+        at++;
+        if (closing != Around.Dot)
+        {
+            var note = at;
+            while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
+            if (note > at && At(note) == ')') at = note + 1;
+        }
+        if (!Free(at)) return null;
+        var isLower = !word.ContainsAnyExceptInRange('a', 'z');
+        if (!isLower && word.ContainsAnyExceptInRange('A', 'Z')) return null;
+        var roman = Roman(word);
+        var first = char.ToLowerInvariant(word[0]) - 'a' + 1;
+        var text2 = new string(word);
+        if (word.Length == 1) return new(isLower ? Digits.Letter : Digits.UpperLetter, closing, text2, new(first)) { Roman = roman };
+        if (word.Length == 2 && roman == 0 && isLower && closing != Around.Dot) return new(tongue == Tongue.Polish ? Digits.Letter : Digits.Double, closing, text2, new(first, 0, text2[1..]));
+        return roman > 0 && (word.Length > 1) ? new(isLower ? Digits.Roman : Digits.UpperRoman, closing, text2, new(roman)) { Roman = roman } : null;
+    }
+
+    private bool Free(int at) => At(at) is '\0' or ' ' or '„' or '“' or '"' or '[' or '–' or '(';
+
+    // ---- The end of a block
+
+    private void Ends(Lead lead, string text)
+    {
+        var end = text.Length;
+        // Numbers of footnotes after the last sign: "…uchylony)6)".
+        while (end > 0 && char.IsWhiteSpace(text[end - 1])) end--;
+        var quote = end;
+        while (quote > 0 && text[quote - 1] is '.' or ',' or ';' or ')' or ' ' or >= '0' and <= '9' && end - quote < 8) quote--;
+        var last = quote > 0 ? text[quote - 1] : '\0';
+        lead.EndsQuote = last is '”' or '»' or '"' || last == '“' && (tongue == Tongue.German || text.AsSpan(0, quote - 1).Contains('„')) || last == '\'' && quote > 1 && text[quote - 2] == '\'';
+        lead.EndsStraight = last == '"';
+        if (end > 0)
+        {
+            var c = text[end - 1];
+            lead.EndsWithColon = c == ':';
+            lead.EndsWithComma = c is ',' or ';' || Ending(text.AsSpan(0, end));
+            lead.EndsSentence = c is '.' or '!' or '?' || lead.EndsQuote;
+        }
+        var open = 0;
+        var polish = tongue != Tongue.English;
+        for (var rest = text.AsSpan(); rest.IndexOfAny(Opening) is >= 0 and var i; rest = rest[(i + 1)..])
+            open += rest[i] switch { '„' or '«' => 1, '“' => tongue == Tongue.English ? 1 : -1, '»' => -1, _ => polish && i == 0 && rest.Length == text.Length ? 1 : -1 };
+        lead.Open = open;
+        lead.IsContents = IsContents(text.AsSpan(0, end));
+        lead.IsSignature = end is > 0 and < 160 && IsSignature(text.AsSpan(0, end));
+    }
+
+    /// <summary>Whether the last word joins what follows: "…, or".</summary>
+    private static bool Ending(ReadOnlySpan<char> text)
+    {
+        var at = text.LastIndexOf(' ');
+        return at > 0 && text[(at + 1)..] is "i" or "oraz" or "lub" or "albo" or "a" or "and" or "or" or "und" or "oder";
+    }
+
+    /// <summary>"3. Payment ....... 12"</summary>
+    private static bool IsContents(ReadOnlySpan<char> text)
+    {
+        var at = text.Length;
+        while (at > 0 && char.IsAsciiDigit(text[at - 1])) at--;
+        if (at == text.Length || text.Length - at > 4) return false;
+        var dots = 0;
+        for (; at > 0 && (text[at - 1] is '.' or '…' or ' ' or '_' or '·'); at--) dots += text[at - 1] switch { '…' => 3, ' ' => 0, _ => 1 };
+        return dots >= 4;
+    }
+
+    /// <summary>"Minister Infrastruktury: A. Adamczyk", or a line of dots to sign on.</summary>
+    private static bool IsSignature(ReadOnlySpan<char> text)
+    {
+        if (text.StartsWith(".....") || text.StartsWith("……") || text.StartsWith("_____")) return true;
+        var colon = text.LastIndexOf(':');
+        if (colon < 5 || !char.IsUpper(text[0])) return false;
+        var name = text[(colon + 1)..].Trim();
+        return name.Length is >= 4 and < 60 && char.IsUpper(name[0]) && name[1] == '.' && name[^1] != '.' && !name.ContainsAny("0123456789;,");
+    }
+}

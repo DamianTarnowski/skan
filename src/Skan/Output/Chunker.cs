@@ -621,14 +621,20 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         }
         var lines = new List<PageArea>();
         finder.Find(lines, first.Block, null, text, first.From, last.To);
+        Join(to, lines);
+        return lines.Count > 0 ? (null, null) : (block.Page, block.Page);
+    }
+
+    /// <summary>Adds lines as one area for as long as they stand under each other.</summary>
+    internal static void Join(List<PageArea> to, List<PageArea> lines)
+    {
         foreach (var line in lines)
             if (to.Count > 0 && lines[0] != line && to[^1].Page == line.Page && line.Bounds.Top >= to[^1].Bounds.Top && line.Bounds.Left < to[^1].Bounds.Right && line.Bounds.Right > to[^1].Bounds.Left)
                 to[^1] = to[^1] with { Bounds = to[^1].Bounds.Union(line.Bounds) };
             else to.Add(line);
-        return lines.Count > 0 ? (null, null) : (block.Page, block.Page);
     }
 
-    private static (int? Page, int? LastPage) AreasOfCells(List<PageArea> to, Table table, int from, int end)
+    internal static (int? Page, int? LastPage) AreasOfCells(List<PageArea> to, Table table, int from, int end)
     {
         var known = to.Count;
         int? page = null, last = null;

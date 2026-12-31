@@ -1,0 +1,461 @@
+namespace Skan.Units;
+
+/// <summary>
+/// Puts what the blocks start with together into a tree. A number starts a unit only where it can: after the one before it, or as the first in a unit that is open. So a reference in a sentence, a
+/// year or a stray list does not break the tree. Goes through the blocks once, with a stack of open units that has a fixed depth.
+/// </summary>
+internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue tongue, bool byNumbers)
+{
+    public const int MostDepth = 16;
+    private const int MostMissing = 4, LongestTitle = 220;
+
+    private readonly Provision _root = new(tree, ProvisionKind.Annex, "");
+    private readonly List<Provision> _open = [];
+    private Lead? _last; // the last one with text or a table in it
+    private (int Block, int End) _end;
+    private Provision? _untitled;
+    private Order? _lastArticle, _lastSection;
+
+    // The quotation that is open: how deep the stack was before it, the first letter of what it has, and how many quotation marks are open.
+    private int _quote;
+    private int _marks;
+    private bool _isLoose;
+    private Provision? _quoteFirst;
+    private (Order? Article, Order? Section) _outside;
+
+    private bool _isAnnouncement, _wasAnnouncement, _sectionsHoldArticles;
+    private int[] _mains = [];
+    private int _nextMain, _nextAnnex, _lastMainInScope;
+    private int[] _annexes = [];
+
+    /// <summary>How many articles, sections or clauses of the document itself there are, and how many of them come right after the one before.</summary>
+    public int Mains { get; private set; }
+    public int InOrder { get; private set; }
+
+    public List<Provision> Build()
+    {
+        Look();
+        _open.Add(_root);
+        for (var i = 0; i < leads.Count; i++) Take(i);
+        PopTo(1);
+        return _root.Inside;
+    }
+
+    // ---- What has to be known before
+
+    private void Look()
+    {
+        Contents();
+        _mains = [.. Enumerable.Range(0, leads.Count).Where(i => leads[i].Marks is [{ IsMain: true, Quoted: false }, ..])];
+        // A title "Załącznik nr 1 – Cennik" right before "Załącznik nr 2 – …" is a line of a list, not an annex.
+        var annexes = new List<int>();
+        for (var i = 0; i < leads.Count; i++)
+        {
+            if (!IsAnnex(i)) continue;
+            var end = i;
+            while (end + 1 < leads.Count && IsAnnex(end + 1)) end++;
+            if (end == i && i + 1 < leads.Count) annexes.Add(i);
+            else if (end - i == 1 && leads[i].Marks[0].Order == leads[end].Marks[0].Order) annexes.Add(i);
+            else if (end + 1 < leads.Count && annexes.Count == 0 && leads[i].Marks[0].Digits == Digits.None) annexes.Add(end); // "Załączniki do …" before the first one
+            i = end;
+        }
+        _annexes = [.. annexes];
+        _lastMainInScope = LastMain(0);
+        // In acts of the European Union a section holds articles, in most contracts an article holds sections.
+        var (articles, sections) = (0, 0);
+        foreach (var i in _mains)
+        {
+            if (leads[i].Marks[0].Word == ProvisionKind.Article) articles++;
+            else if (leads[i].Marks[0] is { Label: "Section", Digits: not Digits.Dotted }) sections++;
+        }
+        _sectionsHoldArticles = articles > sections && sections > 0;
+        foreach (var lead in leads.Take(60))
+        {
+            if (lead.Marks.Length > 0) break;
+            if (lead.Rest is { } text && text.StartsWith("OBWIESZCZENIE", StringComparison.OrdinalIgnoreCase)) { _isAnnouncement = true; break; }
+        }
+
+        bool IsAnnex(int i) => leads[i].Marks is [{ Word: ProvisionKind.Annex, Quoted: false }, ..];
+    }
+
+    /// <summary>Takes the marks from a table of contents: its lines name the units but do not start them.</summary>
+    private void Contents()
+    {
+        foreach (var lead in leads) if (lead.IsContents) lead.Marks = [];
+        var times = 0;
+        for (var i = 0; i < leads.Count && times < 3; i++)
+        {
+            if (leads[i].Rest is not { Length: < 24 } title || leads[i].Marks.Length > 0) continue;
+            if (title.Trim(' ', ':', '.').ToUpperInvariant() is not ("SPIS TREŚCI" or "CONTENTS" or "TABLE OF CONTENTS" or "INHALTSVERZEICHNIS" or "INHALT" or "INHALTSÜBERSICHT")) continue;
+            times++;
+            var first = i + 1;
+            while (first < leads.Count && leads[first].Marks.Length == 0) first++;
+            if (first >= leads.Count) return;
+            var mark = leads[first].Marks[0];
+            var again = first + 1;
+            while (again < leads.Count && !(leads[again].Marks is [var other, ..] && other.Word == mark.Word && other.Order == mark.Order && other.Digits == mark.Digits)) again++;
+            if (again == leads.Count) continue;
+            for (var k = first; k < again; k++) leads[k].Marks = [];
+            i = again;
+        }
+    }
+
+    /// <summary>The last article or section before the next annex, seen from a place.</summary>
+    private int LastMain(int from)
+    {
+        while (_nextAnnex < _annexes.Length && _annexes[_nextAnnex] <= from) _nextAnnex++;
+        var end = _nextAnnex < _annexes.Length ? _annexes[_nextAnnex] : int.MaxValue;
+        var at = Array.BinarySearch(_mains, end);
+        at = (at < 0 ? ~at : at) - 1;
+        return at >= 0 ? _mains[at] : -1;
+    }
+
+    // ---- One block
+
+    private void Take(int i)
+    {
+        var lead = leads[i];
+        while (_nextMain < _mains.Length && _mains[_nextMain] <= i) _nextMain++;
+        if (_quote > 0 && Ended(lead, i)) CloseQuote();
+        var placed = false;
+        foreach (var mark in lead.Marks)
+        {
+            if (mark.Quoted && mark.Word is not ProvisionKind.Annex && _open.Count > 1 && !(_quote > 0 && placed))
+            {
+                if (_quote > 0) CloseQuote();
+                OpenQuote(loose: false);
+            }
+            var done = mark.Word is { } word ? PlaceWord(word, mark, lead, i) : PlaceBare(mark, lead, placed);
+            if (!done) break;
+            placed = true;
+        }
+        if (!placed && lead.StartsQuote && _quote == 0 && _open.Count > 1)
+        {
+            // A quoted text that starts without a number may have numbers further on.
+            OpenQuote(loose: false);
+            _untitled = null;
+        }
+        else if (!placed) Content(lead, i);
+        else if (lead.Rest is not null) Titled(lead);
+        if (lead.IsText)
+        {
+            if (_quote > 0)
+            {
+                _marks += lead.Open;
+                if (lead.EndsQuote && (_marks <= 0 || _isLoose && lead.Open < 0) || lead.EndsStraight && _marks <= 1) _marks = 0;
+                else _marks = Math.Max(_marks, 1);
+            }
+        }
+        _end = (lead.Block, lead.IsText ? lead.Length : 0);
+        _last = lead;
+        if (_quote > 0 && _marks == 0) CloseQuote();
+    }
+
+    private void Titled(Lead lead)
+    {
+        _untitled = null;
+        var unit = _open[^1];
+        if (!CanHaveTitle(unit, lead)) return;
+        var rest = lead.Rest!.TrimStart('–', '—', '-', ':', ' ');
+        if (rest.Length == 0 || unit.Kind == ProvisionKind.Annex && char.IsLower(rest[0])) _untitled = unit; // "Annex 1 to the agreement" has its title below
+        else if (IsTitle(rest, lead) || rest[0] == '[' && rest[^1] == ']') unit.Title = rest.Trim('[', ']');
+    }
+
+    private static bool CanHaveTitle(Provision unit, Lead lead) => unit.Kind <= ProvisionKind.Section || unit.Kind == ProvisionKind.Clause && (lead.IsHeading || lead.IsBold || unit.Mark.Word is not null);
+
+    private static bool IsTitle(string text, Lead lead) => text.Length <= LongestTitle && (lead.IsHeading || lead.IsBold || text.Length <= 120 && text[^1] is not ('.' or ';' or ':' or ',')) && !char.IsLower(text[0]) && text[0] != '(';
+
+    /// <summary>A block that starts no unit: a title under a number, more text of the unit that is open, or the end of a list that belongs to what the list lies in.</summary>
+    private void Content(Lead lead, int i)
+    {
+        var untitled = _untitled;
+        _untitled = null;
+        if (!lead.IsText || lead.Length == 0) return;
+        if (untitled is not null && !lead.IsItem && lead.Rest is { Length: > 0 } title && IsTitle(title, lead) && _open[^1] == untitled)
+        {
+            untitled.Title = title;
+            return;
+        }
+        var floor = _quote > 0 ? _quote : 1;
+        if (_open.Count <= floor || _last is null) return;
+        if (_quote == 0 && lead.IsSignature && i > _lastMainInScope)
+        {
+            while (_open.Count > 1 && _open[^1].Kind >= ProvisionKind.Article) Pop();
+            return;
+        }
+        if (!IsOfList(_open[^1])) return;
+        if (lead.IsBullet || lead.StartsWithDash)
+        {
+            if (Indent(lead)) return;
+            if (_last.EndsWithColon) return;
+            Pop();
+        }
+        else if (lead.StartsLower)
+        {
+            // Without a sign at its end the last line was cut, by a page for example, and this is the rest of it.
+            if (_last.EndsWithComma || _last.EndsSentence) Pop();
+        }
+        else if (lead.IsHeading || !(lead.Left is { } left && _open[^1].Mark.Start == 0 && _open[^1].Left is { } own && left > own + 6))
+        {
+            if (_last.EndsWithColon) return;
+            while (_open.Count > floor && IsOfList(_open[^1])) Pop();
+        }
+    }
+
+    private static bool IsOfList(Provision unit) => unit.Kind >= ProvisionKind.Point;
+
+    /// <summary>A part that starts with a dash is one of a list only after a colon, or after another that says there is more; otherwise it ends the list before it.</summary>
+    private bool Indent(Lead lead)
+    {
+        if (tongue == Tongue.English) return false;
+        var mark = new Mark(Digits.Dash, Around.None, "", new(1));
+        for (var level = _open.Count - 1; level >= Math.Max(1, _quote); level--)
+        {
+            if (_open[level].Inside is not [.., { Kind: ProvisionKind.Indent } before]) continue;
+            if (level + 1 < _open.Count && _open[level + 1] == before && !(_last!.EndsWithComma || level + 2 < _open.Count)) return false;
+            PopTo(level + 1);
+            return Push(ProvisionKind.Indent, mark with { Number = (before.Mark.Order.Main + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), Order = new(before.Mark.Order.Main + 1) }, lead);
+        }
+        return _last!.EndsWithColon && Push(ProvisionKind.Indent, mark with { Number = "1" }, lead);
+    }
+
+    // ---- Quotations
+
+    private void OpenQuote(bool loose)
+    {
+        _quote = _open.Count;
+        _marks = 0;
+        _isLoose = loose;
+        _quoteFirst = null;
+        _outside = (_lastArticle, _lastSection);
+        (_lastArticle, _lastSection) = (null, null);
+    }
+
+    private void CloseQuote()
+    {
+        PopTo(_quote);
+        _quote = 0;
+        (_lastArticle, _lastSection) = _outside;
+    }
+
+    /// <summary>Whether a quotation whose end was not seen must have ended before this block, because its number goes on where the text around the quotation stopped.</summary>
+    private bool Ended(Lead lead, int i)
+    {
+        if (lead.Marks is not [var mark, ..] || mark.Quoted) return false;
+        if (mark.Word is ProvisionKind.Annex) return Array.BinarySearch(_annexes, i) >= 0;
+        if (mark.IsMain) return !_isLoose && (mark.Word == ProvisionKind.Article ? _outside.Article : _outside.Section) is { } last && mark.Order.Follows(last) && !((mark.Word == ProvisionKind.Article ? _lastArticle : _lastSection) is { } own && mark.Order.Follows(own));
+        if (mark.Word is not null || !_last!.EndsQuote) return false;
+        for (var level = _quote - 1; level >= 0; level--)
+            if (_open[level].Inside is [.., { IsQuoted: false } last] && last.Mark.SameForm(mark) && last.Mark.Word is null && mark.Order.Follows(last.Mark.Order)) return true;
+        return false;
+    }
+
+    // ---- Units with a word before the number
+
+    private bool PlaceWord(ProvisionKind kind, Mark mark, Lead lead, int i)
+    {
+        if (kind == ProvisionKind.Annex)
+        {
+            if (_quote > 0 || Array.BinarySearch(_annexes, i) < 0) return false;
+            PopTo(1);
+            (_lastArticle, _lastSection) = (null, null);
+            _lastMainInScope = LastMain(i);
+            _wasAnnouncement |= _isAnnouncement;
+            _isAnnouncement = false;
+            return Push(kind, mark, lead);
+        }
+        if (byNumbers) return false;
+        if (kind == ProvisionKind.Section && _sectionsHoldArticles && mark.Label == "Section") (kind, mark) = (ProvisionKind.Subchapter, mark with { Word = ProvisionKind.Subchapter });
+        if (kind < ProvisionKind.Article)
+        {
+            if (!lead.IsHeading && lead.Rest is not { Length: < LongestTitle } || _quote == 0 && _isAnnouncement) return false;
+            var parents = _quote > 0 ? _quote : 1;
+            var level = parents;
+            while (level < _open.Count && _open[level].Kind < ProvisionKind.Article && Rank(_open[level]) < Rank(kind, mark)) level++;
+            // The name of the chapter printed again over the page.
+            if (_open[level - 1].Inside is [.., { } same] && same.Kind == kind && same.Mark.Order == mark.Order && !lead.IsHeading) return false;
+            PopTo(level);
+            return Push(kind, mark, lead);
+        }
+        // An announcement has no articles of its own: it lists those of others that are not in the text it announces.
+        if (_quote == 0 && _isAnnouncement && _open.Count > 1) OpenQuote(loose: true);
+        var floor = _quote > 0 ? _quote : 1;
+        var article = _open.FindIndex(floor, u => u.Kind == ProvisionKind.Article);
+        var under = kind != ProvisionKind.Article && article >= 0; // § 2 of art. 5, Section 1.2 of Article I
+        ref var last = ref kind == ProvisionKind.Article ? ref _lastArticle : ref _lastSection;
+        if (under)
+        {
+            if (last is { } before ? !mark.Order.ComesAfter(before, 20) && mark.Digits != Digits.Dotted : _quote == 0 && !Fits(mark, null)) return false;
+            PopTo(article + 1);
+        }
+        else
+        {
+            if (_quote == 0 && !Fits(mark, last)) return false;
+            var level = floor;
+            while (level < _open.Count && _open[level].Kind < ProvisionKind.Article) level++;
+            // Section 4.2 lies in Section 4.
+            while (level < _open.Count && _open[level].Kind >= ProvisionKind.Article && mark.Order.Before.Length > 0 && _open[level].Number == mark.Order.Before) level++;
+            PopTo(level);
+        }
+        if (_quote == 0)
+        {
+            Mains++;
+            if (last is { } right && mark.Order.Follows(right) || mark.Order.Before.Length > 0 && mark.Order.IsFirst) InOrder++;
+        }
+        last = mark.Order;
+        if (kind == ProvisionKind.Article) _lastSection = under ? _lastSection : null;
+        return Push(kind, mark, lead);
+    }
+
+    /// <summary>Whether an article can stand here, by the numbers before it and after it. One that is out of line is a reference or a quotation, unless a new act starts.</summary>
+    private bool Fits(Mark mark, Order? last)
+    {
+        if (last is { } before && mark.Order.Follows(before)) return true;
+        var next = Next(mark, 0);
+        if (last is not { } so) return mark.Order.IsFirst || next is null || next.Value.Follows(mark.Order) || Next(mark, 1)?.Follows(mark.Order) == true;
+        if (mark.Order.Before != so.Before) return true;
+        if (mark.Order.CompareTo(so) > 0) return !(next is { } n && n.Follows(so)) && !(Next(mark, 1) is { } m && m.Follows(so));
+        return mark.Order.IsFirst && next is { } second && second.Follows(mark.Order);
+    }
+
+    private Order? Next(Mark mark, int after)
+    {
+        for (int i = _nextMain, seen = 0, looked = 0; i < _mains.Length && looked < 20; i++, looked++)
+            if (leads[_mains[i]].Marks is [var other, ..] && other.Word == mark.Word && seen++ == after) return other.Order;
+        return null;
+    }
+
+    private int Rank(Provision unit) => Rank(unit.Kind, unit.Mark);
+
+    /// <summary>What lies in what. Book, title and division stand in another order in Poland than in Germany, where the names are the same but the kinds are not.</summary>
+    private int Rank(ProvisionKind kind, Mark mark) => kind switch
+    {
+        ProvisionKind.Division when tongue == Tongue.German => 6,
+        ProvisionKind.Title when tongue == Tongue.German => 7,
+        ProvisionKind.Subchapter => mark.Label == "Section" ? 9 : 8,
+        ProvisionKind.Book when tongue == Tongue.German => 0,
+        _ => (int)kind,
+    };
+
+    // ---- Units with a number alone
+
+    private bool PlaceBare(Mark mark, Lead lead, bool chained)
+    {
+        var floor = _quote > 0 ? _quote : 1;
+        if (mark.Digits == Digits.Dash)
+        {
+            return false; // told from the end of a list by Content
+        }
+        if (mark.Digits is Digits.UpperRoman or Digits.UpperLetter && (tongue != Tongue.English || mark.Around == Around.Dot || _open.Count <= 1)) return false;
+        if (mark is { Digits: Digits.Number, Around: Around.None } && !(byNumbers && lead.IsHeading && lead.Rest is { Length: > 0 })) return false;
+        var asRoman = mark.Roman > 0 && mark.Digits is Digits.Letter or Digits.UpperLetter
+            ? mark with { Digits = mark.Digits == Digits.Letter ? Digits.Roman : Digits.UpperRoman, Order = new(mark.Roman) } : (Mark?)null;
+        if (mark.Digits == Digits.Dotted) return PlaceDotted(mark, lead, floor);
+        if (chained && _quoteFirst is null && _quote > 0 || chained && mark.Order.IsFirst) return First(asRoman is { Order.IsFirst: true } r ? r : mark);
+        if (_quote > 0 && _quoteFirst is null) return First(mark);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var level = Sibling(mark, floor - 1, _open.Count - 1, pass == 0);
+            var chosen = mark;
+            if (asRoman is { } roman && Sibling(roman, floor - 1, _open.Count - 1, pass == 0) is var other && other > level) (level, chosen) = (other, roman);
+            if (level < 0) continue;
+            PopTo(level + 1);
+            return Push(KindOf(chosen, _open[^1]), chosen, lead);
+        }
+        if (asRoman is { Order.IsFirst: true } one) return First(one);
+        return mark.Order.IsFirst && First(mark);
+
+        bool First(Mark mark)
+        {
+            if (_open.Count == 1 && !(byNumbers && mark is { Digits: Digits.Number, Around: Around.Dot or Around.None }) && !_isAnnouncement) return false;
+            var colon = chained || _last is { EndsWithColon: true };
+            if (!colon)
+            {
+                // A list cannot start again in itself, and what stands higher does not lie in what stands lower.
+                var level = _open.Count;
+                for (var k = _open.Count - 1; k >= Math.Max(1, floor); k--)
+                {
+                    if (_open[k].Mark.Word is not null || _open[k].Kind <= ProvisionKind.Section) break;
+                    if (_open[k].Mark.SameForm(mark)) return false;
+                    if (Weight(_open[k].Mark) > Weight(mark)) level = k;
+                }
+                if (level < _open.Count && _open[level - 1].HasForm(mark)) return false;
+                PopTo(level);
+            }
+            return Push(KindOf(mark, _open[^1]), mark, lead);
+        }
+    }
+
+    private static int Weight(Mark mark) => mark.Digits switch
+    {
+        Digits.Number => mark.Around == Around.Bracket ? 2 : mark.Around == Around.Brackets ? 1 : 0,
+        Digits.Dotted => 0, Digits.Letter => 3, Digits.UpperLetter => 5, Digits.Dash => 6, _ => 4,
+    };
+
+    /// <summary>The deepest open unit whose last part this one comes after; -1 when there is none.</summary>
+    private int Sibling(Mark mark, int from, int to, bool exact)
+    {
+        for (var level = to; level >= from; level--)
+        {
+            if (_open[level].Inside is not [.., var last] || !last.Mark.SameForm(mark) || last.Mark.Word is not null) continue;
+            if (last.IsQuoted != _quote > 0) continue;
+            if (level == _quote - 1 && (_quoteFirst is null || last.FirstBlock < _quoteFirst.FirstBlock)) continue; // of the quotation before this one
+            if (exact ? mark.Order.Follows(last.Mark.Order) : mark.Order.ComesAfter(last.Mark.Order, MostMissing)) return level;
+        }
+        return -1;
+    }
+
+    /// <summary>4.2 lies in 4, or stands after 4.1.</summary>
+    private bool PlaceDotted(Mark mark, Lead lead, int floor)
+    {
+        var level = _open.Count - 1;
+        while (level >= floor && !Holds(_open[level])) level--;
+        if (level < floor)
+        {
+            // The number above it was not read, or there is none.
+            if (!byNumbers && _open.Count == 1) return false;
+            level = floor - 1;
+            while (level + 1 < _open.Count && _open[level + 1].Mark.Digits != Digits.Dotted && _open[level + 1].Mark.Word is not null) level++;
+            if (_open[level].Inside is [.., { Mark.Digits: Digits.Dotted } other] ? !(mark.Order.IsFirst || mark.Order.ComesAfter(other.Mark.Order, MostMissing)) : !mark.Order.IsFirst) return false;
+        }
+        else if (_open[level].LastDotted is { } last ? !mark.Order.ComesAfter(last.Mark.Order, MostMissing) : mark.Order.Main > 1 + MostMissing) return false;
+        PopTo(level + 1);
+        return Push(ProvisionKind.Clause, mark, lead);
+
+        bool Holds(Provision unit) => unit.Kind is ProvisionKind.Clause or ProvisionKind.Section or ProvisionKind.Article or ProvisionKind.Paragraph && (unit.Number == mark.Order.Before || unit.Mark.Digits == Digits.UpperRoman && unit.Mark.Order.Main.ToString(System.Globalization.CultureInfo.InvariantCulture) == mark.Order.Before);
+    }
+
+    private ProvisionKind KindOf(Mark mark, Provision parent) => mark.Digits switch
+    {
+        Digits.Number when mark.Around == Around.Bracket => tongue == Tongue.English ? parent.Kind < ProvisionKind.Paragraph ? ProvisionKind.Paragraph : ProvisionKind.Point : ProvisionKind.Point,
+        Digits.Number when mark.Around == Around.Brackets => parent.Kind < ProvisionKind.Paragraph || _quote == _open.Count ? ProvisionKind.Paragraph : ProvisionKind.Point,
+        Digits.Number when tongue == Tongue.German => parent.Kind is ProvisionKind.Paragraph or ProvisionKind.Section or ProvisionKind.Article ? ProvisionKind.Point : byNumbers ? ProvisionKind.Clause : ProvisionKind.Paragraph,
+        Digits.Number => byNumbers && parent.Kind <= ProvisionKind.Subchapter ? ProvisionKind.Clause : tongue == Tongue.Polish || parent.Kind < ProvisionKind.Paragraph || _quote == _open.Count ? ProvisionKind.Paragraph : ProvisionKind.Point,
+        Digits.Letter => ProvisionKind.Letter,
+        _ => ProvisionKind.Item,
+    };
+
+    // ---- The stack
+
+    private bool Push(ProvisionKind kind, Mark mark, Lead lead)
+    {
+        if (_open.Count > MostDepth) return false;
+        var parent = _open[^1];
+        var unit = new Provision(tree, kind, mark.Number) { Mark = mark, Parent = parent == _root ? null : parent, FirstBlock = lead.Block, Start = mark.Start, IsQuoted = _quote > 0, Left = lead.Left, AnnouncesAct = _wasAnnouncement && kind == ProvisionKind.Annex };
+        parent.Add(unit);
+        _open.Add(unit);
+        if (_quote > 0) _quoteFirst ??= unit;
+        return true;
+    }
+
+    private void Pop()
+    {
+        (_open[^1].LastBlock, _open[^1].End) = _end;
+        _open.RemoveAt(_open.Count - 1);
+    }
+
+    private void PopTo(int count)
+    {
+        while (_open.Count > count) Pop();
+    }
+}
