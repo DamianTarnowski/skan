@@ -24,18 +24,48 @@ internal static class WordBuilder
     public static List<LayoutWord> Words(PageDrawing page, short turn, Wanted wanted)
     {
         var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
-        var words = new List<LayoutWord>();
+        var indexes = new List<int>(glyphs.Length);
+        for (var i = 0; i < glyphs.Length; i++) if (wanted(in glyphs[i])) indexes.Add(i);
+        return Words(page, turn, indexes);
+    }
+
+    /// <summary>The words that these glyphs make.</summary>
+    public static List<LayoutWord> Words(PageDrawing page, short turn, List<int> indexes)
+    {
+        var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
         var byAngle = new Dictionary<(short Angle, bool IsApart), List<int>>();
-        for (var i = 0; i < glyphs.Length; i++)
+        foreach (var i in indexes)
         {
-            ref readonly var g = ref glyphs[i];
-            if (!wanted(in g)) continue;
-            var angle = (short)((g.Angle - turn + 360) % 360);
-            if (!byAngle.TryGetValue((angle, g.IsApart), out var list)) byAngle[(angle, g.IsApart)] = list = [];
+            var angle = (short)((glyphs[i].Angle - turn + 360) % 360);
+            if (!byAngle.TryGetValue((angle, glyphs[i].IsApart), out var list)) byAngle[(angle, glyphs[i].IsApart)] = list = [];
             list.Add(i);
         }
-        foreach (var ((angle, _), list) in byAngle.OrderBy(a => a.Key)) Rows(page.Glyphs, list, angle, turn, words);
+        var words = new List<LayoutWord>();
+        foreach (var ((angle, isApart), list) in byAngle.OrderBy(a => a.Key))
+        {
+            var from = words.Count;
+            Rows(page.Glyphs, list, angle, turn, words);
+            if (isApart) Merge(words, from, angle);
+        }
         return words;
+    }
+
+    /// <summary>Puts the values of fields, which stand behind the other words of their direction, among them, each after the last line that is not below it.</summary>
+    private static void Merge(List<LayoutWord> words, int from, short angle)
+    {
+        var fields = words[from..];
+        words.RemoveRange(from, words.Count - from);
+        var first = from;
+        while (first > 0 && words[first - 1].Angle == angle) first--;
+        var others = words[first..];
+        words.RemoveRange(first, others.Count);
+        var at = 0;
+        foreach (var field in fields)
+        {
+            while (at < others.Count && others[at].Base <= field.Base + 0.22 * field.Size) words.Add(others[at++]);
+            words.Add(field);
+        }
+        words.AddRange(others[at..]);
     }
 
     private static bool IsSpace(string text) => text.Length == 1 ? char.IsWhiteSpace(text[0]) : string.IsNullOrWhiteSpace(text);
@@ -58,22 +88,26 @@ internal static class WordBuilder
                 run[i] = run[i] with { Base = typed.Base };
         }
         Sort(run, ByLine);
+        var last = Span<Placed>.Empty;
         for (var i = 0; i < run.Length;)
         {
             var end = i;
             var height = glyphs[run[i].Index].Size;
             while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(height, glyphs[run[end].Index].Size))) end++;
             Sort(run.AsSpan(i, end - i), AlongLine);
-            Split(glyphs, Once(glyphs, run.AsSpan(i, end - i)), angle, words);
+            Split(glyphs, last = Once(glyphs, run.AsSpan(i, end - i), last), angle, words);
             i = end;
         }
         if (angle != 0) Upright(words, before, angle);
     }
 
     /// <summary>Leaves out the copies of letters. Some programs make a text bold, or give it a shadow, by printing it twice or more, a hair apart.</summary>
-    private static Span<Placed> Once(ReadOnlySpan<Glyph> glyphs, Span<Placed> row)
+    /// <param name="glyphs">All of them.</param>
+    /// <param name="row">Those of one line, in order.</param>
+    /// <param name="last">What was kept of the line before: a raised figure may have parted a line from its copy.</param>
+    private static Span<Placed> Once(ReadOnlySpan<Glyph> glyphs, Span<Placed> row, ReadOnlySpan<Placed> last)
     {
-        var kept = 0;
+        int kept = 0, from = 0;
         foreach (var p in row)
         {
             ref readonly var g = ref glyphs[p.Index];
@@ -81,6 +115,9 @@ internal static class WordBuilder
             double reach = Math.Max(0.5, g.Size * 0.1), along = p.Right > p.Left ? Math.Min(reach, (p.Right - p.Left) / 2) : reach;
             var isCopy = false;
             for (var i = kept - 1; i >= 0 && i >= kept - 16 && p.Left - row[i].Left < along && !isCopy; i--) isCopy = Math.Abs(p.Base - row[i].Base) < reach && glyphs[row[i].Index].Text == g.Text;
+            while (from < last.Length && last[from].Left <= p.Left - reach) from++;
+            for (var i = from; i < last.Length && i < from + 16 && last[i].Left < p.Left + along && !isCopy; i++)
+                isCopy = p.Left - last[i].Left < along && Math.Abs(p.Base - last[i].Base) < reach && glyphs[last[i].Index].Text == g.Text;
             if (!isCopy) row[kept++] = p;
         }
         return row[..kept];

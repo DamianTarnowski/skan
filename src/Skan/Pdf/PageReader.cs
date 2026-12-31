@@ -725,6 +725,10 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         }
     }
 
+    private static bool IsWhite(int colour) => colour != Unknown && (colour & 0xFEFEFE) == 0xFEFEFE;
+
+    private Bounds? _ground; // the largest coloured area so far, on which white can be seen
+
     /// <summary>Keeps what of a path may be a line of a table, and what may lie under a text.</summary>
     private void Paint(bool fill, bool stroke, bool evenOdd = false)
     {
@@ -734,7 +738,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         stroke &= _s.StrokeOpacity > 0.05;
         // What covers the text under it. A pattern may have holes.
         var over = _s is { Opacity: >= 0.9, IsBlended: false } && _s.FillSpace != Space.Other ? Cover.Paint : Cover.None;
-        var isDark = _s.Seen is Unknown or < 0xFEFEFE;
+        var isDark = !IsWhite(_s.Seen);
         var first = _page.Fills.Count;
         (Bounds Box, double Area, bool HasCurve)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
         Shape? shape = null; // those found in it so far
@@ -761,11 +765,15 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                 var (px, py) = (_path[k - 1].X, _path[k - 1].Y);
                 if (Math.Abs(px - x) < 0.5 == Math.Abs(py - y) < 0.5) continue; // neither level nor upright, or a point
                 if (thickness > 3) AddFill(new(Math.Min(px, x) - thickness / 2, Math.Min(py, y) - thickness / 2, Math.Max(px, x) + thickness / 2, Math.Max(py, y) + thickness / 2), _s.SeenStroke, _s.SeenStroke != Unknown ? Cover.Paint : Cover.None);
-                else if (_s.Stroke is Unknown or < 0xFEFEFE) AddRule(px, py, x, y);
+                else if (!IsWhite(_s.Stroke)) AddRule(px, py, x, y);
             }
-            if ((fill && isDark && end - i >= 3 || stroke && end - i >= 2 && _s.SeenStroke is Unknown or < 0xFEFEFE) && Common(new(x0, y0, x1, y1), _s.Clip) is var shown && Math.Max(shown.Width, shown.Height) > 0.4
-                && Math.Min(shown.Width, shown.Height) >= 0 && shown.Right > 0 && shown.Bottom > 0 && shown.Left < _page.Width && shown.Top < _page.Height)
+            isSlanted |= fill && Math.Abs(_path[end - 1].X - _path[i].X) > 0.5 && Math.Abs(_path[end - 1].Y - _path[i].Y) > 0.5; // the side that closes it
+            bool isFigure = fill && end - i >= 3, isLine = stroke && end - i >= 2;
+            if ((isFigure || isLine) && Common(new(x0, y0, x1, y1), _s.Clip) is var shown && Math.Max(shown.Width, shown.Height) > 0.4
+                && Math.Min(shown.Width, shown.Height) >= 0 && shown.Right > 0 && shown.Bottom > 0 && shown.Left < _page.Width && shown.Top < _page.Height
+                && (isFigure && !IsWhite(_s.Seen) || isLine && !IsWhite(_s.SeenStroke) || _ground is { } ground && shown.Left >= ground.Left && shown.Right <= ground.Right && shown.Top >= ground.Top && shown.Bottom <= ground.Bottom))
             {
+                if (isFigure && !IsWhite(_s.Seen) && shown.Width * shown.Height > Math.Max(0.1 * _page.Width * _page.Height, _ground is { } known ? known.Width * known.Height : 0)) _ground = shown;
                 _page.Shapes++;
                 if (hasCurve || isSlanted) _page.Curves++;
             }

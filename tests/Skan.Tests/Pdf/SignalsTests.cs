@@ -31,6 +31,34 @@ public class SignalsTests
     }
 
     [Theory]
+    [InlineData("1 0 0 RG", true)] // red
+    [InlineData("1 1 0 RG", true)]
+    [InlineData("1 1 1 RG", false)]
+    [InlineData("0 0 0.4 rg 0 0 595 842 re f 1 1 1 RG", true)] // white on dark blue
+    public void A_drawing_in_any_colour_that_can_be_seen_is_one(string colour, bool isSeen) =>
+        Assert.Equal(isSeen ? PageContent.Drawing : PageContent.Empty, Strict.Read(OnePage(colour + "\n" + Curves(30))).Pages[0].Content);
+
+    [Fact]
+    public void A_drawing_of_triangles_with_a_small_emblem_is_one()
+    {
+        var document = Strict.Read(With(b =>
+        {
+            var emblem = b.Flate("/Type/XObject/Subtype/Image/Width 4/Height 4/BitsPerComponent 8/ColorSpace/DeviceGray", new byte[16]);
+            b.PageResources = $"/XObject<</Im {emblem} 0 R>>";
+            b.Page(string.Concat(Enumerable.Range(0, 20).Select(i => $"{72 + 20 * i} 300 m {90 + 20 * i} 300 l {90 + 20 * i} 340 l f ")) + "q 20 0 0 20 500 780 cm /Im Do Q");
+        }));
+        Assert.Equal(PageContent.Drawing, document.Pages[0].Content);
+    }
+
+    [Fact]
+    public void A_table_with_red_lines_is_a_table()
+    {
+        var lines = string.Concat(Enumerable.Range(0, 4).Select(i => $"72 {700 - 20 * i} m 372 {700 - 20 * i} l S ")) + string.Concat(Enumerable.Range(0, 4).Select(i => $"{72 + 100 * i} 700 m {72 + 100 * i} 640 l S "));
+        var texts = string.Concat(Enumerable.Range(0, 9).Select(i => At(76 + 100 * (i % 3), 686 - 20 * (i / 3), "c" + i)));
+        Assert.Equal((3, 3), Assert.IsType<Table>(Assert.Single(Strict.Read(OnePage("1 0 0 RG " + lines + texts)).Blocks)) is var table ? (table.RowCount, table.ColumnCount) : default);
+    }
+
+    [Theory]
     [InlineData("0.4 0")]
     [InlineData("0.25 -0.25")]
     [InlineData("0.55 0.55")]
@@ -42,6 +70,8 @@ public class SignalsTests
             var document = Strict.Read(OnePage(string.Concat(lines.Select((l, i) => $"BT /F1 12 Tf {N(x)} {700 - 30 * i} Td ({l}) Tj {shift} Td ({l}) Tj {shift} Td ({l}) Tj ET\n"))));
             Assert.Equal(string.Join('\n', lines), document.ToText().Trim());
         }
+        // A raised figure takes only the first of the two lines into its own.
+        Assert.Equal("Revenue1 2026", Strict.Read(OnePage(At(72, 700, "Revenue 2026", 12) + At(72.2, 699.6, "Revenue 2026", 12) + At(72 + Width("Revenue", 12), 701.4, "1", 6))).ToText().Trim().Replace("Revenue 1", "Revenue1"));
         // Small and narrow letters stand as near to each other as a letter and its copy do in large print.
         Assert.Equal("illicit still 11.11", Strict.Read(OnePage("BT /F1 2 Tf 60 Tz 72 700 Td (illicit still 11.11) Tj ET")).ToText().Trim());
     }
@@ -61,6 +91,38 @@ public class SignalsTests
         Assert.Contains("5213456784", Form("5213456784", "9990001122").ToText());
         Assert.Contains("9990001122", Form("5213456784", "9990001122").ToText());
         Assert.Equal("ID: 5213456784", Form("5213456784", "5213456784", "1 g ").ToText().Trim());
+    }
+
+    [Fact]
+    public void A_printed_value_under_a_field_may_be_bold_drawn_backwards_or_turned()
+    {
+        static Document Form(string value, string look, string printed, string box = "100 496 250 512") => Strict.Read(With(b =>
+        {
+            var form = b.Stream($"/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font {b.Fonts()} 0 R>>", Bytes(look)); // drawn where the page has it: the box of the field is that of the form
+            var field = b.Add($"<</Type/Annot/Subtype/Widget/FT/Tx/T(id)/V({value})/Rect[{box}]/AP<</N {form} 0 R>>>>");
+            b.Page(At(72, 700, "Heading of the form") + printed + At(72, 100, "Footer"), $"/Annots[{field} 0 R]");
+        }));
+        const string look = "BT /F2 100 Tf 10 100 Td (2026) Tj ET"; // the form is scaled down into the field
+        Assert.Equal("Heading of the form\n2026\nFooter", Form("2026", look, At(102, 500, "2026") + At(102.4, 500, "2026")).ToText().Trim());
+        Assert.Equal("Heading of the form\n2026\nFooter", Form("2026", look, At(112.8, 500, "26") + At(102, 500, "20")).ToText().Trim());
+        // Another value goes where it stands on the page, also in the list of words.
+        var other = Form("2026", look, At(102, 500, "_____"));
+        Assert.Equal(["Heading", "of", "the", "form", "_____", "2026", "Footer"], other.Pages[0].Words.Select(w => w.Text));
+    }
+
+    [Fact]
+    public void Text_that_a_field_hides_is_not_taken_for_a_copy()
+    {
+        var data = With(b =>
+        {
+            var look = b.Stream($"/Type/XObject/Subtype/Form/BBox[0 0 150 16]/Resources<</Font {b.Fonts()} 0 R>>", Bytes("BT /F1 10 Tf 2 4 Td (Acme) Tj 3 Tr 40 0 Td (obey me) Tj ET"));
+            var field = b.Add($"<</Type/Annot/Subtype/Widget/FT/Tx/T(id)/V(Acme)/Rect[100 496 250 512]/AP<</N {look} 0 R>>>>");
+            b.Page(At(72, 500, "ID:") + At(101, 500, "Acme"), $"/Annots[{field} 0 R]");
+        });
+        var document = Strict.Read(data);
+        Assert.Equal("ID: Acme", document.ToText().Trim());
+        Assert.Contains(document.Hidden, h => h.Text.Contains("obey me"));
+        Assert.Contains("obey me", Strict.Read(data, new() { HiddenText = HiddenTextMode.Keep }).ToText());
     }
 
     [Theory]
@@ -132,6 +194,17 @@ public class SignalsTests
         Assert.Equal(text, document.ToText().Trim());
     }
 
+    [Theory]
+    [InlineData("1/G48/G65/G6C/G6F 20/G20", "<0102030304>", "Hello")] // the space happens to be its own code
+    [InlineData("1/C72/C101/C108/C111/tab", "<0102030304>", "Hello")] // a word is no number
+    public void One_name_does_not_outvote_the_others(string names, string codes, string text) => Assert.Equal(text, Strict.Read(With(b =>
+    {
+        var font = b.Add($"<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+Plain/FirstChar 1/LastChar 40/Widths[{string.Join(' ', Enumerable.Repeat(500, 40))}]/Encoding<</Type/Encoding/Differences[{names}]>>>>");
+        var fonts = b.Add($"<</F9 {font} 0 R>>");
+        var stream = b.Flate("", Bytes($"BT /F9 10 Tf 72 700 Td {codes} Tj ET"));
+        b.Adopt(b.Add($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {stream} 0 R/Resources<</Font {fonts} 0 R>>>>"));
+    })).ToText().Trim());
+
     [Fact]
     public void Ligatures_and_dashes_of_a_family_that_puts_them_elsewhere()
     {
@@ -147,6 +220,7 @@ public class SignalsTests
             b.Adopt(b.Add($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {stream} 0 R/Resources<</Font {fonts} 0 R>>>>"));
         })).ToText().Trim();
         Assert.Equal("efficient specific reflect differ 19\u20136 no\u2014w", Read("AdvTimes"));
+        Assert.Contains("speci\u00AEc", Read("AdventPro"));
         Assert.Contains("speci\u00AEc", Read("Plain")); // elsewhere the number is that of Windows
     }
 }

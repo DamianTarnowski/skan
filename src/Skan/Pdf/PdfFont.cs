@@ -306,14 +306,15 @@ internal sealed class PdfFont
         }
         if (strange.Count == 0 || known > strange.Count / 8 && !strange.Exists(s => GlyphNames.IsNumbered(s.Name))) return; // a few letters without a name do not make the rest numbers
         int tens = strange.Count(s => GlyphNames.Number(s.Name, false) == s.Code), sixteens = strange.Count(s => GlyphNames.Number(s.Name, true) == s.Code);
-        // G4A can only be hexadecimal and C101 only decimal. Where nothing tells, one name that happens to be its own code proves nothing.
-        bool onlyHex = strange.Exists(s => GlyphNames.Number(s.Name, false) < 0 && GlyphNames.Number(s.Name, true) >= 0), onlyTen = strange.Exists(s => GlyphNames.Number(s.Name, false) >= 0 && GlyphNames.Number(s.Name, true) < 0);
-        var isHex = onlyHex ? sixteens > tens || tens == 0 : !onlyTen && sixteens > tens && sixteens * 2 >= strange.Count;
+        // G4A can only be hexadecimal and C101 only decimal. Where neither is there, one name that happens to be its own code proves nothing.
+        int onlyHex = strange.Count(s => GlyphNames.Number(s.Name, false) < 0 && GlyphNames.Number(s.Name, true) >= 0), onlyTen = strange.Count(s => GlyphNames.Number(s.Name, false) >= 0 && GlyphNames.Number(s.Name, true) < 0);
+        var isHex = tens * 2 < strange.Count && (onlyHex != onlyTen ? onlyHex > onlyTen : sixteens > tens && sixteens * 2 >= strange.Count);
         var areDingbats = !IsType3 && tens * 2 < strange.Count && sixteens * 2 < strange.Count;
         // Drawings called "square" or "one of mine" say nothing; the code that was given to them is then all there is to go by.
         var areCodes = IsType3 && !strange.Exists(s => GlyphNames.IsNumbered(s.Name) || GlyphNames.Number(s.Name, true) >= 0);
         // Those of them that hold signs of mathematics have few letters or none.
-        var isAdvent = !isHex && Name.StartsWith("Adv", StringComparison.Ordinal) && strange.Count(s => GlyphNames.Number(s.Name, false) is >= 'A' and <= 'z') * 2 > strange.Count;
+        var isAdvent = !isHex && Name.StartsWith("Adv", StringComparison.Ordinal) && Name.Length > 3 && !char.IsAsciiLetterLower(Name[3]) // and neither Advent Pro nor Advocate
+            && strange.Count(s => GlyphNames.Number(s.Name, false) is >= 'A' and <= 'Z' or >= 'a' and <= 'z') * 2 > strange.Count;
         foreach (var (at, name) in strange) text[at] = isAdvent && GlyphNames.Advent(GlyphNames.Number(name, false)) is { } ligature ? ligature : areCodes ? at is > 32 and < 127 ? ((char)at).ToString() : null : (areDingbats ? GlyphNames.Text(name) : null) ?? GlyphNames.Numbered(GlyphNames.Number(name, isHex));
     }
 

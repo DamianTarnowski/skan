@@ -65,22 +65,31 @@ internal static class HiddenGlyphs
     {
         if (page.Fields.Count == 0) return;
         var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
-        StringBuilder own = new(), printed = new();
+        List<int> own = [], printed = [];
         foreach (var (from, to, place) in page.Fields)
         {
             own.Clear();
-            for (var i = from; i < to; i++) if (glyphs[i].Hidden is null && !string.IsNullOrWhiteSpace(glyphs[i].Text)) own.Append(glyphs[i].Text);
-            if (own.Length == 0) continue;
+            for (var i = from; i < to; i++) if (glyphs[i].Hidden is null && !string.IsNullOrWhiteSpace(glyphs[i].Text)) own.Add(i);
+            if (own.Count == 0) continue;
             context.Work(1 + (page.Fields[0].From + to - from) / 8);
             printed.Clear();
-            for (var i = 0; i < page.Fields[0].From && printed.Length <= own.Length; i++)
+            var most = own.Count * 4 + 16; // to make it bold, it may be printed several times
+            for (var i = 0; i < page.Fields[0].From && printed.Count <= most; i++)
             {
                 ref readonly var g = ref glyphs[i];
-                if (g.Hidden is null && Holds(place, (g.X0 + g.X1) / 2, (g.Y0 + g.Y1) / 2 - g.Size * 0.3, 1) && !string.IsNullOrWhiteSpace(g.Text)) printed.Append(g.Text);
+                if (g.Hidden is not null || string.IsNullOrWhiteSpace(g.Text)) continue;
+                var (sin, cos) = Math.SinCos(g.Angle * Math.PI / 180);
+                if (Holds(place, (g.X0 + g.X1) / 2 + sin * g.Size * 0.3, (g.Y0 + g.Y1) / 2 - cos * g.Size * 0.3, 1)) printed.Add(i);
             }
-            if (printed.Length == 0) continue;
-            var isCopy = own.Equals(printed);
-            for (var i = from; i < to; i++) (glyphs[i].IsCopy, glyphs[i].IsApart) = (isCopy, !isCopy);
+            if (printed.Count == 0) continue;
+            var isCopy = printed.Count <= most && Written(own) is var value && Written(printed) == value;
+            for (var i = from; i < to; i++) if (glyphs[i].Hidden is null) (glyphs[i].IsCopy, glyphs[i].IsApart) = (isCopy, !isCopy); // with the spaces
+        }
+
+        string Written(List<int> indexes)
+        {
+            context.Work(indexes.Count);
+            return string.Concat(WordBuilder.Words(page, 0, indexes).Select(w => w.Text));
         }
     }
 

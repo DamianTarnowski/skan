@@ -86,7 +86,9 @@ internal static class PdfReader
         if (isRecognised && covered > 0.5) return PageContent.ScanWithText;
         if (covered > 0.6 && letters < 60) return PageContent.Scan;
         if (page.Curves >= ManyCurves && letters < 60) return PageContent.Drawing;
-        return letters > 0 ? PageContent.Text : page.Pictures.Count > 0 ? PageContent.Scan : page.Curves >= FewCurves || page.Shapes >= FewShapes ? PageContent.Drawing : PageContent.Empty;
+        if (letters > 0) return PageContent.Text;
+        // A plan with a small emblem in its corner is still a plan.
+        return (covered < 0.3 || page.Pictures.Count == 0) && (page.Curves >= FewCurves || page.Shapes >= FewShapes) ? PageContent.Drawing : page.Pictures.Count > 0 ? PageContent.Scan : PageContent.Empty;
     }
 
     private static void Hide(PageDrawing page, int number, ReadContext context)

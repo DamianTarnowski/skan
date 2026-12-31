@@ -111,6 +111,7 @@ internal static class GlyphNames
     {
         var letters = 0;
         while (letters < name.Length && letters < 2 && char.IsAsciiLetter(name[letters]) && (letters == 0 || !isHex)) letters++;
+        if (isHex && letters > 0 && !name.AsSpan(1).ContainsAnyInRange('0', '9') && name.AsSpan(1).ContainsAnyInRange('a', 'z')) return -1; // "tab" and "add" are words
         return letters > 0 && name.Length - letters is 1 or 2 or 3 && int.TryParse(name.AsSpan(letters), isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number < 256 ? number : -1;
     }
 
