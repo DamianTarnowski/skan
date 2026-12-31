@@ -50,7 +50,7 @@ internal sealed class XlsxReader
                     for (var inner = xml.Enter(); xml.Next(inner);)
                         if (xml.Name == "sheet")
                         {
-                            _context.Held(100);
+                            _context.Held(200);
                             sheets.Add(new((xml["name"] ?? "").Trim(), xml["state"] is "hidden" or "veryHidden", xml.Prefixed("id")));
                         }
         }

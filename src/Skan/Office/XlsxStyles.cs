@@ -34,7 +34,7 @@ internal sealed class XlsxStyles
                 case "fonts":
                     for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font")
                     {
-                        context.Held(100);
+                        context.Held(250);
                         fonts.Add(Font(xml));
                     }
                     break;
@@ -50,7 +50,7 @@ internal sealed class XlsxStyles
                     {
                         if (xml.Name != "xf") continue;
                         context.Work(8);
-                        context.Held(120);
+                        context.Held(250);
                         var number = xml.Int("numFmtId") ?? 0;
                         if (!formats.TryGetValue(number, out var known))
                         {

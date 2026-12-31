@@ -46,7 +46,7 @@ internal static class Formats
     private static bool IsRtf(ReadOnlySpan<byte> d)
     {
         var start = d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8);
-        return start.StartsWith("{\\rtf"u8) && (start.Length == 5 || !char.IsWhiteSpace((char)start[5])); // "{\rtf is how such files begin" is a sentence
+        return start.StartsWith("{\\rtf"u8) && !(start.Length > 6 && start[5] == ' ' && char.IsAsciiLetter((char)start[6])); // "{\rtf is how such files begin" is a sentence
     }
 
     /// <summary>Whether a text says of itself that it is a web page.</summary>
@@ -122,9 +122,17 @@ internal static class Formats
         if (extension is ".pdf") return true;
         // A mail may carry a PDF as it is, without any code.
         if (Head(head[..mark]) is { } text && (extension is ".eml" || text.Contains("From:", StringComparison.OrdinalIgnoreCase)) && IsMail(text.AsSpan().TrimStart(Blank), false)) return false;
-        if (d[..Math.Min(d.Length, 1 << 16)].IndexOfAnyExceptInRange((byte)9, (byte)255) >= 0 || d[..Math.Min(d.Length, 1 << 16)].IndexOfAnyInRange((byte)14, (byte)26) >= 0) return true;
+        var part = d[..Math.Min(d.Length, 1 << 16)];
+        if (part.IndexOfAnyExceptInRange((byte)9, (byte)255) >= 0 || part.IndexOfAnyInRange((byte)14, (byte)26) >= 0) return true;
+        // The line after the mark, a few bytes that are no letters, by which other programs shall see that the file is not a text (7.5.2).
+        var next = d[(mark + 5)..];
+        next = next[(next.IndexOfAny((byte)'\r', (byte)'\n') + 1)..].TrimStart("\r\n"u8);
+        if (next.Length > 4 && next[0] == '%' && next[1..4].IndexOfAnyInRange((byte)0, (byte)127) < 0) return true;
         // Only text: an example in some article, unless the file ends as a PDF does.
-        return extension is not (".txt" or ".md" or ".markdown" or ".mdown" or ".mkd" or ".html" or ".htm" or ".xhtml" or ".csv" or ".tsv") && d[^Math.Min(d.Length, 1024)..].TrimEnd("\0 \t\r\n"u8).EndsWith("%%EOF"u8);
+        if (extension is ".txt" or ".md" or ".markdown" or ".mdown" or ".mkd" or ".html" or ".htm" or ".xhtml" or ".csv" or ".tsv") return false;
+        var tail = d[^Math.Min(d.Length, 1024)..].TrimEnd("\0 \t\r\n"u8);
+        if (tail.EndsWith("%%EOF"u8)) return true;
+        return tail.LastIndexOf("startxref"u8) is >= 0 and var last && tail[(last + 9)..].Trim("0123456789 \r\n"u8).IsEmpty;
     }
 
     /// <summary>Whether an object begins somewhere, as "12 0 obj" does.</summary>
