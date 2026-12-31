@@ -38,10 +38,10 @@ internal sealed class TextBuilder
     /// <summary>Gives the text without spaces at its ends, and starts anew.</summary>
     public (string Text, IReadOnlyList<TextSpan> Spans) Take()
     {
-        int start = 0, end = Text.Length;
-        while (end > start && char.IsWhiteSpace(Text[end - 1])) end--;
-        while (start < end && char.IsWhiteSpace(Text[start])) start++;
-        var text = end == start ? "" : Text.ToString(start, end - start);
+        // The spaces are looked for in the finished text: a builder finds each of its characters by walking through its pieces.
+        var text = Text.ToString();
+        var start = text.Length - text.AsSpan().TrimStart().Length;
+        text = text.Trim();
         IReadOnlyList<TextSpan> spans = [];
         if (_spans.Count > 0 && text.Length > 0)
         {

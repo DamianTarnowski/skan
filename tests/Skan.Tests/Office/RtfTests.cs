@@ -135,7 +135,7 @@ public class RtfTests
         { "lists", @"{\list{\listlevel\levelnfc0{\leveltext\'02\'00.;}}\listid1}", @"{\*\listtable" }, { "levels", @"{\listlevel\levelnfc0{\leveltext\'02\'00.;}}", @"{\*\listtable{\list" }, { "items", @"{\listtext 1.\tab}\ls1 x\par ", "" },
         { "footnotes", @"\chftn{\footnote\chftn x}", "" }, { "headers", @"{\header x\par}", "" }, { "fields", @"{\field{\*\fldinst HYPERLINK ""http://x.example""}{\fldrslt x}}", "" }, { "nested fields", @"{\field{\fldrslt x", "" },
         { "pictures", @"{\pict\pngblip 89504e47}", "" }, { "hex", "8950", @"{\pict\pngblip " }, { "bin", @"\bin1 a", @"{\pict\pngblip " }, { "objects", @"{\object{\*\objdata 0105000002000000}}", "" }, { "shapes", @"{\shp{\*\shpinst{\sp{\sn a}{\sv b}}{\shptxt x\par}}}", "" },
-        { "equations", @"{\mf{\mnum x}{\mden y}}", @"{\mmath" }, { "info", @"{\title x}", @"{\info" }, { "upr", @"{\upr{a}{\*\ud b}}", "" }, { "unknown", @"{\*\zzz x}", "" }, { "hidden", @"{\v x}y", "" }, { "tabs", @"\tab ", "" }, { "stars", @"\*", "" },
+        { "equations", @"{\mf{\mnum x}{\mden y}}", @"{\mmath" }, { "info", @"{\title x}", @"{\info" }, { "upr", @"{\upr{a}{\*\ud b}}", "" }, { "unknown", @"{\*\zzz x}", "" }, { "hidden", @"{\v x}y", "" }, { "tabs", @"\tab ", "" }, { "blanks", @"\b" + new string(' ', 17), "" }, { "stars", @"\*", "" },
         { "bookmarks", @"{\*\bkmkstart a}{\*\bkmkend a}", "" }, { "html", @"{\*\htmltag <b>}x", @"\fromhtml1 " },
     };
 
