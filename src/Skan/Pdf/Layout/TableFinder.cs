@@ -1096,6 +1096,9 @@ internal sealed class TableFinder(ReadContext context)
         var step = steps.Count > 0 ? steps[steps.Count / 2] : 0;
         // Where a line stands between all the rows, the lines alone decide.
         var isCut = cuts.Count >= 3 && Enumerable.Range(0, cuts.Count + 1).Count(g => Enumerable.Range(0, rows.Count).Count(i => group[i] == g && full.Contains(i)) <= 1) > 0.8 * (cuts.Count + 1);
+        // Lines over the first line across the page, few of them with something in the first column, are the headings, however many lines they take.
+        var head = cuts.Count > 0 ? group.Count(g => g == 0) : 0;
+        if (head is < 2 or > 8 || head * 3 > rows.Count || Enumerable.Range(0, head).Count(i => filled[i].Contains(0)) > Math.Max(1, head / 2) || rows.Take(head).Zip(rows.Skip(1).Take(head - 1), (a, b) => b[0].Base - a[0].Base > 1.7 * b[0].Size).Any(far => far)) head = 0;
         // The headings over several columns, and the first of the rows that make up the row of the table being built.
         var over = placed.Where(p => p.Last > p.First).ToLookup(p => p.Piece.Row);
         var start = 0;
@@ -1107,7 +1110,7 @@ internal sealed class TableFinder(ReadContext context)
             if (group[i] != group[i - 1]) goesOn = false;
             else if (rows[i][0].Base - rows[start][0].Base < 0.8 * size && !filled[i].Overlaps(Enumerable.Range(start, i - start).SelectMany(k => filled[k]))) goesOn = true; // a text set in the middle of the height of its row
             else if (Enumerable.Range(start, i - start).SelectMany(k => over[k]).Any(h => filled[i].Count(c => c >= h.First && c <= h.Last) >= 2)) goesOn = false;
-            else if (isCut) goesOn = true;
+            else if (isCut || i < head) goesOn = true;
             else if (gap > 1.7 * size || filled[i].Count > 0.7 * columns && columns > 2) goesOn = false;
             else if (!filled[i].Contains(0)) goesOn = !numbers[i] && (filled[i].Count == 1 || step > 1.15 * gap) && filled[i].Overlaps(filled[i - 1]);
             else goesOn = filled[i].Count * 2 <= columns && !numbers[i] && (char.IsLower(starts[i]) || starts[i] == '(' || step > 1.25 * gap && filled[i].Count == 1);
