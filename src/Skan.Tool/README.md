@@ -3,8 +3,8 @@
 Reads documents from the command line, and for AI assistants over the Model Context Protocol: PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail and text. Plain C#, on Windows, Linux and macOS, with .NET 10 or later. Nothing leaves your computer.
 
 ```
-dnx Skan.Tool report.pdf                      # Markdown, without installing anything
-dotnet tool install --global Skan.Tool        # then: skan report.pdf
+dnx --prerelease Skan.Tool report.pdf                  # Markdown, without installing anything
+dotnet tool install --global --prerelease Skan.Tool    # then: skan report.pdf
 ```
 
 ```
@@ -25,7 +25,7 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 <!-- mcp-name: io.github.DamianTarnowski/skan -->
 
 ```json
-{ "mcpServers": { "skan": { "command": "dnx", "args": ["-y", "Skan.Tool", "mcp", "--root", "/path/to/documents"] } } }
+{ "mcpServers": { "skan": { "command": "dnx", "args": ["-y", "--prerelease", "Skan.Tool", "mcp", "--root", "/path/to/documents"] } } }
 ```
 
 | Tool | What it does |

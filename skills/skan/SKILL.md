@@ -9,8 +9,8 @@ license: Apache-2.0
 A .NET 10+ library in plain C#, without dependencies. A file from a stranger never throws: the answer is a document or a refusal with a reason.
 
 - Library: `dotnet add package Skan` (add `--prerelease` while there are only previews)
-- Command line: `dnx Skan.Tool file.pdf`, or `dotnet tool install --global Skan.Tool` and then `skan file.pdf`
-- MCP server: `dnx -y Skan.Tool mcp --root <folder>`
+- Command line: `dnx --prerelease Skan.Tool file.pdf`, or `dotnet tool install --global --prerelease Skan.Tool` and then `skan file.pdf`
+- MCP server: `dnx -y --prerelease Skan.Tool mcp --root <folder>`
 - Microsoft.Extensions.DataIngestion: package `Skan.DataIngestion`, class `SkanDocumentReader`
 
 ## Read a file

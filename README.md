@@ -56,7 +56,7 @@ It does not recognise letters in pictures. A page that is only a scan says so (`
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
 - `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
-- **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.
+- **Skan.Tool** is a command line tool and an MCP server: `dnx --prerelease Skan.Tool report.pdf`, or `dnx -y --prerelease Skan.Tool mcp --root folder` for an assistant.
 - **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
 - [skills/skan](https://github.com/DamianTarnowski/skan/blob/main/skills/skan/SKILL.md) teaches a coding agent how to use the library.
 

@@ -17,7 +17,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 ## Order
 
 1. First users: what real programs miss comes first.
-2. Tables without lines whose cells hold several lines, formulas in PDF, notes that go on over the page.
+2. Tables without lines whose cells hold several lines, formulas in PDF, notes that go on over the page, the place where the page cuts a paragraph.
 3. Recognition of letters in scans is not planned. Pages that need it are named, and their pictures are there for a program or a model that can see.
 
 ## Who checks the text
@@ -154,7 +154,7 @@ Files that could not be read, of those that are neither encrypted nor broken on 
 | ExcelDataReader | 1 of 4 |
 | MimeKit | 2 of 2 |
 
-The slowest took Skan 2.0 s, and the largest process had 295 MB. The tests have about eighty more such files, one for every loop that a file could keep running.
+The slowest took Skan 2.0 s, and the largest process had 295 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. The slowest we know of is a workbook of 9 KB (`.ods`) that says it has the same four cells in a million rows: it takes 4 to 9 seconds and 760 MB until it is refused.
 
 Damage at random (bytes changed, cut out, doubled) in 1,778 PDFs and in the files of the other formats: no exception, no process taken down.
 
@@ -162,13 +162,14 @@ Damage at random (bytes changed, cut out, doubled) in 1,778 PDFs and in the file
 
 One thread, a warmed-up process, a laptop with an Intel Core i7-12700H: an act of parliament of 203 pages takes 0.48 s, one of 343 pages 0.49 s, a book of 352 scanned pages with all its pictures 6.5 s, a web page of 4.7 MB 0.14 s, a CSV file of 13.6 MB 1.0 s.
 
-A program compiled ahead of time (NativeAOT) that reads all the formats has 10.7 MB, without a warning from the compiler, and gives the same answers for 3,689 files. The package has 1.3 MB.
+A program compiled ahead of time (NativeAOT) that reads all the formats has 11.6 MB, without a warning from the compiler, and gives the same answers for 3,689 files. The package has 1.4 MB.
 
 ## Known gaps
 
 - Letters in pictures are not recognised, and tables that are pictures are not found.
 - Tables without lines whose cells hold several lines each may be cut wrongly, and so may tables with grey columns and lines under some of the cells only. Tables in a cell of another table become text of that cell.
 - Formulas in PDF come out as a row of letters. Equations of Word come out as text.
+- PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures. A paragraph that runs over the page is one block on the page where it starts; `Locate` and `Chunks` know the pages of its parts, the block does not say where it was cut.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
 - Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, and Office files with a password: refused with a sentence that says so. PDFs with a password are read when you give it.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` that refers to another file is not given, only its result.
