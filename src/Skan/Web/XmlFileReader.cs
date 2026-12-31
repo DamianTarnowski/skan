@@ -145,7 +145,8 @@ internal sealed class XmlFileReader(ReadContext context)
             context.Work();
             if (child.IsLeaf) to.Append(child.Name.Length > 0 ? Shown(child) : child.Text); else Collect(child, to);
             Append(to, child.Attributes);
-            if (child.HasSpace) to.Append(' ');
+            // Two elements side by side are two things, <term>Variable</term><description>Name</description>, unless their names are as short as those that only change how letters look: b, i, sub.
+            if (child.HasSpace || child.Next is { Name: { Length: > 0 } next } && child.Name.Length > 0 && Math.Max(child.Name.Length, next.Length) > 3) to.Append(' ');
         }
     }
 

@@ -71,6 +71,7 @@ public class XmlFileTests
     [InlineData("<a><b><c><d>1</d></c></b><b><c><d>2</d><e>3</e></c></b></a>", "#a|#b|[0,0=c/d 0,1=c/e 1,0=1 2,0=2 2,1=3]")]
     [InlineData("<a><p>Some <b>bold</b> <i>words</i>, and more.</p></a>", "#a|Some bold words, and more.")]
     [InlineData("<a><c>See <see to='X'/> now.</c></a>", "#a|c: See (to: X) now.")]
+    [InlineData("<a><c>As in <t2>x</t2><term>y</term><i>z</i><b>H</b><sub>2</sub><b>O</b></c></a>", "#a|c: As in x y zH2O")]
     [InlineData("<a z='1'><b/><c> </c><d>&#x141;&amp;&lt;</d></a>", "#a|z: 1|b:|c:|d: Ł&<")]
     [InlineData("<x:a xmlns:x='u'><x:b><![CDATA[1 < 2]]></x:b><!-- no --><?no no?></x:a>", "#a|b: 1 < 2")]
     [InlineData("<a>only text</a>", "a: only text")]
