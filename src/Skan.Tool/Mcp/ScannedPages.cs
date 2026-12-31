@@ -59,7 +59,7 @@ internal static class ScannedPages
                 bytes += picture.Data.Length;
                 pictures++;
             }
-            if (all.Length == 0) contents.Add($"Page {page}: its picture could not be found.");
+            if (all.Length == 0) contents.Add($"Page {page}: there is no picture on it that is large enough to look at.");
             if (pictures > before) shown.Add(page);
         }
 
@@ -99,7 +99,7 @@ internal static class ScannedPages
             // Baseline, extended and progressive, with 8 bits for each sample.
             if (marker is 0xC0 or 0xC1 or 0xC2) 
                 return at + 10 <= data.Length && data[at + 4] == 8 && data[at + 9] is 1 or 3
-                    && BinaryPrimitives.ReadUInt16BigEndian(data[(at + 5)..]) is > 0 and <= LongestSide && BinaryPrimitives.ReadUInt16BigEndian(data[(at + 7)..]) is > 0 and <= LongestSide;
+                    && BinaryPrimitives.ReadUInt16BigEndian(data[(at + 5)..]) is > 2 and <= LongestSide && BinaryPrimitives.ReadUInt16BigEndian(data[(at + 7)..]) is > 2 and <= LongestSide;
             if (marker is >= 0xC3 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC)) return false;
             at += 2 + length;
         }
