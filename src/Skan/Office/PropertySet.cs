@@ -44,7 +44,7 @@ internal static class PropertySet
         int type = DocFile.U16(value, 0), length = (int)Math.Min(DocFile.U32(value, 4), Longest);
         if (type is not (30 or 31) || value.Length < 8) return null;
         var bytes = value[8..];
-        var encoding = type == 31 || page == 1200 ? Encoding.Unicode : page == 65001 ? Encoding.UTF8 : CodePagesEncodingProvider.Instance.GetEncoding(page) ?? Encoding.Latin1;
+        var encoding = type == 31 ? Encoding.Unicode : Charsets.Page(page) ?? Encoding.Latin1;
         var text = encoding.GetString(bytes[..Math.Min(bytes.Length, type == 31 ? length * 2 : length)]);
         var end = text.IndexOf('\0');
         return (end < 0 ? text : text[..end]).Trim() is { Length: > 0 } said ? said : null;

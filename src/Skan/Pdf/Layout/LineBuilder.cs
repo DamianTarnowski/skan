@@ -11,7 +11,14 @@ internal static class LineBuilder
     /// <summary>Rows of level words, from the top, each from the left. Small raised and lowered words are in the row of the word they touch.</summary>
     public static List<List<LayoutWord>> Rows(List<LayoutWord> words, ReadContext context)
     {
-        var sorted = words.Where(w => w.Angle == 0).OrderBy(w => w.Base).ThenBy(w => w.Left).ToList();
+        if (words.Count == 0) return [];
+        var sorted = words.FindAll(w => w.Angle == 0);
+        for (var i = 1; i < sorted.Count; i++)
+        {
+            if (sorted[i - 1].Base.CompareTo(sorted[i].Base) is var order && (order != 0 ? order : sorted[i - 1].Left.CompareTo(sorted[i].Left)) <= 0) continue;
+            sorted = [.. sorted.OrderBy(w => w.Base).ThenBy(w => w.Left)];
+            break;
+        }
         context.Work(sorted.Count * 4L);
         var rows = new List<List<LayoutWord>>();
         for (var i = 0; i < sorted.Count;)

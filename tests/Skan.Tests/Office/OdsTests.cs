@@ -90,6 +90,8 @@ public class OdsTests
     [InlineData("hidden")]
     [InlineData("formula")]
     [InlineData("groups")]
+    [InlineData("long text")]
+    [InlineData("long text in white")]
     public void A_file_made_to_hurt_ends_soon(string trap)
     {
         const string most = "2147483647";
@@ -100,10 +102,14 @@ public class OdsTests
             "merged" => Row(Cell("", $"table:number-columns-spanned=\"{most}\" table:number-rows-spanned=\"{most}\" table:number-columns-repeated=\"{most}\""), $"table:number-rows-repeated=\"{most}\""),
             "hidden" => string.Concat(Enumerable.Repeat($"<table:table-column table:visibility=\"collapse\" table:number-columns-repeated=\"1000\"/>", 50_000)) + Row(Cell("x")),
             "formula" => Row(Value(1, "1", $"table:formula=\"of:={string.Concat(Enumerable.Repeat("[.A1]", 20_000))}\" table:number-columns-repeated=\"16384\""), "table:number-rows-repeated=\"1000\""),
+            "long text" => Row(Cell(new string('a', 1_000_000), "table:number-columns-repeated=\"16384\"")),
+            "long text in white" => Row(Cell(new string('a', 1_000_000), "table:style-name=\"W\" table:number-columns-repeated=\"16384\"")),
             _ => string.Concat(Enumerable.Repeat("<table:table-row-group>", 100_000)),
-        });
+        }, "<style:style style:name=\"W\" style:family=\"table-cell\"><style:text-properties fo:color=\"#ffffff\"/></style:style>");
         var watch = Stopwatch.StartNew();
-        _ = Document.Read(file);
+        var result = Document.Read(file);
+        // A text that stands in a thousand cells is counted a thousand times.
+        if (trap.StartsWith("long", StringComparison.Ordinal)) Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(result).Reason);
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, Patience.Seconds(20));
     }
 

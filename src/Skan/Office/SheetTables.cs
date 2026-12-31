@@ -20,7 +20,7 @@ internal static class SheetTables
         foreach (var area in merged) spans.TryAdd((area.Top, area.Left), area);
         foreach (var band in Bands(cells.ToArray(), spans, context))
             foreach (var part in Sides(band, spans, context))
-                yield return Make(part, spans, headers, frozen, name, page);
+                yield return Make(part, spans, headers, frozen, name, page, context);
     }
 
     /// <summary>Parts cells at every gap of empty rows.</summary>
@@ -98,7 +98,7 @@ internal static class SheetTables
         return [.. sides.SelectMany(side => Bands(side.ToArray(), spans, context))];
     }
 
-    private static Table Make(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page)
+    private static Table Make(ArraySegment<Cell> cells, Dictionary<(int, int), Area> spans, List<Area> headers, int frozen, string name, int page, ReadContext context)
     {
         var rows = new List<int>();
         var known = new HashSet<int>();
@@ -119,6 +119,7 @@ internal static class SheetTables
             made.Add(one);
         }
         var top = 0;
+        context.Work(headers.Count);
         foreach (var header in headers)
             if (header.Top == rows[0] && header.Left <= columns[^1] && header.Right >= columns[0]) top = Upto(rows, header.Bottom);
         if (top == 0 && frozen > 0 && Upto(rows, frozen) is >= 1 and <= MostHeaders and var above && above < rows.Count) top = above;

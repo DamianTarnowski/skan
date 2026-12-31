@@ -47,9 +47,13 @@ internal sealed class NumberFormat
     /// <summary>Whether numbers are shown as they are.</summary>
     public bool IsPlain { get; }
 
+    /// <summary>How many signs the format has, all of which a number may go through.</summary>
+    public int Length { get; }
+
     public NumberFormat(string code)
     {
         if (code.Length > LongestCode) code = "General";
+        Length = code.Length;
         for (var at = 0; at <= code.Length && _sections.Count < MostSections; at++) _sections.Add(Read(code, at, out at));
         IsPlain = _sections is [{ IsGeneral: true, Tokens.Count: 1 }];
     }

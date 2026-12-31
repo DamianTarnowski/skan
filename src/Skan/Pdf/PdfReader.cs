@@ -28,7 +28,7 @@ internal static class PdfReader
             var drawing = reader.Read(pages[number - 1], number);
             var isRecognised = HiddenGlyphs.Mark(drawing, context);
             var frame = Frame.Of(drawing);
-            var words = WordBuilder.Words(drawing, frame.Turn, g => context.KeepHidden || g.Hidden is null);
+            var words = WordBuilder.Words(drawing, frame.Turn, (in g) => context.KeepHidden || g.Hidden is null);
             context.Work(words.Count);
             foreach (var word in words) Link(word, frame, drawing, context);
             Hide(drawing, number, context);
@@ -74,7 +74,7 @@ internal static class PdfReader
         foreach (var (reason, text) in page.Unseen) context.Hide(text.ToString(), reason, number);
         foreach (var reason in page.Glyphs.Where(g => g.Hidden is not null).Select(g => g.Hidden!.Value).Distinct().Order().ToList())
         {
-            var words = WordBuilder.Words(page, 0, g => g.Hidden == reason);
+            var words = WordBuilder.Words(page, 0, (in g) => g.Hidden == reason);
             foreach (var line in LineBuilder.Lines(words, context)) context.Hide(line.Text, reason, number, line.Bounds);
         }
     }

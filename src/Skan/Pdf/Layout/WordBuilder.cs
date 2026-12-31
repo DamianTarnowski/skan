@@ -11,10 +11,17 @@ internal static class WordBuilder
 
     private readonly record struct Placed(int Index, double Left, double Right, double Base);
 
+    // The order in which they were drawn decides between glyphs at one place, so that an accent stays behind its letter.
+    private static readonly Comparer<Placed> ByLine = Comparer<Placed>.Create((a, b) => a.Base != b.Base ? a.Base.CompareTo(b.Base) : a.Index.CompareTo(b.Index));
+    private static readonly Comparer<Placed> AlongLine = Comparer<Placed>.Create((a, b) => a.Left != b.Left ? a.Left.CompareTo(b.Left) : a.Index.CompareTo(b.Index));
+
+    /// <summary>Whether a glyph is one of those that are asked for.</summary>
+    public delegate bool Wanted(in Glyph glyph);
+
     /// <param name="page">The page.</param>
     /// <param name="turn">How far the page is turned for reading, in degrees, when most of its text runs up or down.</param>
     /// <param name="wanted">Which glyphs to take.</param>
-    public static List<LayoutWord> Words(PageDrawing page, short turn, Func<Glyph, bool> wanted)
+    public static List<LayoutWord> Words(PageDrawing page, short turn, Wanted wanted)
     {
         var glyphs = CollectionsMarshal.AsSpan(page.Glyphs);
         var words = new List<LayoutWord>();
@@ -23,7 +30,7 @@ internal static class WordBuilder
         for (var i = 0; i < glyphs.Length; i++)
         {
             ref readonly var g = ref glyphs[i];
-            if (!wanted(g)) continue;
+            if (!wanted(in g)) continue;
             if (!IsSpace(g.Text))
             {
                 // Some programs make letters bold by printing them twice, a hair apart.
@@ -55,18 +62,28 @@ internal static class WordBuilder
             double from = g.X0 * cos + g.Y0 * sin, to = g.X1 * cos + g.Y1 * sin;
             run[i] = new(indexes[i], Math.Min(from, to), Math.Max(from, to), g.Y0 * cos - g.X0 * sin);
         }
-        Array.Sort(run, (a, b) => a.Base != b.Base ? a.Base.CompareTo(b.Base) : a.Index.CompareTo(b.Index));
+        Sort(run, ByLine);
         for (var i = 0; i < run.Length;)
         {
             var end = i;
             var size = glyphs[run[i].Index].Size;
             while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(size, glyphs[run[end].Index].Size))) end++;
-            // The order in which they were drawn decides between glyphs at one place, so that an accent stays behind its letter.
-            Array.Sort(run, i, end - i, Comparer<Placed>.Create((a, b) => a.Left != b.Left ? a.Left.CompareTo(b.Left) : a.Index.CompareTo(b.Index)));
+            Sort(run.AsSpan(i, end - i), AlongLine);
             Split(glyphs, run.AsSpan(i, end - i), angle, words);
             i = end;
         }
         if (angle != 0 && words.Count > 0) Upright(words, angle);
+    }
+
+    /// <summary>Most files draw their text in the order in which it is read, and then there is nothing to do.</summary>
+    private static void Sort(Span<Placed> glyphs, Comparer<Placed> order)
+    {
+        for (var i = 1; i < glyphs.Length; i++)
+        {
+            if (order.Compare(glyphs[i - 1], glyphs[i]) <= 0) continue;
+            glyphs.Sort(order);
+            return;
+        }
     }
 
     private static double Exact(double v) => Math.Abs(v) < 1e-9 ? 0 : Math.Abs(v - 1) < 1e-9 ? 1 : Math.Abs(v + 1) < 1e-9 ? -1 : v;
@@ -140,7 +157,8 @@ internal static class WordBuilder
         }
         var word = text.ToString().Trim();
         if (word.Length == 0) return;
-        if (!word.IsNormalized()) word = word.Normalize();
+        // Before the first combining mark, U+0300, every letter is in its normal form, and asking the system costs as much as the rest of the word.
+        if (word.AsSpan().ContainsAnyInRange('\u0300', '\uFFFF') && !word.IsNormalized()) word = word.Normalize();
         words.Add(new()
         {
             Text = word, Left = left, Right = right, Base = part[0].Base, Size = size, Top = top, Bottom = bottom, Angle = angle, Mark = glyphs[part[0].Index].Mark,
