@@ -52,7 +52,7 @@ internal sealed partial class Jbig2Reader
         _context = context;
         Page = new(width, height);
         context.Unpacked(Page.Bytes.Length);
-        _pixels = 16L * width * height + (1 << 26);
+        _pixels = 16L * width * height + (1 << 25);
     }
 
     /// <summary>A header of a segment (7.2) and where its data are.</summary>
@@ -219,6 +219,22 @@ internal sealed partial class Jbig2Reader
         return new((int)width, (int)height);
     }
 
+    /// <summary>Decodes a picture from its neighbours, see <see cref="Jbig2Pixels.Direct"/>. False when it would cost too much: pixels that have to be fetched one by one count four times.</summary>
+    private bool Direct(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, sbyte[] places, Jbig2Picture? skip = null)
+    {
+        if ((skip is not null || Jbig2Pixels.Moved(template, places) != 0) && !Spend(3L * picture.Width * picture.Height)) return false;
+        Jbig2Pixels.Direct(ref coder, states, picture, template, typical, places, skip, _context);
+        return true;
+    }
+
+    /// <summary>Makes a better version of a picture, see <see cref="Jbig2Pixels.Refine"/>. False when it would cost too much.</summary>
+    private bool Refine(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, sbyte[] places, Jbig2Picture old, long dx = 0, long dy = 0)
+    {
+        if (!Spend(3L * picture.Width * picture.Height)) return false;
+        Jbig2Pixels.Refine(ref coder, states, picture, template, typical, places, old, dx, dy, _context);
+        return true;
+    }
+
     private bool Spend(long pixels) => (_pixels -= pixels) >= 0;
 
     private void Draw(Jbig2Picture on, Jbig2Picture picture, long x, long y, Jbig2Operator how)
@@ -272,8 +288,7 @@ internal sealed partial class Jbig2Reader
             return true;
         }
         var coder = new Jbig2Arithmetic(data);
-        Jbig2Pixels.Direct(ref coder, States(Jbig2Pixels.States(template)), picture, template, (flags & 8) != 0, places, null, _context);
-        return true;
+        return Direct(ref coder, States(Jbig2Pixels.States(template)), picture, template, (flags & 8) != 0, places);
     }
 
     /// <summary>A refinement region (7.4.7): a better version of an earlier region, or of what the page shows there.</summary>
@@ -291,7 +306,7 @@ internal sealed partial class Jbig2Reader
         if (old is null) return false;
         if (earlier.Count == 0) Draw(old, Page, -(long)place.X, -(long)place.Y, Jbig2Operator.Replace);
         var coder = new Jbig2Arithmetic(data);
-        Jbig2Pixels.Refine(ref coder, States(Jbig2Pixels.RefinementStates), better, template, (flags & 2) != 0, places, old, 0, 0, _context);
+        if (!Refine(ref coder, States(Jbig2Pixels.RefinementStates), better, template, (flags & 2) != 0, places, old)) return false;
         picture = better;
         return true;
     }
@@ -313,7 +328,7 @@ internal sealed partial class Jbig2Reader
             var places = (sbyte[])Jbig2Pixels.UsualPlaces(template).Clone();
             (places[0], places[1]) = ((sbyte)-width, 0);
             var coder = new Jbig2Arithmetic(data);
-            Jbig2Pixels.Direct(ref coder, States(Jbig2Pixels.States(template)), all, template, false, places, null, _context);
+            if (!Direct(ref coder, States(Jbig2Pixels.States(template)), all, template, false, places)) return null;
         }
         var items = new Jbig2Picture[count];
         for (var i = 0; i < items.Length; i++)
@@ -375,7 +390,7 @@ internal sealed partial class Jbig2Reader
                 CcittFax.DecodeInto(data, plane.Bytes, plane.Width, plane.Height, _context, out var used);
                 data = data[used..];
             }
-            else Jbig2Pixels.Direct(ref coder, states, plane, template, false, Jbig2Pixels.UsualPlaces(template), skip, _context);
+            else if (!Direct(ref coder, states, plane, template, false, Jbig2Pixels.UsualPlaces(template), skip)) return false;
             if (before is not null) Draw(plane, before, 0, 0, Jbig2Operator.Xor);
             before = plane;
             _context.Work(values.Length / 16);

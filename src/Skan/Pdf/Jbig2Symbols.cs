@@ -128,16 +128,12 @@ internal sealed partial class Jbig2Reader
         long size = 0;
         if (text.Huffman && (!text.Size!.Read(ref bits, out size) || size < 0)) return null;
         if (New(width, height) is not { } better) return null;
-        if (!text.Huffman)
-        {
-            Jbig2Pixels.Refine(ref coder, text.States, better, text.Template, false, text.Places, old, shiftX + x, shiftY + y, _context);
-            return better;
-        }
+        if (!text.Huffman) return Refine(ref coder, text.States, better, text.Template, false, text.Places, old, shiftX + x, shiftY + y) ? better : null;
         // Between Huffman codes stands a piece for the arithmetic coder, on whole bytes and with its length before it.
         bits.Align();
         var rest = bits.Rest;
         var own = new Jbig2Arithmetic(rest[..(int)Math.Min(size, rest.Length)]);
-        Jbig2Pixels.Refine(ref own, text.States, better, text.Template, false, text.Places, old, shiftX + x, shiftY + y, _context);
+        if (!Refine(ref own, text.States, better, text.Template, false, text.Places, old, shiftX + x, shiftY + y)) return null;
         bits.Align(size);
         return better;
     }
@@ -299,8 +295,7 @@ internal sealed partial class Jbig2Reader
                 if (!built)
                 {
                     symbol = New(width, height);
-                    if (symbol is null) return null;
-                    Jbig2Pixels.Direct(ref coder, direct, symbol, template, false, places, null, _context);
+                    if (symbol is null || !Direct(ref coder, direct, symbol, template, false, places)) return null;
                 }
                 else
                 {

@@ -29,14 +29,21 @@ internal static class Jbig2Pixels
 
     public static sbyte[] UsualPlaces(int template) => Templates[template].Usual;
 
+    /// <summary>Which of the movable pixels do not lie where they usually do, a bit for each.</summary>
+    public static int Moved(int template, ReadOnlySpan<sbyte> places)
+    {
+        var (usual, moved) = (Templates[template].Usual, 0);
+        for (var i = 0; i < usual.Length; i++)
+            if (places[i] != usual[i]) moved |= 1 << i / 2;
+        return moved;
+    }
+
     /// <summary>Decodes a picture where every pixel is foretold from its neighbours. Those in <paramref name="skip"/> are not written and stay white. The caller has counted the pixels.</summary>
     public static void Direct(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, ReadOnlySpan<sbyte> places, Jbig2Picture? skip, ReadContext context)
     {
         var t = Templates[template];
         int width = picture.Width, stride = picture.Stride;
-        var moved = 0;
-        for (var i = 0; i < t.Movable.Length; i++)
-            if (places[2 * i] != t.Usual[2 * i] || places[2 * i + 1] != t.Usual[2 * i + 1]) moved |= 1 << i;
+        var moved = Moved(template, places);
         // After a step to the right each pixel is one bit higher; these are the bits that then hold a pixel of the same row, the others get a new one.
         var keep = (1 << t.Bits) - 1 & ~(1 | 1 << t.At1 | 1 << t.At2);
         ReadOnlySpan<byte> white = new byte[stride], above = white, before = white;
