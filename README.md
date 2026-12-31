@@ -42,13 +42,14 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | | |
 |---|---|
 | PDF | the order of reading in columns, headings, lists, tables with and without lines, notes, page headers and footers, links, filled forms (also XFA), pictures, attached files such as the XML of an electronic invoice, bookmarks, tags; encrypted files with their password |
-| Word (`.docx`, `.doc`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; changes as they would be accepted |
+| Word (`.docx`, `.doc`), RTF (`.rtf`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; changes as they would be accepted |
 | Excel (`.xlsx`) | cells as Excel shows them, with number, formula and address; several tables in one sheet |
 | PowerPoint (`.pptx`) | slides in order of reading, tables, charts as tables, speaker notes |
 | Mail (`.eml`, `.msg`) | who, when, the text, attachments, mails inside mails, `winmail.dat` |
+| Books (`.epub`) | every part in the order of reading as a page with its name from the table of contents, notes, pictures; an encrypted book says so |
 | HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
 
-It does not recognise letters in pictures. A page that is only a scan says so (`page.NeedsOcr`) and gives its picture, and `PdfPages.Take` puts chosen pages into a small PDF of their own for a model that can see. The old `.xls` and `.ppt`, `.xlsb` and `.rtf` are turned away with a sentence that says what to do.
+It does not recognise letters in pictures. A page that is only a scan says so (`page.NeedsOcr`) and gives its picture, and `PdfPages.Take` puts chosen pages into a small PDF of their own for a model that can see. The old `.xls` and `.ppt`, and `.xlsb` are turned away with a sentence that says what to do.
 
 ## For AI
 

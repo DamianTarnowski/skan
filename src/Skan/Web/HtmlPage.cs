@@ -17,7 +17,7 @@ internal sealed partial class HtmlPage
     private readonly ReadContext _context;
     private readonly bool _mail, _keep;
     private readonly Func<string, (string? Type, ReadOnlyMemory<byte> Data)>? _attached;
-    private readonly HtmlStyleSheet _sheet = new();
+    private HtmlStyleSheet _sheet = new();
     private readonly Element[] _open = new Element[MostOpen + 1];
     private readonly int[] _counts = new int[(int)HtmlTag.Xmp + 1];
     private readonly Stack<List> _lists = new();

@@ -20,9 +20,10 @@ internal sealed class EpubReader
     private readonly Dictionary<string, Item> _items = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _locked = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string?> _styles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HtmlStyleSheet> _styles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, byte[]?> _pictures = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = [];
+    private readonly HashSet<string> _fallbacks = new(StringComparer.OrdinalIgnoreCase);
     private DocumentInfo _info = new();
     private string? _contents;
 
@@ -224,7 +225,10 @@ internal sealed class EpubReader
     private IReadOnlyList<Block> Part(Item part, int number)
     {
         // A part of a kind not every program reads names another one that says the same.
-        for (var i = 0; i < 16 && !IsPage(part) && part.Fallback is { } next && _items.TryGetValue(next, out var other); i++) part = other;
+        var other = part;
+        for (var i = 0; i < 16 && !IsPage(other) && other.Fallback is { } next && _items.TryGetValue(next, out var found); i++) other = found;
+        // One page of text may stand for all the pictures of a comic; it is read once.
+        if (IsPage(other) && (other == part || _fallbacks.Add(other.Path))) part = other;
         Unlocked(part.Path);
         if (part.Type.StartsWith("image/", StringComparison.Ordinal) && part.Type != "image/svg+xml") return [Picture(new(), part.Path)];
         if (!IsPage(part) && part.Type != "image/svg+xml")
@@ -240,18 +244,28 @@ internal sealed class EpubReader
         var folder = Folder(part.Path);
         var page = new HtmlPage(_context)
         {
-            Book = new(number, (picture, address) => PathOf(folder, address) is { } path ? Picture(picture, path) : picture, address => PathOf(folder, address) is { } path ? Styles(path) : null),
+            Book = new(number, (picture, address) => PathOf(folder, address) is { } path ? Picture(picture, path) : picture, (addresses, own) => Styles(folder, addresses, own)),
         };
         return page.Read(HtmlReader.Decode(bytes, null));
     }
 
     private static bool IsPage(Item part) => part.Type is "application/xhtml+xml" or "text/html" or "text/x-oeb1-document" or "application/x-dtbook+xml" or "application/xml" or "text/xml" or "";
 
-    private string? Styles(string path)
+    /// <summary>Hundreds of pages mostly share the same sheets, so they are read once for all of them.</summary>
+    private HtmlStyleSheet Styles(string folder, IReadOnlyList<string> addresses, bool own)
     {
-        if (_styles.TryGetValue(path, out var known)) return known;
-        var css = _locked.Contains(path) || _package.Bytes(path) is not { } bytes ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-        return _styles[path] = css;
+        var paths = addresses.Select(a => PathOf(folder, a) ?? "").ToList();
+        var key = string.Join('\n', paths);
+        if (!own && _styles.TryGetValue(key, out var known)) return known;
+        var sheet = new HtmlStyleSheet();
+        foreach (var path in paths)
+        {
+            if (path.Length == 0 || _locked.Contains(path) || _package.Bytes(path) is not { } bytes) { sheet.Incomplete = true; continue; }
+            _context.Work(1 + bytes.Length / 4);
+            sheet.Read(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), _context);
+        }
+        if (!own) _styles[key] = sheet;
+        return sheet;
     }
 
     private Picture Picture(Picture picture, string path)

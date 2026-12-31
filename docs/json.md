@@ -34,7 +34,7 @@
 | Property | Type | |
 |---|---|---|
 | `skan` | number | Version of the shape: 1. Always there, except in a document inside an attachment. |
-| `format` | text | `pdf`, `docx`, `xlsx`, `pptx`, `odt`, `doc`, `html`, `csv`, `eml`, `msg`, `text`. Always there. |
+| `format` | text | `pdf`, `docx`, `xlsx`, `pptx`, `odt`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`. Always there. |
 | `pageCount` | number | Pages of the file, read or not. Missing in formats without pages. |
 | `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |
 | `mail` | object | `subject`, `from`, `to`, `cc` (texts), `date` (ISO 8601). |

@@ -3,8 +3,8 @@ namespace Skan.Web;
 /// <summary>What a page of a book takes from the files around it.</summary>
 /// <param name="Page">Number of the page in the book.</param>
 /// <param name="Picture">Adds what is known about a picture, by the address the page gives.</param>
-/// <param name="Styles">Finds a style sheet by the address the page gives; null when it is not in the book.</param>
-internal sealed record HtmlBook(int Page, Func<Picture, string, Picture> Picture, Func<string, string?> Styles);
+/// <param name="Styles">The rules of the style sheets at some addresses; the second value says that the page adds rules of its own, so they may not be shared.</param>
+internal sealed record HtmlBook(int Page, Func<Picture, string, Picture> Picture, Func<IReadOnlyList<string>, bool, HtmlStyleSheet> Styles);
 
 internal sealed partial class HtmlPage
 {
@@ -12,22 +12,19 @@ internal sealed partial class HtmlPage
 
     private void ReadLinkedStyles(string html)
     {
-        _stylesKnown = true;
+        var addresses = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var tokens = new HtmlTokens(html, _context, xml: true);
         for (var token = tokens.Next(); token != HtmlToken.End; token = tokens.Next())
         {
             if (token != HtmlToken.Open) continue;
-            if (tokens.Tag == HtmlTag.Body) return;
+            if (tokens.Tag == HtmlTag.Body) break;
             if (HtmlTags.Traits(tokens.Tag).HasFlag(HtmlTraits.Raw) && !tokens.SelfClosing) tokens.RawText();
-            if (tokens.Tag != HtmlTag.Link || !tokens.Raw(HtmlAttribute.Rel).Contains("stylesheet", StringComparison.OrdinalIgnoreCase) || tokens.Raw(HtmlAttribute.Rel).Contains("alternate", StringComparison.OrdinalIgnoreCase)) continue;
-            if (tokens[HtmlAttribute.Href] is { } address && Book!.Styles(address) is { } css)
-            {
-                // Hundreds of pages may share one sheet, so each time counts.
-                _context.Work(1 + css.Length / 16);
-                _sheet.Read(css, _context);
-            }
-            else _stylesKnown = false;
+            if (tokens.Tag == HtmlTag.Link && tokens.Raw(HtmlAttribute.Rel).Contains("stylesheet", StringComparison.OrdinalIgnoreCase) && !tokens.Raw(HtmlAttribute.Rel).Contains("alternate", StringComparison.OrdinalIgnoreCase)
+                && tokens[HtmlAttribute.Href] is { } address && seen.Add(address)) addresses.Add(address);
         }
+        if (addresses.Count > 0) _sheet = Book!.Styles(addresses, html.Contains("<style", StringComparison.OrdinalIgnoreCase));
+        _stylesKnown = !_sheet.Incomplete;
     }
 
     /// <summary>Whether one of the meanings given to an element in a book is this one.</summary>

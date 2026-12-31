@@ -1,6 +1,6 @@
 # Skan
 
-> A .NET 10+ library in plain C#, without dependencies, that reads documents from strangers (PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV, mail, text) and gives back text with its structure and its place on the page, for programs and language models. A bad file is an answer and not an exception. Apache-2.0.
+> A .NET 10+ library in plain C#, without dependencies, that reads documents from strangers (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail, text) and gives back text with its structure and its place on the page, for programs and language models. A bad file is an answer and not an exception. Apache-2.0.
 
 Packages: `Skan` (the library), `Skan.Tool` (command `skan` and an MCP server, `skan mcp`), `Skan.DataIngestion` (reader for Microsoft.Extensions.DataIngestion).
 
