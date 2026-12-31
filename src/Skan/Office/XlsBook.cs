@@ -47,7 +47,7 @@ internal sealed class XlsBook
     private readonly List<int> _fontColours = [];
     private readonly List<Written> _written = [];
     private readonly Dictionary<int, string> _codes = [];
-    private readonly Dictionary<string, NumberFormat> _formats = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, NumberFormat> _formats = []; // by number: a code may be long and used by every style
     private readonly int[] _colours = [.. Usual];
     private readonly List<(string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts)> _texts = [];
     private XlsxStyles.Style?[] _styles = [];
@@ -282,8 +282,7 @@ internal sealed class XlsBook
         if (_styles[index] is { } known) return known;
         var (font, number, pattern, fore) = _written[index];
         // The day and month of format 14 change places with the country, whatever is written for it.
-        var code = number != 14 && _codes.TryGetValue(number, out var own) ? own : NumberFormat.OfNumber(number);
-        if (!_formats.TryGetValue(code, out var format)) _formats[code] = format = new(code);
+        if (!_formats.TryGetValue(number, out var format)) _formats[number] = format = new(number != 14 && _codes.TryGetValue(number, out var own) ? own : NumberFormat.OfNumber(number));
         var look = FontAt(font);
         if (FontIndex(font) is var at && at < _fonts.Count) look.Colour = _fontColours[at] == 0x7FFF ? null : Colour(_fontColours[at]);
         look.Behind = pattern == 0 ? null : pattern == 1 ? Colour(fore) : Look.Unknown;
