@@ -79,6 +79,6 @@ public class PackageTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var spaces = new string(' ', 9_000_000);
         Assert.Equal("ab", ((Paragraph)Assert.Single(Read(Docx(P(spaces) + "<w:p><w:r><w:t xml:space=\"preserve\">" + spaces + "ab" + spaces[..1_000_000] + "</w:t></w:r></w:p>")).Blocks)).Text);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"took {clock.Elapsed}");
     }
 }

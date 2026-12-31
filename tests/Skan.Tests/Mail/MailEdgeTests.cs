@@ -58,7 +58,7 @@ public class MailEdgeTests
         };
         var clock = Stopwatch.StartNew();
         _ = Document.Read(Encoding.ASCII.GetBytes(mail), Named);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{name} took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"{name} took {clock.Elapsed}");
     }
 
     [Fact]

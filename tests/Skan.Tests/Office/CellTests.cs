@@ -72,7 +72,7 @@ public class CellTests
         var many = string.Concat(Enumerable.Repeat("_x0041_", 1_500_000));
         Assert.Equal(1_500_000, Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings(many)))))[0].Length);
         Assert.Equal(1_500_000, Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"str\"><v>" + many + "</v></c></row></sheetData>"])))[0].Length);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"took {clock.Elapsed}");
     }
 
     [Fact]

@@ -302,7 +302,7 @@ public class LocateTests
         var document = Doc(new Paragraph(string.Concat(Enumerable.Repeat("abcd ", 20_000))) { Page = 1, Bounds = new(0, 0, 9, 9) }) with { Pages = [.. Enumerable.Range(1, 12).Select(i => new DocumentPage(i) { Words = empty })] };
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.NotEmpty(document.Locate("abcd", new() { MaxMatches = 100_000 }));
-        Assert.True(clock.Elapsed.TotalSeconds < 60, clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience.Seconds(60), clock.Elapsed.ToString());
     }
 
     [Fact]
