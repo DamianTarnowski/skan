@@ -41,5 +41,10 @@ internal static class ExactNumber
     }
 
     /// <summary>The number of a cell, as exact as the file has it.</summary>
-    public static decimal? Of(TableCell cell) => cell.Number is not { } number ? null : cell.Exact is decimal exact && (double)exact == number ? exact : Of(number);
+    public static decimal? Of(TableCell cell) => cell.Number is not { } number ? null : Beyond(cell) ?? Of(number);
+
+    /// <summary>The number of a cell with more digits than a double, unless somebody has given the cell another number since.</summary>
+    public static decimal? Beyond(TableCell cell) =>
+        // .NET 10 and 11 turn such a decimal into neighbouring doubles, so they are compared with a little room.
+        cell is { Number: { } number, Exact: decimal exact } && Math.Abs((double)exact - number) <= 1e-15 * Math.Abs(number) ? exact : null;
 }

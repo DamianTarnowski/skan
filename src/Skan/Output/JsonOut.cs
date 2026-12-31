@@ -149,7 +149,7 @@ internal sealed class JsonOut
         if (cell.ColumnSpan != 1) _to.WriteNumber("columnSpan", cell.ColumnSpan);
         if (cell.Number is { } number && double.IsFinite(number))
         {
-            if (cell.Exact is decimal exact && (double)exact == number) _to.WriteNumber("number", exact); else _to.WriteNumber("number", number);
+            if (Skan.Values.ExactNumber.Beyond(cell) is { } exact) _to.WriteNumber("number", exact); else _to.WriteNumber("number", number);
         }
         Text("formula", cell.Formula);
         Text("address", cell.Address);
