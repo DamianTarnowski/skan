@@ -19,8 +19,8 @@ internal static class Formats
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(data);
         // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
         if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
-        if (IsRtf(d)) return (DocumentFormat.Rtf, null);
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        if (IsRtf(d, extension)) return (DocumentFormat.Rtf, null);
         if (IsPdf(d, extension)) return (DocumentFormat.Pdf, null);
         if (extension is ".eml") return (DocumentFormat.Eml, null); // before the look at its bytes: old mails have some that no text should
         var head = Head(d);
@@ -34,7 +34,7 @@ internal static class Formats
         if (extension is ".md" or ".markdown" or ".mdown" or ".mkd") return (DocumentFormat.Text, null); // may begin with comments and elements of HTML, or with lines that look like those of a mail
         if (IsHtml(start, extension is ".txt")) return (DocumentFormat.Html, null);
         if (OldXml(start) is { } advice) return (null, advice);
-        if (IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && (d.IndexOf("\n\nFrom "u8) >= 0 || d.IndexOf("\n\r\nFrom "u8) >= 0))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
+        if (IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && HasMore(d))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
         return (DocumentFormat.Text, null);
     }
 
@@ -43,10 +43,10 @@ internal static class Formats
 
     private const string Blank = " \t\r\n\uFEFF";
 
-    private static bool IsRtf(ReadOnlySpan<byte> d)
+    private static bool IsRtf(ReadOnlySpan<byte> d, string extension)
     {
         var start = d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8);
-        return start.StartsWith("{\\rtf"u8) && !(start.Length > 6 && start[5] == ' ' && char.IsAsciiLetter((char)start[6])); // "{\rtf is how such files begin" is a sentence
+        return start.StartsWith("{\\rtf"u8) && (extension is ".rtf" || !(start.Length > 6 && start[5] == ' ' && char.IsAsciiLetter((char)start[6]))); // "{\rtf is how such files begin" is a sentence
     }
 
     /// <summary>Whether a text says of itself that it is a web page.</summary>
@@ -228,12 +228,31 @@ internal static class Formats
         return Encoding.UTF8.GetString(part);
     }
 
+    /// <summary>Whether a line is the one that a mailbox puts before a mail: from whom, and a date with its hour and its year.</summary>
+    private static bool IsPostmark(ReadOnlySpan<char> line) => line.StartsWith("From ") && line.Contains(':') && char.IsAsciiDigit(line.TrimEnd()[^1]);
+
+    /// <summary>Whether another mail begins after an empty line, as in a mailbox. People begin paragraphs with "From" too, even such as "From Monday we meet at 10:00", so a header has to follow.</summary>
+    private static bool HasMore(ReadOnlySpan<byte> d)
+    {
+        for (int at; (at = d.IndexOf("\nFrom "u8)) >= 0; d = d[(at + 6)..])
+        {
+            var before = d[..at];
+            if (before.EndsWith("\r"u8)) before = before[..^1];
+            if (!before.EndsWith("\n"u8)) continue;
+            var line = d[(at + 1)..];
+            var end = line.IndexOf((byte)'\n');
+            if (end < 0) return false;
+            var next = line[(end + 1)..];
+            if (end < 1_000 && IsPostmark(Encoding.Latin1.GetString(line[..end])) && next[..Math.Min(next.Length, 100)].IndexOfAnyExceptInRange((byte)'!', (byte)'~') is var stop && next[..(stop < 0 ? Math.Min(next.Length, 100) : stop)].Contains((byte)':')) return true;
+        }
+        return false;
+    }
+
     /// <summary>Whether a text begins with the headers of a mail. When it is cut, because the file goes on, its last line may be only a half of one.</summary>
     private static bool IsMail(ReadOnlySpan<char> head, bool isCut)
     {
         if (isCut) head = head[..Math.Max(0, head.LastIndexOf('\n'))];
-        // The line that a mailbox puts before a mail: from whom, and a date with its hour and its year.
-        if (head.StartsWith("From ") && head.IndexOf('\n') is > 0 and var end && head[..end].Contains(':') && char.IsAsciiDigit(head[..end].TrimEnd()[^1])) head = head[(end + 1)..];
+        if (head.IndexOf('\n') is > 0 and var end && IsPostmark(head[..end])) head = head[(end + 1)..];
         var names = 0;
         var isSent = false; // people begin notes with "Date:" and "To:" as well
         foreach (var line in head.EnumerateLines())
