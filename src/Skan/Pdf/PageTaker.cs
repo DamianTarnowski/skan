@@ -97,7 +97,7 @@ internal sealed class PageTaker(PdfFile file, ReadContext context)
                 Text(b ? " true" : " false");
                 break;
             case double n:
-                Text(" " + n.ToString("0.######", CultureInfo.InvariantCulture));
+                Text(" " + n.ToString("0.############", CultureInfo.InvariantCulture));
                 break;
             case Name name:
                 Key(name.Value);
