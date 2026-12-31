@@ -73,10 +73,17 @@ public class DocxTrapTests
     [Fact]
     public void A_comment_the_text_does_not_refer_to_is_not_shown()
     {
-        var document = Read(Docx(P("text") + "<w:p><w:del><w:r><w:commentReference w:id=\"0\"/></w:r></w:del></w:p>", ("word/_rels/document.xml.rels", Relations("c comments comments.xml")),
-            ("word/comments.xml", Element("w:comments", "<w:comment w:id=\"0\">" + P("a remark") + "</w:comment>"))));
+        var document = Read(Remarked(P("text")));
         Assert.Equal(["text"], Texts(document));
         Assert.Equal("a remark", Assert.Single(document.Hidden).Text);
+        // One whose text was only marked as deleted is still shown by Word, beside the text that is crossed out.
+        document = Read(Remarked(P("text") + "<w:p><w:del><w:r><w:commentReference w:id=\"0\"/></w:r></w:del></w:p>"));
+        Assert.Equal(["text", "a remark"], Texts(document));
+        Assert.Equal(BlockRole.Comment, document.Blocks[1].Role);
+        Assert.Empty(document.Hidden);
+
+        static byte[] Remarked(string body) => Docx(body, ("word/_rels/document.xml.rels", Relations("c comments comments.xml")),
+            ("word/comments.xml", Element("w:comments", "<w:comment w:id=\"0\">" + P("a remark") + "</w:comment>")));
     }
 
     [Fact]
