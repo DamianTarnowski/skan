@@ -52,7 +52,7 @@ internal static class Inline
             Span(to, text.AsSpan(span.Start, span.Length), span, styles, cell);
             at = span.Start + span.Length;
         }
-        Escaped(to, text.AsSpan(at), cell, isLast: true);
+        Escaped(to, text.AsSpan(at), cell);
     }
 
     /// <summary>The text as HTML, with the same marks that Markdown gets.</summary>
@@ -167,13 +167,17 @@ internal static class Inline
     }
 
     /// <summary>Text that can neither start a tag of HTML, nor end a cell, nor be a link: where links lead is looked at, and a text must not get around it.</summary>
-    private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell, bool isLast = false)
+    private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell)
     {
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            // What follows may lie in the next span, and a return is left out.
-            if (c == '<' && (i + 1 == text.Length ? !isLast : char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?' or '\r')) to.Append("&lt;");
+            // Looked at from the letter back, because the sign may be the end of the span before, and a return between them is left out.
+            if ((i == 0 || text[i - 1] is '<' or '\r') && (char.IsAsciiLetter(c) || c is '/' or '!' or '?') && to.Length > 0 && to[^1] == '<')
+            {
+                to.Length--;
+                to.Append("&lt;").Append(c);
+            }
             else if (cell && c == '|') to.Append("\\|");
             else if (c == '(' && to.Length > 0 && to[^1] == ']') to.Append("\\(");
             else if (c == '\n' && cell) to.Append("<br>");
