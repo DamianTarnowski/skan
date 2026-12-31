@@ -71,7 +71,7 @@ public class TnefTests
     }
 
     [Theory]
-    [InlineData("One <bold>two</bold>\nthree\n\nfour<nl>five <<", "One two three  \nfour  \nfive &lt;")]
+    [InlineData("One <bold>two</bold>\nthree\n\nfour<nl>five <<", "One two three  \nfour  \nfive <")]
     [InlineData("<nofill>a\nb</nofill> c", "a  \nb c")]
     public void Formatted_text_from_before_html(string text, string markdown) =>
         Assert.Equal(markdown, Assert.IsType<ReadResult.Done>(Document.Read(Encoding.UTF8.GetBytes("Subject: s\nContent-Type: text/enriched\n\n" + text), new() { FileName = "a.eml" })).Document.ToMarkdown().TrimEnd('\n'));

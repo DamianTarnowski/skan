@@ -67,9 +67,6 @@ internal sealed partial class HtmlPage
 
     public DocumentInfo Info { get; private set; } = new();
 
-    /// <summary>Whether there is something only a page can say: a table, a heading, a list, a link.</summary>
-    public bool HasStructure => _blocks.Exists(b => b is Table or Heading or ListItem or TextBlock { Spans.Count: > 0 });
-
     public IReadOnlyList<Block> Read(string html)
     {
         ReadStyles(html);
