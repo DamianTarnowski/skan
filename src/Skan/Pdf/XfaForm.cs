@@ -84,9 +84,10 @@ internal static class XfaForm
         var hidden = 0; // how deep the outermost part stands that is there but not shown
         try
         {
-            using var reader = XmlReader.Create(xml, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = false });
+            using var reader = XmlSource.Open(xml, context, DtdProcessing.Prohibit, false, out var source);
             while (reader.Read())
             {
+                source.Step();
                 context.Work(1 + names.Count / 8);
                 switch (reader.NodeType)
                 {

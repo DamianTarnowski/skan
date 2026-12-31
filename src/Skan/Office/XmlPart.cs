@@ -16,23 +16,21 @@ internal sealed class XmlPart : IDisposable
     /// <summary>How deep elements may lie. The readers call themselves once or twice for every level, so this is what keeps the stack whole.</summary>
     private const int MostDepth = 256;
 
-    // No DTD and nothing fetched from outside: a document from a stranger does not get to name files of ours.
-    private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = true };
-
     private readonly ReadContext _context;
     private readonly XmlReader _xml;
+    private readonly XmlSource _source;
     private readonly char[] _buffer = new char[1024];
     private bool _broken;
 
     public XmlPart(Stream stream, ReadContext context)
     {
         _context = context;
-        // The first bytes are read right here, to tell the encoding.
-        try { _xml = XmlReader.Create(stream, Settings); }
+        // No DTD and nothing fetched from outside: a document from a stranger does not get to name files of ours. The first bytes are read right here, to tell the encoding.
+        try { _xml = XmlSource.Open(stream, context, DtdProcessing.Ignore, true, out _source); }
         catch (Exception e) when (e is XmlException or InvalidDataException)
         {
             stream.Dispose();
-            _xml = XmlReader.Create(Stream.Null, Settings);
+            _xml = XmlSource.Open(Stream.Null, context, DtdProcessing.Ignore, true, out _source);
             Break();
         }
     }
@@ -210,7 +208,15 @@ internal sealed class XmlPart : IDisposable
     {
         if (_broken) return false;
         _context.Work();
-        try { return _xml.Read(); }
+        _source.Step();
+        try
+        {
+            if (!_xml.Read()) return false;
+            if (_xml.Depth <= XmlSource.MostDepth) return true;
+            _broken = true;
+            _context.Warn(WarningKind.LeftOut, $"The rest of a part was left out, because something in it is nested deeper than {XmlSource.MostDepth} levels.");
+            return false;
+        }
         catch (Exception e) when (e is XmlException or InvalidDataException)
         {
             Break();

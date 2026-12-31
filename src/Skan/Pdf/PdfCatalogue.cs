@@ -76,12 +76,13 @@ internal sealed class PdfCatalogue(PdfFile file, ReadContext context)
         }
         try
         {
-            using var reader = XmlReader.Create(new MemoryStream(PdfFile.Segment(data) is var s ? s.Array! : [], 0, data.Length), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true });
+            using var reader = XmlSource.Open(new MemoryStream(PdfFile.Segment(data) is var s ? s.Array! : [], 0, data.Length), context, DtdProcessing.Prohibit, true, out var source);
             var property = (Space: "", Name: "");
             var depth = -1;
-            while (reader.Read())
+            while (reader.Read() && reader.Depth <= XmlSource.MostDepth)
             {
                 context.Work();
+                source.Step();
                 if (reader.Depth <= depth && reader.NodeType == XmlNodeType.EndElement) depth = -1;
                 if (reader.NodeType == XmlNodeType.Text && depth >= 0) Note(property.Space, property.Name, reader.Value);
                 if (reader.NodeType != XmlNodeType.Element) continue;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using static Skan.Tests.Office.OfficeFiles;
 
 namespace Skan.Tests.Office;
@@ -68,6 +69,53 @@ public class HostileOfficeTests(ITestOutputHelper log)
             (folder + "/_rels/document.xml.rels", Relations([.. Enumerable.Range(0, relations).Select(i => $"i{i} image a{i}")])));
         Assert.Equal(4, Characters(Read(Far(100))) - 1);
         Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Read(Far(30_000))).Reason);
+    }
+
+    /// <summary>Each of these is a megabyte or less, and used to take gigabytes in the reader of XML or in the lists made of it.</summary>
+    [Theory]
+    [InlineData("attributes")]
+    [InlineData("attributes in UTF-16")]
+    [InlineData("levels")]
+    [InlineData("names")]
+    [InlineData("fonts")]
+    [InlineData("styles")]
+    [InlineData("formats")]
+    [InlineData("sheets")]
+    public void Small_things_in_great_numbers(string trap)
+    {
+        const string sheet = "<sheetData><row><c><v>1</v></c></row></sheetData>";
+        (string, string) Styles(string inner) => ("xl/styles.xml", $"<styleSheet>{inner}</styleSheet>");
+        var zeros = new string('0', 1_000);
+        var file = trap switch
+        {
+            "attributes" => Xlsx([$"{sheet}<x {Many(3_000_000, "a=\"\" ")}/>"]),
+            "attributes in UTF-16" => Docx(P("x"), ("word/styles.xml", "")),
+            "levels" => Xlsx([sheet + Many(3_000_000, "<a>")]),
+            "names" => Xlsx([sheet + string.Concat(Enumerable.Range(1_000_000, 5_000_000).Select(i => $"<a{i}/>"))]),
+            "fonts" => Xlsx([sheet], Styles($"<fonts>{Many(6_000_000, "<font/>")}</fonts>")),
+            "styles" => Xlsx([sheet], Styles($"<cellXfs>{Many(5_000_000, "<xf/>")}</cellXfs>")),
+            "formats" => Xlsx([sheet], Styles($"<numFmts>{string.Concat(Enumerable.Range(200, 20_000).Select(i => $"<numFmt numFmtId=\"{i}\" formatCode=\"{zeros}\"/>"))}</numFmts><cellXfs>{string.Concat(Enumerable.Range(200, 20_000).Select(i => $"<xf numFmtId=\"{i}\"/>"))}</cellXfs>")),
+            _ => Zip(("_rels/.rels", Relations("r1 officeDocument xl/workbook.xml")), ("xl/workbook.xml", Workbook(Many(6_000_000, "<sheet/>")))),
+        };
+        if (trap == "attributes in UTF-16") file = WithPart(file, "word/styles.xml", [0xFF, 0xFE, .. Encoding.Unicode.GetBytes($"<w:styles {Many(1_000_000, "a=\"\u3C00\" ")}/>")]);
+        if (trap != "levels") { Assert.Equal(ReadRejection.TooLarge, Refused(file).Reason); return; }
+        // What stands before the depths stays.
+        var document = OfficeFiles.Read(file);
+        Assert.Equal("1", Assert.Single(document.Blocks.OfType<Table>().Single().Cells).Text);
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
+    private static byte[] WithPart(byte[] file, string name, byte[] data)
+    {
+        var stream = new MemoryStream();
+        stream.Write(file);
+        using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Update, true))
+        {
+            zip.GetEntry(name)!.Delete();
+            using var part = zip.CreateEntry(name).Open();
+            part.Write(data);
+        }
+        return stream.ToArray();
     }
 
     [Fact]

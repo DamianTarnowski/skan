@@ -26,21 +26,38 @@ internal sealed class XlsxStyles
             switch (xml.Name)
             {
                 case "numFmts":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Int("numFmtId") is { } id && xml["formatCode"] is { } code) codes[id] = code;
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Int("numFmtId") is { } id && xml["formatCode"] is { } code)                     {
+                        context.Held(100 + code.Length * 2L);
+                        codes[id] = code;
+                    }
                     break;
                 case "fonts":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font") fonts.Add(Font(xml));
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font")
+                    {
+                        context.Held(100);
+                        fonts.Add(Font(xml));
+                    }
                     break;
                 case "fills":
-                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "fill") fills.Add(Fill(xml));
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "fill")
+                    {
+                        context.Held(16);
+                        fills.Add(Fill(xml));
+                    }
                     break;
                 case "cellXfs":
                     for (var inner = xml.Enter(); xml.Next(inner);)
                     {
                         if (xml.Name != "xf") continue;
                         context.Work(8);
+                        context.Held(120);
                         var number = xml.Int("numFmtId") ?? 0;
-                        if (!formats.TryGetValue(number, out var known)) formats[number] = known = new(codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number));
+                        if (!formats.TryGetValue(number, out var known))
+                        {
+                            formats[number] = known = new(codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number));
+                            context.Work(known.Length * 4L);
+                            context.Held(200 + known.Length * 40L); // every sign of a format becomes something of its own
+                        }
                         var look = At(fonts, xml.Int("fontId"));
                         styles._styles.Add(new(known, look with { Behind = At(fills, xml.Int("fillId")) }));
                     }
