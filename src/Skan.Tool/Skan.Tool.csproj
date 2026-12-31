@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>skan</AssemblyName>
+    <RootNamespace>Skan.Tool</RootNamespace>
+    <PackageId>Skan.Tool</PackageId>
+    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail from the command line and gives back Markdown, text, JSON or chunks. With "skan mcp" it is an MCP server that lets an AI assistant read documents, find quotations with their place on the page, and see text that was hidden from people.</Description>
+    <PackageTags>$(PackageTags);cli;mcp-server</PackageTags>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>skan</ToolCommandName>
+    <PackageType>McpServer</PackageType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include=".mcp/server.json" Pack="true" PackagePath="/.mcp/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <ProjectReference Include="../Skan/Skan.csproj" />
+    <InternalsVisibleTo Include="Skan.Tests" />
+  </ItemGroup>
+</Project>
