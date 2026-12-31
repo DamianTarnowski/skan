@@ -173,6 +173,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats has 11.6
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
 - Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, and Office files with a password: refused with a sentence that says so. PDFs with a password are read when you give it.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` that refers to another file is not given, only its result.
+- RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.
 - EPUB: links from one part of the book to another keep only their text.
 - Mail: quoted parts of older mails are not marked, signatures and encrypted content are not opened, UTF-7 is not read.
 - HTML: only simple CSS selectors say what is hidden.
