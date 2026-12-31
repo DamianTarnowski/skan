@@ -46,7 +46,7 @@ internal static class MimeText
     public static byte[] FromQuoted(ReadOnlySpan<byte> text, bool word = false)
     {
         var bytes = new byte[text.Length];
-        var length = 0;
+        int length = 0, meant = 0; // bytes up to here were written as =XX, so also their spaces are meant
         while (!text.IsEmpty)
         {
             var next = text.IndexOfAny("=_\n"u8);
@@ -60,9 +60,9 @@ internal static class MimeText
             else if (mark == '\n')
             {
                 // Spaces before the end of a line were added on the way.
-                var end = length > 0 && bytes[length - 1] == '\r' ? length - 1 : length;
+                var end = length > meant && bytes[length - 1] == '\r' ? length - 1 : length;
                 var kept = end;
-                while (kept > 0 && bytes[kept - 1] is (byte)' ' or (byte)'\t') kept--;
+                while (kept > meant && bytes[kept - 1] is (byte)' ' or (byte)'\t') kept--;
                 if (kept < end)
                 {
                     if (end < length) bytes[kept++] = (byte)'\r';
@@ -73,6 +73,7 @@ internal static class MimeText
             else if (text.Length >= 2 && char.IsAsciiHexDigit((char)text[0]) && char.IsAsciiHexDigit((char)text[1]))
             {
                 bytes[length++] = (byte)(Digit(text[0]) << 4 | Digit(text[1]));
+                meant = length;
                 text = text[2..];
             }
             else

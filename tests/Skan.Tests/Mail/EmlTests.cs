@@ -162,6 +162,14 @@ public class EmlTests
     }
 
     [Fact]
+    public void Spaces_at_the_end_of_a_line_stay_only_when_they_are_encoded()
+    {
+        var mail = Read("Content-Type: application/x-a\nContent-Transfer-Encoding: quoted-printable\n\na=20 \nb \t\nc=09\n=0D\nd =\ne");
+        Assert.Equal("a \r\nb\r\nc\t\r\n\r\r\nd e", Encoding.ASCII.GetString(Assert.Single(mail.Attachments).Data.Span));
+        Assert.Equal("one two", Markdown("Content-Type: text/plain; format=flowed\nContent-Transfer-Encoding: quoted-printable\n\none=20\ntwo"));
+    }
+
+    [Fact]
     public void Broken_mails_never_throw()
     {
         var mail = Encoding.Latin1.GetBytes("From: =?utf-8?B?QW5uYQ==?= <a@b>\r\nTo: \"x, y\" <c@d>\r\nDate: Wed, 30 Dec 2026 14:05:00 +0100\r\nContent-Type: multipart/mixed; boundary=\"q\"\r\n\r\n--q\r\nContent-Type: text/plain; charset=iso-8859-2; format=flowed\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=B1 a \r\n> b=\r\n--q\r\nContent-Disposition: attachment; filename*0*=utf-8''a%20; filename*1=b\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--q--");
