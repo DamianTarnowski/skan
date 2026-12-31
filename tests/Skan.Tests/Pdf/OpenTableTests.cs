@@ -55,6 +55,31 @@ public class OpenTableTests
     }
 
     [Fact]
+    public void Sums_over_the_first_line_are_rows()
+    {
+        string[][] sums = [["74,386", "59,622"], ["5,541", "7,507"], ["9,476", "10,195"], ["89,403", "77,324"], ["17,363", "14,466"], ["7,970", "11,696"], ["25,333", "26,162"], ["1,100", "1,116"], ["1,203", "1,142"]];
+        double[] tops = [690, 678, 666, 648, 636, 624, 606, 594, 582];
+        var text = string.Concat(sums.Select((s, i) => (i > 5 ? At(76, tops[i], "Other") : "") + At(250, tops[i], s[0]) + At(400, tops[i], s[1])));
+        var table = Assert.Single(Strict.Read(OnePage(Line(702) + text + Line(660) + Line(618) + Line(576))).Blocks.OfType<Table>());
+        Assert.Equal(9, table.RowCount);
+    }
+
+    // The headings stand on the line under them, so the short ones begin lower than the long one.
+    [Fact]
+    public void Headings_of_several_lines_over_the_first_line_are_one_row()
+    {
+        string[][] costs = [["Salaries", "1,314,000", "", "373,250", "940,750"], ["Benefits", "352,000", "", "99,988", "252,012"], ["Travel", "94,000", "", "20,000", "74,000"], ["Debts", "10,000", "10,000", "", ""], ["Rent", "170,000", "", "20,000", "150,000"], ["Supplies", "161,000", "93,000", "11,000", "57,000"], ["Telephone", "109,400", "", "55,000", "54,400"], ["Printing", "48,000", "", "11,000", "37,000"], ["Insurance", "42,000", "", "42,000", ""]];
+        double[] lefts = [76, 170, 250, 340, 410];
+        var text = Lines(250, 690, 12, "Less:") + Lines(170, 678, 12, "Total Costs") + Lines(250, 678, 12, "Exclusions &") + Lines(340, 678, 12, "Indirect") + Lines(410, 678, 12, "Total Direct");
+        string[] last = ["Category", "All Funds", "Unallowables", "Costs", "Costs"];
+        for (var c = 0; c < 5; c++) text += Lines(lefts[c], 666, 12, last[c]);
+        for (var r = 0; r < costs.Length; r++) for (var c = 0; c < 5; c++) if (costs[r][c].Length > 0) text += Lines(lefts[c], 644 - 16 * r, 12, costs[r][c]);
+        var table = Assert.Single(Strict.Read(OnePage(Line(702, 72, 500) + text + Line(660, 72, 500) + Line(504, 72, 500))).Blocks.OfType<Table>());
+        Assert.Equal((10, 5), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["Category", "Total Costs All Funds", "Less: Exclusions & Unallowables", "Indirect Costs", "Total Direct Costs"], Texts(table).Take(5));
+    }
+
+    [Fact]
     public void A_table_whose_last_line_was_left_out_ends_where_the_text_begins()
     {
         var (rows, bottom) = Rows(690, [76, 190, 400], 4, Methods);
@@ -181,6 +206,16 @@ public class OpenTableTests
         var table = Assert.Single(Strict.Read(OnePage(content)).Blocks.OfType<Table>());
         Assert.Equal((6, 2), (table.RowCount, table.ColumnCount));
         Assert.All(table.Cells.Where(c => c.Column == 1), c => Assert.Equal(new string('.', 60), c.Text));
+    }
+
+    [Fact]
+    public void Titles_of_sections_under_each_other_are_no_table()
+    {
+        string[][] titles = [["4", "Empirical strategies and results"], ["4.1", "Who is affected by losses due to the crisis?"], ["4.1.1", "The model for the first question"]];
+        var text = string.Concat(titles.Select((t, i) => At(72, 690 - 26 * i, t[0], 12) + At(120, 690 - 26 * i, t[1], 12)));
+        var document = Strict.Read(OnePage(text + Lines(72, 600, 12, [.. Prose, .. Prose])));
+        Assert.Empty(document.Blocks.OfType<Table>());
+        Assert.All(titles, t => Assert.Contains(document.Blocks.OfType<TextBlock>(), b => b.Text.Contains(t[1], StringComparison.Ordinal)));
     }
 
     [Fact]

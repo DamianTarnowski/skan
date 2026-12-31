@@ -1265,7 +1265,7 @@ internal sealed class TableFinder(ReadContext context)
         context.Work((long)placed.Count * lanes.Count);
         if (!isRuled)
         {
-            if (IsList(rows, placed, lanes) || IsNoise(rows)) return null;
+            if (IsList(rows, placed, lanes) || cuts.Count == 0 && lanes.Count == 2 && IsOutline(placed) || IsNoise(rows)) return null;
             var shape = Shape(rows, placed, lanes);
             TableModel.Seen?.Invoke(rows.SelectMany(r => r), shape);
             if (!TableModel.IsTable(shape)) return null;
@@ -1463,6 +1463,38 @@ internal sealed class TableFinder(ReadContext context)
         static bool IsSee(List<LayoutWord> words) => words is [{ Text: "See" or "see" }, _, ..];
     }
 
+    /// <summary>Titles of sections with nothing between them: "4 Results", "4.1 Who is affected", "4.1.1 The model". Each number follows the one before it as in a book.</summary>
+    private static bool IsOutline(List<(Piece Piece, int First, int Last)> placed)
+    {
+        string? before = null;
+        var count = 0;
+        var isDeep = false;
+        foreach (var (piece, first, _) in placed.OrderBy(p => p.Piece.Row))
+        {
+            if (first != 0)
+            {
+                if (count == 0 || !char.IsLetter(piece.Words[0].Text[0])) return false;
+                continue;
+            }
+            if (piece.Words is not [{ Text: { Length: <= 12 } text }] || !char.IsAsciiDigit(text[0]) || text.AsSpan().ContainsAnyExcept("0123456789.")) return false;
+            text = text.TrimEnd('.');
+            if (before is not null && !Follows(before, text)) return false;
+            isDeep |= text.Contains('.');
+            before = text;
+            count++;
+        }
+        return count >= 2 && isDeep;
+
+        static bool Follows(string a, string b)
+        {
+            if (b.Length == a.Length + 2 && b.StartsWith(a, StringComparison.Ordinal) && b.EndsWith(".1", StringComparison.Ordinal)) return true;
+            var (from, to) = (a.Split('.'), b.Split('.'));
+            if (to.Length > from.Length) return false;
+            for (var i = 0; i < to.Length - 1; i++) if (from[i] != to[i]) return false;
+            return int.TryParse(from[to.Length - 1], CultureInfo.InvariantCulture, out var x) && int.TryParse(to[^1], CultureInfo.InvariantCulture, out var y) && y == x + 1;
+        }
+    }
+
     /// <summary>Whether many of the signs are neither letters nor digits nor what goes with them: the font does not say what its letters are, and columns found among them are chance.</summary>
     private bool IsNoise(List<List<LayoutWord>> rows)
     {
@@ -1493,6 +1525,9 @@ internal sealed class TableFinder(ReadContext context)
     {
         var (lines, signs) = Look(rows, placed, lanes, cuts);
         var target = new int[rows.Count];
+        var head = Head(lines, cuts);
+        var over = placed.Where(p => p.Last > p.First).ToLookup(p => p.Piece.Row);
+        var isOver = false; // whether the row being built has a heading over several columns
         var taken = new HashSet<int>(); // the columns with something in them in the row of the table that is being built
         var start = 0; // its first line
         for (int i = 1, group = 0; i < rows.Count; i++)
@@ -1501,14 +1536,33 @@ internal sealed class TableFinder(ReadContext context)
             var isCut = false;
             for (; group < cuts.Count && lines[i].Base > cuts[group]; group++) isCut |= lines[i - 1].Base <= cuts[group];
             // A text set in the middle of the height of its row stands half a line lower than those beside it.
-            var goesOn = !isCut && (lines[i].Base - lines[start].Base < 0.8 * lines[i].Size && !taken.Overlaps(lines[i].Cells.Keys) || !RowModel.IsNew(signs[i - 1]));
+            isOver |= over[i - 1].Any(h => lines[i].Cells.Keys.Count(c => c >= h.First && c <= h.Last) >= 2);
+            var goesOn = !isCut && (lines[i].Base - lines[start].Base < 0.8 * lines[i].Size && !taken.Overlaps(lines[i].Cells.Keys) || i < head && !isOver || !RowModel.IsNew(signs[i - 1]));
             target[i] = target[i - 1] + (goesOn ? 0 : 1);
             if (goesOn) continue;
             start = i;
+            isOver = false;
             taken.Clear();
         }
         RowModel.Seen?.Invoke(lines, signs, target);
         return target;
+    }
+
+    /// <summary>How many lines at the top are one row of headings: those over the first line across the page, close together and few of them with something in the first column.</summary>
+    private static int Head(List<RowModel.Line> lines, List<double> cuts)
+    {
+        if (cuts.Count == 0) return 0;
+        var head = lines.FindIndex(l => l.Base > cuts[0]);
+        if (head is < 2 or > 8 || head * 3 > lines.Count) return 0;
+        var named = 0;
+        for (var i = 0; i < head; i++)
+        {
+            if (lines[i].Cells.ContainsKey(0)) named++;
+            // Sums with nothing in front of them are rows; years are headings.
+            foreach (var cell in lines[i].Cells.Values) if (IsNumber(cell.Text) && !(cell.Text.Length <= 4 && !cell.Text.AsSpan().ContainsAnyExceptInRange('0', '9'))) return 0;
+            if (i > 0 && lines[i].Base - lines[i - 1].Base > 1.7 * lines[i].Size) return 0;
+        }
+        return named > Math.Max(1, head / 2) ? 0 : head;
     }
 
     private (List<RowModel.Line> Lines, List<double[]> Signs) Look(List<List<LayoutWord>> rows, List<(Piece Piece, int First, int Last)> placed, List<Lane> lanes, List<double> cuts)
