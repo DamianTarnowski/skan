@@ -61,6 +61,7 @@ internal sealed class Tools(Folders folders)
                 new("last_page", "integer", "Last page, slide or sheet to read. Leave out to read to the end.", Least: 1),
                 new("part", "integer", "Which part to return when the text is longer than max_characters. Starts at 1; keep the other arguments the same.", Least: 1),
                 new("max_characters", "integer", $"Longest text to return in one answer. {DefaultCharacters} when left out.", Least: LeastCharacters, Most: MostCharacters),
+                new("page_headers", "boolean", "Also return what is printed at the top and bottom of every page, which is left out otherwise."),
                 Inside, Password,
             ]),
         new("find_quote", "Find a quotation",
@@ -148,12 +149,12 @@ internal sealed class Tools(Folders folders)
         if (first > pages) return ToolResult.Problem($"The document has only {pages} pages.");
         var wanted = first == 1 && last >= (pages ?? 0) ? document : document with { Blocks = [.. document.Blocks.Where(b => b.Page is { } p && p <= last && (LastPageOf(b) ?? p) >= first)] };
 
-        var parts = wanted.Chunks(new() { MaxTokens = most, MinTokens = most / 2, IncludeHeadings = false, CountTokens = t => t.Length, Markdown = new() { PageMarkers = pages is not null } });
+        var parts = wanted.Chunks(new() { MaxTokens = most, MinTokens = most / 2, IncludeHeadings = false, CountTokens = t => t.Length, Markdown = new() { PageMarkers = pages is not null, PageHeadersAndFooters = values.Flag("page_headers") } });
         if (part > parts.Count && part > 1) return ToolResult.Problem($"There is no part {part}; with these arguments the text has {parts.Count}.");
         var chunk = parts.Count == 0 ? null : parts[part - 1];
 
         var about = new StringBuilder();
-        about.Append(CultureInfo.InvariantCulture, $"{document.Format} document");
+        about.Append(CultureInfo.InvariantCulture, $"{(document.Format is DocumentFormat.Text ? "Text" : document.Format.ToString().ToUpperInvariant())} document");
         if (pages is { } count) about.Append(CultureInfo.InvariantCulture, $", {count} {(count == 1 ? "page" : "pages")}");
         about.Append(". ");
         if (chunk is null) about.Append("There is no text here to read.");
@@ -163,6 +164,7 @@ internal sealed class Tools(Folders folders)
             if (chunk.Page is { } from) about.Append(CultureInfo.InvariantCulture, $" (page {from}{(chunk.LastPage is { } to && to != from ? $" to {to}" : "")})");
             about.Append(part < parts.Count ? string.Create(CultureInfo.InvariantCulture, $". To read on, call read_document again with part={part + 1} and the same other arguments.") : ". Nothing follows.");
         }
+        if (!values.Flag("page_headers") && wanted.Blocks.Any(b => b.Role is BlockRole.PageHeader or BlockRole.PageFooter)) about.Append("\nWhat is printed at the top and bottom of the pages is left out; page_headers=true returns it.");
         foreach (var line in Notes(document, first, last)) about.Append('\n').Append(line);
         if (chunk is null) return new([about.ToString()]);
 
