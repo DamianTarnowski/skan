@@ -32,6 +32,34 @@ public class BrokenPdfTests
         Assert.Contains(document.Warnings, w => w.Kind == WarningKind.Damaged);
     }
 
+    [Theory]
+    [InlineData("FlateDecode")]
+    [InlineData("LZWDecode")]
+    [InlineData("ASCII85Decode")]
+    [InlineData("ASCIIHexDecode")]
+    [InlineData("RunLengthDecode")]
+    [InlineData("CCITTFaxDecode")]
+    [InlineData("JBIG2Decode")]
+    [InlineData("DCTDecode")]
+    [InlineData("JPXDecode")]
+    [InlineData("Crypt")]
+    public void Packed_data_may_end_anywhere(string filter)
+    {
+        var packed = Zip(Bytes(At(72, 700, "short")));
+        for (var length = 0; length <= packed.Length; length++)
+        {
+            var part = packed[..length];
+            var document = Strict.Read(With(b =>
+            {
+                var stream = b.Stream($"/Filter/{filter}", part);
+                var picture = b.Stream($"/Type/XObject/Subtype/Image/Width 20/Height 20/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/{filter}", part);
+                b.Adopt(b.Add($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents[{b.Stream("", Bytes("q 200 0 0 200 72 72 cm /Im Do Q "))} 0 R {stream} 0 R]/Resources<</Font {b.Fonts()} 0 R/XObject<</Im {picture} 0 R>>>>>>"));
+            }), new() { PictureData = true });
+            Assert.Equal(1, document.PageCount);
+            if (filter == "FlateDecode" && length == packed.Length) Assert.Contains("short", document.ToText());
+        }
+    }
+
     [Fact]
     public void A_packed_page_without_its_checksum_is_whole()
     {
