@@ -19,21 +19,62 @@ internal static class Formats
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(data);
         // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
         if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
-        if (IsPdf(d)) return (DocumentFormat.Pdf, null);
-        if (d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8).StartsWith("{\\rtf"u8)) return (DocumentFormat.Rtf, null);
+        if (IsRtf(d)) return (DocumentFormat.Rtf, null);
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
-        if (extension is ".pdf") return (DocumentFormat.Pdf, null); // its reader looks for objects, and says so when there are none
+        if (IsPdf(d, extension)) return (DocumentFormat.Pdf, null);
         if (extension is ".eml") return (DocumentFormat.Eml, null); // before the look at its bytes: old mails have some that no text should
         var head = Head(d);
+        // The page that says "not found" is often saved under the name of the file that was not. Of all others with this name the reader looks for objects, and says so when there are none.
+        if (extension is ".pdf") return (head is not null && IsPage(head.AsSpan().TrimStart(Blank)) ? DocumentFormat.Html : DocumentFormat.Pdf, null);
         if (head is null) return (null, null);
         if (extension is ".html" or ".htm" or ".xhtml") return (DocumentFormat.Html, null);
         if (extension is ".csv" or ".tsv") return (DocumentFormat.Csv, null);
-        var start = head.AsSpan().TrimStart(" \t\r\n\uFEFF");
-        if (start.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<html", StringComparison.OrdinalIgnoreCase)
-            || start.StartsWith('<') && start.Contains("<html", StringComparison.OrdinalIgnoreCase)) return (DocumentFormat.Html, null);
+        var start = head.AsSpan().TrimStart(Blank);
+        if (IsPage(start)) return (DocumentFormat.Html, null);
+        if (extension is ".md" or ".markdown" or ".mdown" or ".mkd") return (DocumentFormat.Text, null); // may begin with comments and elements of HTML, or with lines that look like those of a mail
+        if (IsHtml(start, extension is ".txt")) return (DocumentFormat.Html, null);
         if (OldXml(start) is { } advice) return (null, advice);
-        if (IsMail(head)) return (DocumentFormat.Eml, null);
+        if (IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && (d.IndexOf("\n\nFrom "u8) >= 0 || d.IndexOf("\n\r\nFrom "u8) >= 0))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
         return (DocumentFormat.Text, null);
+    }
+
+    /// <summary>How many bytes at the start of a text are looked at, not counting comments of HTML.</summary>
+    private const int Shown = 4_096;
+
+    private const string Blank = " \t\r\n\uFEFF";
+
+    private static bool IsRtf(ReadOnlySpan<byte> d)
+    {
+        var start = d[..Math.Min(d.Length, 64)].TrimStart("\uFEFF \t\r\n"u8);
+        return start.StartsWith("{\\rtf"u8) && (start.Length == 5 || !char.IsWhiteSpace((char)start[5])); // "{\rtf is how such files begin" is a sentence
+    }
+
+    /// <summary>Whether a text says of itself that it is a web page.</summary>
+    private static bool IsPage(ReadOnlySpan<char> start) => start.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<html", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether a text is HTML that may begin with comments, or be only a piece of a page.</summary>
+    private static bool IsHtml(ReadOnlySpan<char> start, bool isNamedText)
+    {
+        if (!start.StartsWith('<')) return false;
+        var isXml = start.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase);
+        while (start.StartsWith("<!--") || start.StartsWith("<?"))
+        {
+            var end = start.IndexOf(start[1] == '!' ? "-->" : ">");
+            if (end < 0) return false;
+            start = start[(end + 1)..].TrimStart("-> \t\r\n");
+        }
+        if (IsPage(start)) return true;
+        // An XML may quote a page or make one, as feeds and stylesheets do.
+        if (isXml || !start.StartsWith('<')) return false;
+        var length = start[1..].IndexOfAny(" \t\r\n/>");
+        var name = length < 0 ? start[1..] : start[1..(length + 1)];
+        if (name.Contains(':')) return false;
+        if (start.Contains("<html", StringComparison.OrdinalIgnoreCase)) return true;
+        if (isNamedText) return false;
+        // The elements by which browsers know a page (WHATWG MIME Sniffing, 7.1), and a few more with which pieces of pages begin.
+        foreach (var known in (ReadOnlySpan<string>)["head", "script", "iframe", "h1", "h2", "h3", "div", "font", "table", "a", "style", "title", "b", "body", "br", "p", "meta", "link", "span", "ul", "ol", "img", "center", "strong", "section", "article"])
+            if (length > 0 && name.Equals(known, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     /// <summary>What to do with a document that Office 2003 or LibreOffice wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>
@@ -59,11 +100,38 @@ internal static class Formats
         return (root.StartsWith("<Workbook") || root.StartsWith("<ss:Workbook")) && root.Contains("urn:schemas-microsoft-com:office:spreadsheet", StringComparison.Ordinal) ? excel : null;
     }
 
-    /// <summary>The mark may have something before it, and some files have lost it but not their objects.</summary>
-    private static bool IsPdf(ReadOnlySpan<byte> d)
+    /// <summary>
+    /// The mark may have something before it, and some files have lost it but not their objects. But a text or a mail may speak of the mark, and even show a whole small PDF, so a mark
+    /// that is not at the very start counts only with an object after it, and not in what is a text from its start to its end.
+    /// </summary>
+    private static bool IsPdf(ReadOnlySpan<byte> d, string extension)
     {
         var head = d[..Math.Min(d.Length, 1024)];
-        return head.IndexOf("%PDF-"u8) >= 0 || (head.StartsWith("%"u8) || char.IsAsciiDigit((char)(head.IsEmpty ? 0 : head[0]))) && head.IndexOf(" 0 obj"u8) >= 0 && d[Math.Max(0, d.Length - 1024)..].IndexOf("startxref"u8) >= 0;
+        var mark = head.IndexOf("%PDF-"u8);
+        if (mark < 0) return (head.StartsWith("%"u8) || char.IsAsciiDigit((char)(head.IsEmpty ? 0 : head[0]))) && head.IndexOf(" 0 obj"u8) >= 0 && d[Math.Max(0, d.Length - 1024)..].IndexOf("startxref"u8) >= 0;
+        var before = head[..mark].Trim("\uFEFF \t\r\n"u8);
+        if (before.IsEmpty)
+        {
+            // "%PDF-1.7 is the first line of most files."
+            var line = head[(mark + 5)..];
+            if (line.IndexOfAny((byte)'\r', (byte)'\n') is >= 0 and var end) line = line[..end];
+            var isSentence = line.TrimStart("0123456789."u8).TrimStart((byte)' ').IndexOfAnyInRange((byte)'a', (byte)'z') == 0;
+            return !isSentence || HasObject(d[mark..]);
+        }
+        if (!HasObject(d[mark..])) return false;
+        if (extension is ".pdf") return true;
+        // A mail may carry a PDF as it is, without any code.
+        if (Head(head[..mark]) is { } text && (extension is ".eml" || text.Contains("From:", StringComparison.OrdinalIgnoreCase)) && IsMail(text.AsSpan().TrimStart(Blank), false)) return false;
+        if (d[..Math.Min(d.Length, 1 << 16)].IndexOfAnyExceptInRange((byte)9, (byte)255) >= 0 || d[..Math.Min(d.Length, 1 << 16)].IndexOfAnyInRange((byte)14, (byte)26) >= 0) return true;
+        // Only text: an example in some article, unless the file ends as a PDF does.
+        return extension is not (".txt" or ".md" or ".markdown" or ".mdown" or ".mkd" or ".html" or ".htm" or ".xhtml" or ".csv" or ".tsv") && d[^Math.Min(d.Length, 1024)..].TrimEnd("\0 \t\r\n"u8).EndsWith("%%EOF"u8);
+    }
+
+    /// <summary>Whether an object begins somewhere, as "12 0 obj" does.</summary>
+    private static bool HasObject(ReadOnlySpan<byte> d)
+    {
+        for (int at; (at = d.IndexOf(" obj"u8)) >= 0; d = d[(at + 4)..]) if (at > 2 && char.IsAsciiDigit((char)d[at - 1]) && d[..at].TrimEnd("0123456789"u8).EndsWith(" "u8)) return true;
+        return false;
     }
 
     private static (DocumentFormat?, string?) Zip(ReadOnlyMemory<byte> data)
@@ -113,21 +181,21 @@ internal static class Formats
     {
         // Names lie at even places, two bytes a letter, may be written in large or small letters ([MS-CFB] 2.6.4), and are kept with a zero at their end, which tells a book from a bookmark.
         var text = MemoryMarshal.Cast<byte, char>(data.Span);
-        bool isMail = Has(text, "__properties_version1.0"), isWord = Has(text, "WordDocument"), isExcel = Has(text, "Workbook") || Has(text, "Book"), isPowerPoint = Has(text, "PowerPoint Document");
-        if (!isMail && (isWord ? 1 : 0) + (isExcel ? 1 : 0) + (isPowerPoint ? 1 : 0) > 1)
+        bool isMail = Has(text, "__properties_version1.0"), isWord = Has(text, "WordDocument"), isExcel = Has(text, "Workbook") || Has(text, "Book"), isPowerPoint = Has(text, "PowerPoint Document"), isLocked = Has(text, "EncryptedPackage");
+        if ((isMail ? 1 : 0) + (isWord ? 1 : 0) + (isExcel ? 1 : 0) + (isPowerPoint ? 1 : 0) + (isLocked ? 1 : 0) > 1)
         {
             // One carries another. What lies at the top is the file itself.
             try
             {
                 var file = new CompoundFile(data, new(new(), new(), default));
                 var names = file.Children(file.Root).Where(e => e.IsStream).Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                (isWord, isExcel, isPowerPoint) = (names.Contains("WordDocument"), names.Contains("Workbook") || names.Contains("Book"), names.Contains("PowerPoint Document"));
+                (isMail, isWord, isExcel, isPowerPoint, isLocked) = (names.Contains("__properties_version1.0"), names.Contains("WordDocument"), names.Contains("Workbook") || names.Contains("Book"), names.Contains("PowerPoint Document"), names.Contains("EncryptedPackage"));
             }
             catch (ReadStopped) { } // the reader of the likeliest format says what is wrong
         }
         if (isMail) return (DocumentFormat.Msg, null);
         if (isWord) return (DocumentFormat.Doc, null);
-        if (Has(text, "EncryptedPackage")) return (null, Encrypted);
+        if (isLocked) return (null, Encrypted);
         if (isExcel) return (DocumentFormat.Xls, null);
         if (isPowerPoint) return (null, "The old .ppt is not read; save it as .pptx.");
         return (null, null);
@@ -135,28 +203,44 @@ internal static class Formats
         static bool Has(ReadOnlySpan<char> text, string name) => text.IndexOf(name + "\0", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
+    /// <summary>A text without the sign with which DOS ended its files.</summary>
+    public static ReadOnlyMemory<byte> WithoutEnd(ReadOnlyMemory<byte> data) => data.Span is [not (0xFE or 0xFF), .., 0x1A] ? data[..^1] : data;
+
     /// <summary>The start of the file as text, or null when it is not text.</summary>
     private static string? Head(ReadOnlySpan<byte> d)
     {
-        var part = d[..Math.Min(d.Length, 4096)];
+        // Many pages begin with a long comment about who made them, and only what stands after it says what they are.
+        var from = 0;
+        for (var rest = d.TrimStart("\uFEFF \t\r\n"u8); rest.StartsWith("<!--"u8) && rest.IndexOf("-->"u8) is >= 0 and var end; rest = rest[(end + 3)..].TrimStart(" \t\r\n"u8)) from = d.Length - rest.Length + end + 3;
+        var part = d[from..Math.Min(d.Length, from + Shown)];
         if (part.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return Encoding.Unicode.GetString(part[2..]);
         if (part.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(part[2..]);
+        if (from + part.Length == d.Length && part.EndsWith("\x1A"u8)) part = part[..^1];
         foreach (var b in part) if (b < 32 && b is not (9 or 10 or 12 or 13 or 27)) return null;
         return Encoding.UTF8.GetString(part);
     }
 
-    private static bool IsMail(string head)
+    /// <summary>Whether a text begins with the headers of a mail. When it is cut, because the file goes on, its last line may be only a half of one.</summary>
+    private static bool IsMail(ReadOnlySpan<char> head, bool isCut)
     {
+        if (isCut) head = head[..Math.Max(0, head.LastIndexOf('\n'))];
+        // The line that a mailbox puts before a mail: from whom, and a date with its hour and its year.
+        if (head.StartsWith("From ") && head.IndexOf('\n') is > 0 and var end && head[..end].Contains(':') && char.IsAsciiDigit(head[..end].TrimEnd()[^1])) head = head[(end + 1)..];
         var names = 0;
-        foreach (var line in head.AsSpan().EnumerateLines())
+        var isSent = false; // people begin notes with "Date:" and "To:" as well
+        foreach (var line in head.EnumerateLines())
         {
             if (line.IsEmpty) break;
             if (line[0] is ' ' or '\t') continue;
             var colon = line.IndexOf(':');
             if (colon <= 0 || line[..colon].ContainsAnyExceptInRange('!', '~')) return false;
             foreach (var known in (ReadOnlySpan<string>)["From", "To", "Subject", "Date", "Received", "Message-ID", "MIME-Version", "Return-Path", "Content-Type", "Delivered-To"])
-                if (line[..colon].Equals(known, StringComparison.OrdinalIgnoreCase)) names++;
+                if (line[..colon].Equals(known, StringComparison.OrdinalIgnoreCase))
+                {
+                    names++;
+                    isSent |= line.Contains('@') || known is "Received" or "Message-ID" or "MIME-Version" or "Content-Type";
+                }
         }
-        return names >= 2;
+        return names >= 2 && isSent;
     }
 }

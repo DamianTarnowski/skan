@@ -78,9 +78,9 @@ internal static class Readers
         DocumentFormat.Rtf => RtfReader.Read(data, context),
         DocumentFormat.Epub => EpubReader.Read(data, context),
         DocumentFormat.Html => HtmlReader.Read(data, context),
-        DocumentFormat.Csv => CsvReader.Read(data, context),
+        DocumentFormat.Csv => CsvReader.Read(Formats.WithoutEnd(data), context),
         DocumentFormat.Eml => EmlReader.Read(data, context),
         DocumentFormat.Msg => MsgReader.Read(data, context),
-        _ => TextReader.Read(data, context),
+        _ => TextReader.Read(Formats.WithoutEnd(data), context),
     };
 }
