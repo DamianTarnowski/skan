@@ -219,7 +219,7 @@ internal sealed class DocFile
         setting.Style = run.Style;
         Set(_word.AsSpan(run.At, run.Length), ref setting, false);
         if (piece.ChangesLength > 0) Set(Changes(piece), ref setting, true);
-        _context.Work(1 + run.Length / 16);
+        _context.Work(1 + (run.Length + piece.ChangesLength) / 4); // the changes of a piece are gone through anew for every paragraph in it
         return setting;
     }
 
@@ -234,7 +234,7 @@ internal sealed class DocFile
         var letter = new Letter { Look = below };
         Dress(_word.AsSpan(run.At, run.Length), ref letter, below);
         if (piece.ChangesLength > 0) Dress(Changes(piece), ref letter, below);
-        _context.Work(1 + run.Length / 16);
+        _context.Work(1 + (run.Length + piece.ChangesLength) / 4);
         _last = (index, style, piece.Changes, letter);
         return letter;
     }
@@ -300,6 +300,7 @@ internal sealed class DocFile
                     (setting.Edges, setting.Merged) = (edges, merged);
                     break;
                 case 0xD62B when value.Length > 2 && setting.Merged is { } cellsMerged && value[1] < cellsMerged.Length: // up and down, bits 5 and 6
+                    _context.Work(4);
                     setting.Merged = [.. cellsMerged];
                     setting.Merged[value[1]] = cellsMerged[value[1]] & ~0x60 | (value[2] & 3) << 5;
                     break;

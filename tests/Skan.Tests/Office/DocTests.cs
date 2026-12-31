@@ -185,4 +185,13 @@ public class DocTests
         }
         Assert.Equal("text\n", Read(file).ToMarkdown());
     }
+
+    [Fact]
+    public void Changes_that_hold_for_a_piece_are_paid_for_in_every_paragraph()
+    {
+        var text = new string('\r', 12_000);
+        byte[] pieces = [1, .. BitConverter.GetBytes((ushort)25_000), .. new byte[25_000], 2, .. I32(16), .. I32(0), .. I32(text.Length), 0, 0, .. I32(1024), 1, 0];
+        var result = Document.Read(Doc(text, more: (33, pieces)), limits: new() { MaxWork = 10_000_000 });
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(result).Reason);
+    }
 }
