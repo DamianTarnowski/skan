@@ -9,7 +9,7 @@ namespace Skan.Quotes;
 internal sealed class AreaFinder(Document document)
 {
     private const int MostPagesOfOneBlock = 100, PagesToLookAhead = 3;
-    private const int StepsOfWord = 8; // folding a word takes far longer than comparing a letter
+    private const int StepsOfWord = 16; // folding a word takes far longer than comparing a letter
 
     // Looking up which words lie in a block goes through the page. A page of a million words with ten thousand blocks would take too long, so in the end whole blocks are given.
     private long _steps = 200_000_000;

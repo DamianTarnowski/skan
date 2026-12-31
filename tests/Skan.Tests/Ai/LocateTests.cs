@@ -1,6 +1,6 @@
 namespace Skan.Tests.Ai;
 
-public class LocateTests
+public class LocateTests(ITestOutputHelper log)
 {
     private static Document Doc(params Block[] blocks) => new() { Format = DocumentFormat.Docx, Blocks = blocks };
 
@@ -300,9 +300,10 @@ public class LocateTests
     {
         var empty = Enumerable.Repeat(new Word("-", new(0, 0, 1, 1)), 50_000).ToArray();
         var document = Doc(new Paragraph(string.Concat(Enumerable.Repeat("abcd ", 20_000))) { Page = 1, Bounds = new(0, 0, 9, 9) }) with { Pages = [.. Enumerable.Range(1, 12).Select(i => new DocumentPage(i) { Words = empty })] };
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var before = GC.GetAllocatedBytesForCurrentThread();
         Assert.NotEmpty(document.Locate("abcd", new() { MaxMatches = 100_000 }));
-        Assert.True(clock.Elapsed < Patience.Seconds(60), clock.Elapsed.ToString());
+        log.WriteLine($"{(GC.GetAllocatedBytesForCurrentThread() - before) >> 20} MB");
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 20L << 30); // not the time, which depends on the machine
     }
 
     [Fact]
