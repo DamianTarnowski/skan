@@ -95,7 +95,7 @@ internal static class MsgReader
     {
         var html = (message.Binary(0x1013) ?? message.OldBytes(0x1013)) is { Length: > 0 } bytes ? HtmlReader.Decode(bytes, PageCharset(message.Int(0x3FDE))) : message.String(0x1013);
         // The index of a conversation has 22 bytes, and five more for every answer.
-        var facts = new MailFacts(message.String(0x0037), message.String(0x1042) is not null || message.Binary(0x0071) is { Length: > 22 });
+        var facts = new MailFacts(message.String(0x0037), message.String(0x1042) is not null || message.Binary(0x0071) is { Length: > 22 }, message.String(0x0C1A) ?? message.String(0x0042));
         return Body(html, html is null ? message.Binary(0x1009) : null, message.String(0x1000), facts, context, attached);
     }
 

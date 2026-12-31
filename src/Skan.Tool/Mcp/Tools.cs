@@ -50,6 +50,8 @@ internal sealed record ToolResult(IReadOnlyList<Content> Contents, byte[]? Data 
 /// <summary>The tools of the server. Their descriptions are written for a model that has never heard of Skan.</summary>
 internal sealed class Tools(Folders folders)
 {
+    /// <summary>Room for a comment such as "&lt;!-- forwarded --&gt;" and the empty lines around it.</summary>
+    private const int LongestMark = 30;
     private const int DefaultCharacters = 40_000, LeastCharacters = 1_000, MostCharacters = 200_000;
     private const int MostMatches = 20, MostListed = 200, MostHidden = 20, HiddenLength = 500, TitleLength = 300;
 
@@ -178,7 +180,8 @@ internal sealed class Tools(Folders folders)
         var wanted = first == 1 && last >= (pages ?? 0) ? document : document with { Blocks = [.. document.Blocks.Where(b => b.Page is { } p && p <= last && (LastPageOf(b) ?? p) >= first)] };
 
         var newOnly = values.Flag("new_text_only");
-        var parts = Joined(wanted.Chunks(new() { MaxTokens = most, MinTokens = most / 2, IncludeHeadings = false, CountTokens = t => t.Length, Markdown = new() { PageMarkers = pages is not null, PageHeadersAndFooters = values.Flag("page_headers"), QuotedMails = !newOnly, Signatures = !newOnly } }), most);
+        var room = wanted.Blocks.Any(b => b.Role is BlockRole.Quoted or BlockRole.Forwarded or BlockRole.Signature) ? most - LongestMark : most;
+        var parts = Joined(wanted.Chunks(new() { MaxTokens = room, MinTokens = room / 2, IncludeHeadings = false, CountTokens = t => t.Length, Markdown = new() { PageMarkers = pages is not null, PageHeadersAndFooters = values.Flag("page_headers"), QuotedMails = !newOnly, Signatures = !newOnly } }), most);
         if (part > parts.Count && part > 1) return ToolResult.Problem($"There is no part {part}; with these arguments the text has {parts.Count}.");
         var chunk = parts.Count == 0 ? null : parts[part - 1];
 
@@ -217,7 +220,7 @@ internal sealed class Tools(Folders folders)
             {
                 var before = i == first ? BlockRole.Body : PartOf(chunks[i - 1]);
                 // Chunks of one part were cut where it is best to cut, so they are not joined again.
-                if (i > first && (PartOf(chunks[i]) == before || text.Length + chunks[i].Text.Length + 30 > most)) break;
+                if (i > first && (PartOf(chunks[i]) == before || text.Length + chunks[i].Text.Length + LongestMark > most)) break;
                 if (i > first) text.Append("\n\n");
                 if (PartOf(chunks[i]) != before) text.Append("<!-- ").Append(PartOf(chunks[i]) is var part && part == BlockRole.Body ? "new text" : Json.Name(part)).Append(" -->\n\n");
                 text.Append(chunks[i].Text);

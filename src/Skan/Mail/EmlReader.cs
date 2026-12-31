@@ -39,7 +39,7 @@ internal sealed class EmlParts(ReadContext context)
         while (start < data.Length && data.Span[start] is (byte)'\r' or (byte)'\n' or (byte)' ' or 0xEF or 0xBB or 0xBF) start++;
         data = data[start..];
         var headers = MimeHeaders.Read(data.Span, context, out var body);
-        _facts = new(headers.Text("subject"), headers["in-reply-to"] is not null || headers["references"] is not null);
+        _facts = new(headers.Text("subject"), headers["in-reply-to"] is not null || headers["references"] is not null, MailEnvelope.Addresses(headers["from"] ?? headers["sender"]));
         var shown = Part(headers, data[body..], 0, "text/plain", alternative: false);
         var blocks = new List<Block>();
         foreach (var part in shown) Add(part, blocks);

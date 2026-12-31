@@ -75,7 +75,7 @@ public class MailPartsTests
     [InlineData("<div>Yes.</div><div class=\"protonmail_signature_block\">Anna</div><div class=\"protonmail_quote\">On Tuesday Jan wrote:<blockquote>Today?</blockquote></div>", "new: Yes. | signature: Anna | quoted: On Tuesday Jan wrote:/Today?")]
     [InlineData("<div>Yes.</div>----- Original Message -----<blockquote style=\"border-left: 2px solid\"><b>From:</b> Jan<br>Today?</blockquote><div>Below.</div>", "new: Yes. | quoted: ----- Original Message -----/From: Jan/Today? | new: Below.")]
     [InlineData("Yes.<br>On 29 Dec 2026 at 10:00, Jan wrote:<br>&gt; <b>Today</b>?<br>&gt; Sure?<br>Tomorrow.", "new: Yes. | quoted: On 29 Dec 2026 at 10:00, Jan wrote:/> Today?/> Sure? | new: Tomorrow.")]
-    [InlineData("<span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna</div>", "signature: --/Anna")]
+    [InlineData("<span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna</div>", "new: --/Anna")] // nothing else was written
     [InlineData("<div class=\"gmail_signature\">Hello, this is all.</div>", "new: Hello, this is all.")] // somebody wrote in the wrong box
     [InlineData("<p>Yes.</p><span class=\"gmail_signature_prefix\">-- </span><br><div class=\"gmail_signature\">Anna<br>Example Ltd</div>", "new: Yes. | signature: --/Anna/Example Ltd")]
     public void Marks_of_pages(string html, string parts) => Assert.Equal(parts, Parts(Page(html)));
@@ -89,6 +89,30 @@ public class MailPartsTests
     // Words that only look like the line above an older mail.
     [InlineData("As I wrote:\n\nwe should meet.", "Re: x")]
     [InlineData("On 5 May Jan wrote:\n\nnothing new, so I go on.", "Re: x")]
+    // Somebody tells what another wrote, or a form on a web site sends what was filled in.
+    [InlineData("On 29 December 2026 at 10:15 the auditor wrote:\n\n\"The numbers are wrong.\"\n\nPlease answer him by Friday.\nAnna", "Audit")]
+    [InlineData("Am 29.12.2026 um 10:15 schrieb der Kunde:\n\nDie Ware ist defekt.\n\nBitte antworte ihm bis Freitag.", "Reklamation")]
+    [InlineData("There is a new message from your web site.\n\nFrom: Jan Nowak\nTo: Sales\nSubject: Chairs\n\nPlease send me an offer for 20 chairs by Friday.", "New message")]
+    [InlineData("A new message.\n__________\nFrom: Jan Nowak\nTo: Sales\nSubject: Chairs\n\nPlease send me an offer.", "New message")]
+    // What was sent, and not from which telephone.
+    [InlineData("The contract is on its way.\nSent via DHL, tracking number 4711.", "Re: x")]
+    [InlineData("Hello Jan,\nSent with the courier today, three boxes.", "Boxes")]
+    [InlineData("Hello Jan,\nSent via mail.", "Re: x")]
+    [InlineData("Guten Tag,\nVon meinem Konto wurden heute 500 EUR abgebucht.", "Konto")]
+    [InlineData("Hallo Jan,\nOutlook für 2027: Umsatz plus 5 Prozent.", "Zahlen")]
+    [InlineData("Dzień dobry,\nWysłane przez kuriera dziś o 10, numer 4711.", "Paczka")]
+    [InlineData("Yes.\nSent from my phone, so in short: we take the offer.", "Re: x")]
+    [InlineData("Yes.\nSent from my iPhone\nPay 500 EUR by Friday", "Re: x")]
+    [InlineData("你好\n发自我的内心，谢谢你", "Re: x")]
+    // The whole mail.
+    [InlineData("Sent from my iPhone", "Re: x")]
+    [InlineData("Von meinem Konto wurden heute 500 EUR abgebucht.", "Konto")]
+    // Two hyphens or a dash alone are drawn by people too.
+    [InlineData("Agreed.\n--\nBut only if you pay 500 EUR by Friday, or we cancel the order.\nAnna", "Re: x")]
+    [InlineData("Agreed.\n—\nOne condition: you pay 500 EUR by Friday.\nAnna", "Re: x")]
+    [InlineData("Agreed.\n--\nBut pay by Friday\nAnna", "Re: x")]
+    // More than a hundred, and no mark.
+    [InlineData(">100 pieces can be delivered within two weeks.", "Re: x")]
     // The program diff.
     [InlineData("The change:\n3c3\n< old\n---\n> new\nDone", "Re: patch")]
     // A sign that a mailbox put in front of a word.
@@ -101,9 +125,85 @@ public class MailPartsTests
         Assert.All(Page(text.Replace("<", "&lt;").Replace("\n", "<br>"), subject).Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
     }
 
+    [Theory]
+    [InlineData("On 5 January at 10 works for me.", "On Tue, 29 Dec 2026 at 10:00, Jan Nowak <jan@example.com> wrote:")]
+    [InlineData("At 10:00 is fine.\nRegards\nAnna", "On Tue, 29 Dec 2026 at 10:00, Jan Nowak <jan@example.com> wrote:")]
+    [InlineData("At 10:00 is fine\nAnna", "Jan Nowak <jan@example.com> wrote on 29 Dec 2026:")]
+    [InlineData("On 29 December 2026 it is.\nRegards\nAnna", "Jan Nowak wrote:")]
+    [InlineData("Am 5. Januar passt es mir gut.", "Am Di., 29. Dez. 2026 um 10:00 Uhr schrieb Jan Nowak <jan@example.com>:")]
+    [InlineData("W dniu 5 stycznia mogę przyjechać.", "W dniu 29.12.2026 o 10:00, Jan Nowak pisze:")]
+    public void An_answer_that_begins_like_the_line_above_an_older_mail_is_new(string answer, string wrote)
+    {
+        var expected = $"new: {answer.Replace("\n", "/")} | quoted: {wrote}/> When?";
+        Assert.Equal(expected, Parts(Plain($"{answer}\n\n{wrote}\n> When?")));
+        Assert.Equal(expected, Parts(Plain($"{answer}\n{wrote}\n> When?")));
+        static string Html(string text) => text.Replace("<", "&lt;");
+        foreach (var between in new[] { "<br>", "<br><br>", "</div><div>", "</div><br><div>" })
+            Assert.Equal(expected.Replace("> When", "When"), Parts(Page($"<div>{Html(answer).Replace("\n", between == "<br><br>" ? "<br>" : between)}{between}{Html(wrote)}</div><blockquote type=cite>When?</blockquote>")));
+        Assert.Equal(expected.Replace("> When", "When"), Parts(Page($"<div>{Html(answer).Replace("\n", "</div><div>")}</div><br><div class=\"gmail_quote\"><div class=\"gmail_attr\">{Html(wrote)}<br></div><blockquote class=\"gmail_quote\">When?</blockquote></div>")));
+    }
+
+    [Fact]
+    public void A_line_folded_twice_is_still_one()
+    {
+        const string wrote = "On Tue, 29 Dec 2026 at 10:00:00 +0100,\nJan Nowak from the Example Company\n<jan@example.com> wrote:";
+        Assert.Equal($"new: Yes. | quoted: {wrote.Replace('\n', '/')}/> When?", Parts(Plain($"Yes.\n\n{wrote}\n> When?")));
+    }
+
+    [Theory]
+    [InlineData("Sent from my iPhone")]
+    [InlineData("Sent from my iPhone 15 Pro")]
+    [InlineData("Sent from my Verizon Wireless 4G LTE smartphone")]
+    [InlineData("Sent from Mail for Windows 10")]
+    [InlineData("Sent from Yahoo Mail on Android")]
+    [InlineData("Sent with Proton Mail secure email.")]
+    [InlineData("Get Outlook for iOS<https://aka.ms/x>")]
+    [InlineData("Von meinem iPhone gesendet")]
+    [InlineData("Diese Nachricht wurde von meinem Android-Gerät mit K-9 Mail gesendet.")]
+    [InlineData("Wysłane z iPhone'a")]
+    [InlineData("Envoyé de mon iPhone")]
+    [InlineData("Enviado desde mi Samsung Galaxy S21")]
+    [InlineData("Inviato da iPhone")]
+    [InlineData("Отправлено с iPhone")]
+    [InlineData("iPhoneから送信")]
+    [InlineData("发自我的 iPhone")]
+    public void What_a_telephone_writes_is_a_signature(string line) => Assert.Equal($"new: Yes. | signature: {line} | quoted: > When?", Parts(Plain($"Yes.\n\n{line}\n\n> When?")));
+
+    [Fact]
+    public void A_dash_opens_a_signature_when_the_name_of_the_sender_follows()
+    {
+        foreach (var dash in new[] { "--", "—" })
+        {
+            Assert.Equal($"new: Yes. | signature: {dash}/Anna Nowak/Example Ltd", Parts(Read($"From: Anna Nowak <a.n@example.com>\nSubject: x\n\nYes.\n--\nAnna Nowak\nExample Ltd".Replace("\n--", "\n" + dash).Replace("Subject: x\n", "Subject: x\nContent-Type: text/plain; charset=utf-8\n"))));
+            Assert.All(Read($"From: Anna Nowak <a.n@example.com>\nSubject: x\nContent-Type: text/plain; charset=utf-8\n\nYes.\n{dash}\nOne condition: you pay by Friday.\nAnna").Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+            Assert.All(Read($"From: Anna Nowak <a.n@example.com>\nSubject: x\nContent-Type: text/plain; charset=utf-8\n\nYes.\n{dash}\nAnna pays 500 EUR by Friday.").Blocks, b => Assert.Equal(BlockRole.Body, b.Role));
+        }
+    }
+
+    [Fact]
+    public void A_mark_of_an_older_mail_on_a_page_needs_more_than_one_line()
+    {
+        Assert.Equal("quoted: > One/> Two | new: Yes.", Parts(Page("&gt; One<br>&gt; Two<br>Yes.")));
+        Assert.Equal("new: Jan, you asked for more:/>100 pieces can be delivered within two weeks.", Parts(Page("<div>Jan, you asked for more:</div><div>&gt;100 pieces can be delivered within two weeks.</div>")));
+    }
+
+    [Theory]
+    [InlineData("See below.\n\n> The price is 5.")]
+    [InlineData("See below.\n\nOn 29 Dec 2026 at 10:00, Jan wrote:\n> The price is 5.")]
+    [InlineData("See below.\n\n> Hello\n\nand\n\nOn 29 Dec 2026 at 10:00, Jan wrote:\n> Hello\n\nand\n\n> The price is 5.")]
+    public void Whatever_is_older_in_a_mail_that_hands_one_on_stays(string text)
+    {
+        foreach (var mail in new[] { Plain(text, "Fwd: offer"), Page("<p>See below.</p><blockquote type=\"cite\">The price is 5.</blockquote>", "Fwd: offer"), Page("<p>See below.</p><p>On 29 Dec 2026 at 10:00, Jan wrote:</p><blockquote>The price is 5.</blockquote>", "Fwd: offer") })
+        {
+            Assert.Contains("The price is 5.", mail.ToText(quotedMails: false, signatures: false));
+            Assert.Equal([BlockRole.Body, BlockRole.Forwarded], mail.Blocks.Select(b => b.Role).Distinct());
+        }
+    }
+
     [Fact]
     public void Boxes_that_hold_something_else_stay_the_text_of_the_sender()
     {
+        Assert.Equal("new: Hi Jan,/Yes, Friday works for us./Anna", Parts(Page("<p>Hi Jan,</p><div id=\"Signature\"><div>Yes, Friday works for us.</div><div>Anna</div></div>")));
         Assert.Equal("new: The book says:/Anything/I agree.", Parts(Page("<p>The book says:</p><blockquote type=\"cite\">Anything</blockquote><p>I agree.</p>", "Books")));
         Assert.Equal("new: The book says:/Anything/I agree.", Parts(Page("<p>The book says:</p><blockquote>Anything</blockquote><p>I agree.</p>")));
         // A whole mail in the box of the signature, as it comes out when one is pasted into another.
@@ -194,6 +294,9 @@ public class MailPartsTests
         var headed = Page("<h1>Plan</h1><p>Yes.</p><blockquote type=cite>Today?</blockquote>").Chunks();
         Assert.Equal(["# Plan\n\nYes.", "Today?"], headed.Select(c => c.Text));
         Assert.Empty(headed[1].Headings);
+        // Below the quotation the new text goes on under its heading, and one of the older mail stays there.
+        var between = Page("<h1>Plan</h1><p>Yes.</p><blockquote type=cite><h1>Old</h1><p>Today?</p></blockquote><p>Tomorrow.</p>").Chunks();
+        Assert.Equal([["Plan"], ["Old"], ["Plan"]], between.Select(c => c.Headings));
     }
 
     [Fact]

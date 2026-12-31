@@ -34,6 +34,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var blocks = document.Blocks;
         _limit = Limit();
         var part = BlockRole.Body;
+        Section? own = null; // of what the sender of a mail wrote, while an older one stands between
         for (var i = 0; i < blocks.Count; i++)
         {
             if (options.Markdown.LeavesOut(blocks[i])) continue;
@@ -41,7 +42,9 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             {
                 // Old and new text of a mail stay apart however short they are, and the headings of one say nothing about the other.
                 FlushAll();
-                (part, _section) = (blocks[i].Part(), null);
+                if (part == BlockRole.Body) own = _section;
+                part = blocks[i].Part();
+                _section = part == BlockRole.Body ? own : null;
                 _limit = Limit();
             }
             var group = new List<ChunkPiece>();

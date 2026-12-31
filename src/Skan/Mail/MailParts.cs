@@ -7,7 +7,8 @@ namespace Skan.Mail;
 /// <summary>What the headers of a mail say about it.</summary>
 /// <param name="Subject">Its subject.</param>
 /// <param name="Answers">Whether they name a mail that it answers.</param>
-internal readonly record struct MailFacts(string? Subject, bool Answers);
+/// <param name="From">Who sent it.</param>
+internal readonly record struct MailFacts(string? Subject, bool Answers, string? From = null);
 
 /// <summary>
 /// Tells what the sender wrote from older mails and from the signature. The marks of mail programs come first, then the lines they write around older mails. What is not sure stays the
@@ -26,6 +27,7 @@ internal sealed class MailParts
     private readonly List<Block> _blocks;
     private readonly ReadContext _context;
     private readonly bool _plain, _forwards;
+    private readonly string? _sender;
     private readonly HashSet<int>? _dashes;
     private readonly List<Line> _lines = [];
     private readonly BlockRole[] _roles;
@@ -52,6 +54,7 @@ internal sealed class MailParts
         (_blocks, _context, _plain, _dashes) = (blocks, context, marks is null, dashes);
         (_answers, _forwards) = MailWords.OfSubject(facts.Subject);
         _answers |= facts.Answers || _forwards;
+        _sender = facts.From;
         foreach (var (mark, from, to) in marks ?? [])
         {
             ref var ends = ref mark == MailMark.Quoted ? ref _quoted : ref mark == MailMark.Forwarded ? ref _forwarded : ref mark == MailMark.SetIn ? ref _setIn : ref mark == MailMark.Around ? ref _around : ref mark == MailMark.Head ? ref _head : ref _signed;
@@ -109,10 +112,13 @@ internal sealed class MailParts
             var (end, forwarded) = Older(i);
             if (end <= i) { i++; continue; }
             Sign(own, i);
-            _roles.AsSpan(i, end - i).Fill(forwarded ? BlockRole.Forwarded : BlockRole.Quoted);
+            // Who hands a mail on wants it to be read, whatever its program put around it.
+            _roles.AsSpan(i, end - i).Fill(forwarded || _forwards ? BlockRole.Forwarded : BlockRole.Quoted);
             own = i = end;
         }
         Sign(own, _lines.Count);
+        // A mail is never only a signature: then that is what the sender had to say.
+        if (!_roles.AsSpan().ContainsAny(BlockRole.Body, BlockRole.Forwarded)) _roles.AsSpan().Replace(BlockRole.Signature, BlockRole.Body);
     }
 
     /// <summary>The end of the older mail that begins at a line, or 0.</summary>
@@ -163,7 +169,8 @@ internal sealed class MailParts
         if (!_lines[line].Quoted) return false;
         if (_blocks[_lines[line].Block] is Code && !_said) return false; // what a program printed
         if (_plain) return !IsDifference(line);
-        return _lines[line].To - _lines[line].From > 25 || line + 1 < _lines.Count && _lines[line + 1].Quoted; // on a page one short line may be an arrow
+        // On a page nobody has to write the sign, so one line alone may be an arrow, or say that there are more than a hundred.
+        return line + 1 < _lines.Count && _lines[line + 1].Quoted || _said && Text(line).StartsWith("> ");
     }
 
     private int Run(int line)
@@ -184,20 +191,20 @@ internal sealed class MailParts
     /// <summary>What programs write in front of an older mail, if this line begins it.</summary>
     private Lead? Leads(int line)
     {
-        if (End(_head, line) is > 0 and var head) return new(head, _forwards && !_said, true);
+        if (End(_head, line) is > 0 and var head) return new(head, false, true);
         var text = Text(line);
         if (text.IsEmpty || _lines[line].Quoted) return null;
         if (text.Length <= MailWords.LongestLine)
         {
-            if (MailWords.IsSeparator(text, out var forwarded)) return new(Head(line + 1) is > 0 and var after ? after : line + 1, forwarded || _forwards && !_said, true);
-            if (MailWords.IsRule(text) && Head(line + 1) is > 0 and var under) return new(under, _forwards && !_said, IsPart(line));
+            if (MailWords.IsSeparator(text, out var forwarded)) return new(Head(line + 1) is > 0 and var after ? after : line + 1, forwarded, true);
+            if (MailWords.IsRule(text) && Head(line + 1) is > 0 and var under) return new(under, false, IsPart);
             if (Attribution(line) is { } said) return said;
         }
-        return Head(line) is > 0 and var names ? new(names, _forwards && !_said, IsPart(line)) : null;
+        return Head(line) is > 0 and var names ? new(names, false, IsPart) : null;
     }
 
-    // A memo may begin with "From: … To: … Subject: …" itself: at the very top this is an older mail only when the mail says that it answers or hands on one.
-    private bool IsPart(int line) => _answers || _said || line > 0;
+    // A form on a web site sends "From: … To: … Subject: …" too, and people tell what another wrote and when. Without a mark this is an older mail only when the mail answers or hands on one.
+    private bool IsPart => _answers || _said;
 
     private Lead? Attribution(int line)
     {
@@ -207,13 +214,18 @@ internal sealed class MailParts
         {
             var text = Text(i);
             if (text.IsEmpty || _lines[i].Quoted || length + text.Length >= MailWords.LongestLine) return null;
-            if (i > line) joined[length++] = '\n';
+            if (i > line)
+            {
+                // Programs fold the line inside a paragraph. What stands in another, or begins such a line itself, says that the words before it are an answer.
+                if (_lines[i].Block != _lines[line].Block || MailWords.Opening(text)) return null;
+                joined[length++] = '\n';
+            }
             text.CopyTo(joined[length..]);
             length += text.Length;
             _context.Work();
-            if (MailWords.MayEndAttribution(text) && MailWords.IsAttribution(joined[..length], out var sure)) return new(i + 1, false, sure, true);
+            if (MailWords.MayEndAttribution(text) && MailWords.IsAttribution(joined[..length], out var sure)) return new(i + 1, false, sure && IsPart, true);
             // Only what begins like one may go on in the next line, or the last words of the sender would be taken with it.
-            if (i == line && !(MailWords.Opening(text) && text.ContainsAnyInRange('0', '9'))) return null;
+            if (i == line && !(MailWords.Opening(text) && MailWords.HasDate(text)) || text[^1] is '.' or '!' or '?') return null;
         }
         return null;
     }
@@ -274,14 +286,20 @@ internal sealed class MailParts
         if (from == 0 || !Fits(from, to, 15, 1_200) || to < stretch && !Fits(to, stretch, 10, 2_000)) return false;
         if (Text(from) is "--" or "—" && ++from == to) return false;
         var first = Text(from);
-        return first.IsEmpty || first.Length <= 60 && first[^1] is not (':' or '?');
+        return first.IsEmpty || IsTitle(first);
     }
+
+    // Names and titles are short and no sentences.
+    private static bool IsTitle(ReadOnlySpan<char> text) => text.Length is > 0 and <= 60 && text[^1] is not (':' or '?' or '.' or '!' or ';');
 
     private bool IsSign(int line, int to)
     {
         var text = Text(line);
-        if (text is "--" or "—") return Exact(line) ? Fits(line, to, 60, 6_000) : Fits(line, to, 12, 800);
-        return MailWords.IsDevice(text) && Fits(line, to, 3, 200);
+        // Without the space behind it, which only programs write, it may be a line that somebody drew, unless the sender's name follows.
+        if (text is "--" or "—") return Exact(line) ? Fits(line, to, 60, 6_000) : line + 1 < to && Fits(line, to, 12, 800) && IsTitle(Text(line + 1)) && MailWords.Names(_sender, Text(line + 1));
+        if (!MailWords.IsDevice(text) || !Fits(line, to, 3, 200)) return false;
+        for (var i = line + 1; i < to; i++) if (!MailWords.IsDevice(Text(i)) && !MailWords.IsAddress(Text(i))) return false;
+        return true;
     }
 
     private bool Exact(int line) => _dashes?.Contains(_lines[line].Block) == true && _lines[line].From == 0;

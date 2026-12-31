@@ -21,7 +21,7 @@ internal static class MailText
         var paragraph = new StringBuilder();
         var rest = text.AsSpan();
         int depth = 0;
-        bool joined = false, own = false, wasQuoted = false;
+        bool joined = false, own = false, wasQuoted = false, said = false;
         ReadOnlySpan<char> before = default, pending = default;
         while (!rest.IsEmpty || !pending.IsEmpty)
         {
@@ -32,6 +32,8 @@ internal static class MailText
             // Mailboxes put the sign in front of "From" at the start of a line.
             if (quoted == 1 && from == 1 && !wasQuoted && line.StartsWith(">From ") && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
             if (quoted == 1 && !wasQuoted && MailWords.EndsAddress(before[^Math.Min(before.Length, MailWords.LongestLine)..], line)) (quoted, from) = (0, 0);
+            // ">100 pieces": a number behind the sign, in one line that nothing says is quoted.
+            if (quoted == 1 && from == 1 && !wasQuoted && !said && line.Length > 1 && char.IsAsciiDigit(line[1]) && !Peek(rest).StartsWith('>')) (quoted, from) = (0, 0);
             before = line;
             wasQuoted = quoted > 0;
             var body = line[from..];
@@ -47,7 +49,7 @@ internal static class MailText
             var shown = goesOn ? deleteSpace ? body[..^1] : body : body.TrimEnd();
             var attribution = IsAttribution(shown);
             var starts = attribution || signature || shown.StartsWith("-----") && shown.EndsWith("-----") || Opening(shown) && IsAttribution(Peek(rest));
-            if (shown.IsWhiteSpace() || quoted != depth || own || starts && !(attribution && Opening(paragraph)))
+            if (shown.IsWhiteSpace() || quoted != depth || own || starts && !(attribution && !Opening(shown) && Opening(paragraph)))
             {
                 Flush();
                 joined = false;
@@ -55,6 +57,7 @@ internal static class MailText
             }
             depth = quoted;
             own = attribution;
+            said |= attribution;
             if (shown.IsWhiteSpace()) continue;
             context.Characters(shown.Length + (joined ? 0 : 1 + 2 * quoted));
             if (!joined)
@@ -130,6 +133,6 @@ internal static class MailText
     {
         if (paragraph.Length is 0 or > 300) return false;
         var text = paragraph.ToString();
-        return Opening(text) && !text.Contains('\n');
+        return Opening(text) && text.AsSpan().Count('\n') < 2;
     }
 }
