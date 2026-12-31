@@ -142,6 +142,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             Name();
         }
         else if (header == cells.Count) to.Add(new(index, header, header) { Section = _section, Table = plan });
+        var first = to.Count;
         var room = _limit - plan.HeaderTokens;
         var step = Math.Max(1, room / PiecesInChunk * 3); // characters: a token of a table is short
         for (var at = plan.HeaderCells; at < cells.Count;)
@@ -158,6 +159,8 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             }
             Rows(to, new(index, start, at) { Section = _section, Table = plan }, wide, room);
         }
+        // Parts of rows have only the headings of their own columns, or none when there is no room, so when all rows were cut the whole header stands once before them.
+        if (plan.Repeats && header < cells.Count && to.FindIndex(first, p => !p.Narrow) < 0) to.Insert(first, new(index, header, header) { Section = _section, Table = plan });
 
         void Name()
         {
@@ -267,11 +270,15 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var table = plan.Table;
         if (from == plan.HeaderCells && to == table.Cells.Count) return plan.Repeats ? table : table with { Name = null };
         var cells = new List<TableCell>(plan.HeaderCells + to - from);
-        for (var i = 0; i < plan.HeaderCells; i++) cells.Add(table.Cells[i]);
+        for (var i = 0; i < plan.HeaderCells; i++) cells.Add(Lower(table.Cells[i], plan.HeaderRows));
         var up = from < to ? table.Cells[from].Row - plan.HeaderRows : 0;
-        for (var i = from; i < to; i++) cells.Add(table.Cells[i] with { Row = table.Cells[i].Row - up });
+        var end = from < to ? table.Cells[to - 1].Row + 1 : 0;
+        for (var i = from; i < to; i++) cells.Add(Lower(table.Cells[i], end) with { Row = table.Cells[i].Row - up });
         return table with { Name = plan.Repeats ? table.Name : null, Cells = cells, RowCount = cells.Count == 0 ? 0 : cells[^1].Row + 1, ColumnCount = plan.Columns, HeaderRows = Math.Min(table.HeaderRows, plan.HeaderRows), Page = from < to ? table.Cells[from].Page ?? table.Page : table.Page };
     }
+
+    /// <summary>A merged cell that ends with the part of the table it is written in.</summary>
+    private static TableCell Lower(TableCell cell, int end) => cell.RowSpan > 1 && cell.RowSpan > end - cell.Row ? cell with { RowSpan = Math.Max(1, end - cell.Row) } : cell;
 
     private Table NarrowTable(ChunkPiece piece, TablePlan plan)
     {
@@ -281,12 +288,14 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         if (piece.Header && table.Cells[piece.From] is { } start)
             for (var column = left; column <= right; column++)
                 foreach (var cell in plan.Header[column])
-                    if (cell.Row < start.Row) cells.Add(cell with { Column = column - left });
+                    if (cell.Row < start.Row && column == Math.Max(cell.Column, left)) cells.Add(cell with { Column = column - left, ColumnSpan = Math.Clamp(cell.Column + Math.Min(cell.ColumnSpan, plan.Columns) - column, 1, right - column + 1) });
         cells.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Column.CompareTo(b.Column));
         var row = cells.Count == 0 ? 0 : cells[^1].Row + 1;
+        for (var i = 0; i < cells.Count; i++) cells[i] = Lower(cells[i], row);
         for (var i = piece.From; i < piece.To; i++)
         {
-            var cell = table.Cells[i] with { Row = row, Column = table.Cells[i].Column - left };
+            var column = table.Cells[i].Column;
+            var cell = table.Cells[i] with { Row = row, Column = column - left, RowSpan = 1, ColumnSpan = Math.Clamp(table.Cells[i].ColumnSpan, 1, right - column + 1) };
             if (piece.Characters is { } part)
             {
                 var (from, to) = part;

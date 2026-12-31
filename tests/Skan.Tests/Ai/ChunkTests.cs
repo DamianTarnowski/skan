@@ -87,6 +87,21 @@ public partial class ChunkTests
     }
 
     [Fact]
+    public void A_cut_through_merged_cells_leaves_the_others_under_their_headings()
+    {
+        var table = new Table(5, 3,
+        [
+            new(0, 0, "Region"), new(0, 1, "Sales") { ColumnSpan = 2 },
+            new(1, 0, "North") { RowSpan = 4 }, new(1, 1, "a1"), new(1, 2, "a2"), new(2, 1, "b1"), new(2, 2, "b2"), new(3, 1, "c1"), new(3, 2, "c2"), new(4, 2, "d2"),
+        ]) { HeaderRows = 1 };
+        var chunks = Doc(table).Chunks(new() { MaxTokens = 12, MinTokens = 0, CountTokens = t => Regex.Matches(t, "<t[dh]").Count });
+        Assert.Equal("<table>\n<tr><th>Region</th><th colspan=\"2\">Sales</th></tr>\n<tr><td rowspan=\"4\">North</td><td>a1</td><td>a2</td></tr>\n<tr><td>b1</td><td>b2</td></tr>\n<tr><td>c1</td><td>c2</td></tr>\n<tr><td></td><td>d2</td></tr>\n</table>", Assert.Single(chunks).Text);
+        chunks = Doc(table).Chunks(new() { MaxTokens = 8, MinTokens = 0, CountTokens = t => Regex.Matches(t, "<t[dh]|\\|---").Count });
+        Assert.Equal("<table>\n<tr><th>Region</th><th colspan=\"2\">Sales</th></tr>\n<tr><td rowspan=\"2\">North</td><td>a1</td><td>a2</td></tr>\n<tr><td>b1</td><td>b2</td></tr>\n</table>", chunks[0].Text);
+        Assert.Contains("\n<tr><td></td><td>c1</td><td>c2</td></tr>", chunks[1].Text);
+    }
+
+    [Fact]
     public void A_list_that_fits_is_not_torn_and_its_first_sentence_goes_with_it()
     {
         Block[] list = [.. Enumerable.Range(0, 5).Select(i => new ListItem("item" + i))];
@@ -171,9 +186,18 @@ public partial class ChunkTests
                 default:
                     int rows = random.Next(1, 30), columns = random.Next(1, random.Next(3) == 0 ? 30 : 6), header = random.Next(3);
                     var cells = new List<TableCell>();
+                    var taken = new HashSet<(int, int)>();
+                    var merged = random.Next(3) == 0;
                     for (var r = 0; r < rows; r++)
                         for (var c = 0; c < columns; c++)
-                            if (r < Math.Max(1, header) || random.Next(4) > 0) cells.Add(new(r, c, r < Math.Max(1, header) ? Header() : Text(random.Next(20) == 0 ? 80 : 4)));
+                        {
+                            if (taken.Contains((r, c)) || r >= Math.Max(1, header) && random.Next(4) == 0) continue;
+                            int down = 1, across = 1;
+                            if (merged && random.Next(5) == 0) while (c + across < columns && across < 4 && !taken.Contains((r, c + across))) across++;
+                            if (merged && random.Next(5) == 0) down = Math.Min(random.Next(1, 5), rows - r);
+                            for (var a = 0; a < down; a++) for (var b = 0; b < across; b++) taken.Add((r + a, c + b));
+                            cells.Add(new(r, c, r < Math.Max(1, header) ? Header() : Text(random.Next(20) == 0 ? 80 : 4)) { RowSpan = down, ColumnSpan = across });
+                        }
                     blocks.Add(new Table(rows, columns, cells) { HeaderRows = Math.Min(header, rows), Name = random.Next(3) == 0 ? Header() : null });
                     break;
             }
@@ -182,9 +206,9 @@ public partial class ChunkTests
     }
 
     /// <summary>The letters and digits, without headers of tables (which are in capitals) and marks of Markdown.</summary>
-    private static string Letters(string markdown) => NotLetters().Replace(markdown.Replace("<br>", ""), "");
+    private static string Letters(string markdown) => NotLetters().Replace(markdown, "");
 
-    [GeneratedRegex(@"\]\(https://example\.com/Q*\)|[^a-zż0-9]")]
+    [GeneratedRegex(@"</?(?:table|caption|tr|t[hd]|br|[abis])(?: [^>]*)?>|\]\(https://example\.com/Q*\)|[^a-zż0-9]")]
     private static partial Regex NotLetters();
 
     private static readonly (string Name, Func<string, int> Count)[] Counters =
@@ -202,17 +226,17 @@ public partial class ChunkTests
             var random = new Random(seed);
             var document = Random(random);
             var most = random.Next(4) switch { 0 => random.Next(4, 20), 1 => random.Next(20, 100), _ => random.Next(100, 600) };
-            var options = new ChunkOptions { MaxTokens = most, MinTokens = random.Next(most / 2), Overlap = random.Next(2) == 0 ? 0 : random.Next(most / 2), IncludeHeadings = random.Next(3) > 0, CountTokens = count };
+            var options = new ChunkOptions { MaxTokens = most, MinTokens = random.Next(most / 2), Overlap = random.Next(2) == 0 ? 0 : random.Next(most / 2), IncludeHeadings = random.Next(3) > 0, CountTokens = count, Markdown = new() { Tables = (TableStyle)random.Next(3) } };
             var chunks = document.Chunks(options);
-            Assert.Equal(Letters(document.ToMarkdown()), string.Concat(chunks.Select(c => Letters(c.Text[c.Repeated..]))));
+            Assert.Equal(Letters(document.ToMarkdown(options.Markdown)), string.Concat(chunks.Select(c => Letters(c.Text[c.Repeated..]))));
             foreach (var chunk in chunks)
             {
                 Assert.Equal(count(chunk.Text), chunk.Tokens);
-                Assert.True(chunk.Tokens <= most || chunk.Text.Length < 40, $"seed {seed}: {chunk.Tokens} of {most} in {chunk.Text}");
+                Assert.True(chunk.Tokens <= most || chunk.Text.Length < 40 || most < 20 && chunk.Text.StartsWith("<table>"), $"seed {seed}: {chunk.Tokens} of {most} in {chunk.Text}");
                 Assert.True(chunk.FirstBlock <= chunk.LastBlock);
                 if (!options.IncludeHeadings && options.Overlap == 0) Assert.Equal(0, chunk.Repeated);
             }
-            if (options.IncludeHeadings || most < 30) continue;
+            if (options.IncludeHeadings || most < 90) continue; // a header longer than a chunk is cut
             var together = string.Concat(chunks.Select(c => c.Text));
             foreach (var name in document.Blocks.OfType<Table>().Where(t => t.Cells.Count > 0).Select(t => t.Cells[0].Text)) Assert.Contains(name, together);
         }

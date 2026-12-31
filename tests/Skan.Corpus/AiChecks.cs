@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using Skan;
 
 /// <summary>
@@ -45,6 +47,9 @@ internal static class AiChecks
     }
 
     private static string Letters(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC).Where(char.IsLetterOrDigit));
+
+    /// <summary>Without tags and addresses, on both sides, so that a text which looks like a tag is no difference.</summary>
+    private static string Bare(string text) => Letters(Regex.Replace(Regex.Replace(WebUtility.HtmlDecode(Regex.Replace(text, "</?[a-z]+( [^>]*)?>", "")).Replace("\\", ""), "</?[A-Za-z][^>]*>", ""), @"\]\([^)]*\)", ""));
 
     private static void Check(Document document, Sums sums, Action<string, string> note)
     {
@@ -99,8 +104,8 @@ internal static class AiChecks
         if (Letters(text.ToMarkdown(new() { Styles = false })) != string.Concat(text.Chunks(new() { Markdown = new() { Styles = false } }).Select(c => Letters(c.Text[c.Repeated..])))) { sums.LostText++; note("lost text", ""); }
         foreach (var table in document.Blocks.OfType<Table>())
         {
-            var together = Letters(string.Concat(document.Chunks().Select(c => c.Text)).Replace("<sup>", "").Replace("</sup>", "").Replace("<sub>", "").Replace("</sub>", ""));
-            if (table.Cells.FirstOrDefault(c => c.Text.Length < 100 && !together.Contains(Letters(c.Text), StringComparison.Ordinal)) is { } lost) { sums.LostText++; note("lost cell", $"{lost.Row},{lost.Column} of {table.RowCount}x{table.ColumnCount}: {lost.Text}"); }
+            var together = Bare(string.Concat(document.Chunks().Select(c => c.Text)));
+            if (table.Cells.FirstOrDefault(c => c.Text.Length < 100 && !together.Contains(Bare(c.Text), StringComparison.Ordinal)) is { } lost) { sums.LostText++; note("lost cell", $"{lost.Row},{lost.Column} of {table.RowCount}x{table.ColumnCount}: {lost.Text}"); }
             break;
         }
         clock.Restart();

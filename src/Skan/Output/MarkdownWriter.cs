@@ -133,15 +133,22 @@ internal static class MarkdownWriter
     {
         to.Append("<table>");
         if (table.Name is { Length: > 0 } name) to.Append("<caption>").Append(WebUtility.HtmlEncode(name)).Append("</caption>");
-        var row = -1;
+        int row = -1, column = 0;
+        // HTML says no columns, so an empty place before a cell has to be written, or the cell would stand under another heading. Until which row each column is taken by a cell above:
+        var taken = new int[Math.Max(1, table.ColumnCount)];
+        var steps = 50_000_000L; // for a table where every cell claims to be the whole sheet
         foreach (var cell in table.Cells)
         {
             if (cell.Row != row)
             {
                 if (row >= 0) to.Append("</tr>");
                 to.Append("\n<tr>");
-                row = cell.Row;
+                (row, column) = (cell.Row, 0);
             }
+            for (; column < cell.Column && column < taken.Length; column++) if (taken[column] <= row) to.Append("<td></td>");
+            column = Math.Max(column, (int)Math.Min((long)cell.Column + Math.Max(1, cell.ColumnSpan), taken.Length));
+            if (cell.RowSpan > 1 && cell.Column >= 0 && (steps -= column - cell.Column) > 0)
+                for (var c = cell.Column; c < column; c++) taken[c] = (int)Math.Min((long)row + cell.RowSpan, int.MaxValue);
             var tag = cell.Row < table.HeaderRows ? "th" : "td";
             to.Append('<').Append(tag);
             if (cell.RowSpan > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{cell.RowSpan}\"");

@@ -62,6 +62,6 @@ internal sealed class TablePlan(Table table, int headerCells, int headerRows, in
     public int HeaderRows => Repeats ? headerRows : 0;
     public int HeaderTokens { get; set; }
 
-    /// <summary>Cells of the header by column, for the parts of long rows.</summary>
-    public ILookup<int, TableCell> Header => field ??= table.Cells.Take(_cells).ToLookup(c => c.Column);
+    /// <summary>Cells of the header by each column they stand over, for the parts of long rows. A heading over more than 64 columns says little about the last of them.</summary>
+    public ILookup<int, TableCell> Header => field ??= table.Cells.Take(_cells).SelectMany(c => Enumerable.Range(c.Column, Math.Clamp(c.ColumnSpan, 1, 64)).Select(column => (column, c))).ToLookup(p => p.column, p => p.c);
 }
