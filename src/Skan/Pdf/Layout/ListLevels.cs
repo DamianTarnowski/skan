@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Skan.Pdf.Layout;
 
 /// <summary>
@@ -56,7 +58,7 @@ internal sealed class ListLevels
     {
         var body = mark.Trim("().");
         var ends = mark.Length > 0 && mark[^1] == ')' ? mark[0] == '(' ? "()" : ")" : ".";
-        if (int.TryParse(body.TrimEnd("abcdefghijklmnopqrstuvwxyz"), out var number)) return ("0" + ends, number); // 5a) comes after 5)
+        if (int.TryParse(body.TrimEnd("abcdefghijklmnopqrstuvwxyz"), NumberStyles.None, CultureInfo.InvariantCulture, out var number)) return ("0" + ends, number); // 5a) comes after 5)
         if (body.Length == 1 && char.IsAsciiLetterLower(body[0])) return ("a" + ends, body[0] - 'a' + 1);
         if (body.Length == 1 && char.IsAsciiLetterUpper(body[0])) return ("A" + ends, body[0] - 'A' + 1);
         return ("i" + ends, 0);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Skan.Reading;
 
 namespace Skan.Pdf.Layout;
@@ -1177,7 +1178,7 @@ internal sealed class TableFinder(ReadContext context)
             var numbers = placed.Where(p => p.First == 1 && p.Last == 1).Select(p => p.Piece.Words is [var one] ? one.Text : "").ToList();
             if (numbers.Count >= 4 && numbers.Count(n => n.Length is > 0 and < 6 && (!n.AsSpan().ContainsAnyExceptInRange('0', '9') || !n.AsSpan().ContainsAnyExcept("ivxlc"))) >= 0.8 * numbers.Count)
             {
-                var values = numbers.Where(n => int.TryParse(n, out _)).Select(int.Parse).ToList();
+                var values = numbers.Where(n => n.Length is > 0 and < 6 && !n.AsSpan().ContainsAnyExceptInRange('0', '9')).Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToList();
                 if (values.Zip(values.Skip(1), (a, b) => a <= b).Count(ok => ok) >= 0.9 * (values.Count - 1)) return false;
             }
         }
