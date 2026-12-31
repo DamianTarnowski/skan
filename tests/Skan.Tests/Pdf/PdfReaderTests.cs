@@ -316,6 +316,19 @@ public class PdfReaderTests
         Assert.Equal(["https://example.com/a"], links);
     }
 
+    [Fact]
+    public void A_form_drawn_from_xml_gives_its_texts_and_values()
+    {
+        const string xml = """
+            <xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template><subform><draw><value><text>Request for leave</text></value></draw>
+            <field name="who"><caption><value><text>Name</text></value></caption></field><field name="days"><caption><value><exData><body><p>How many <b>days</b>?</p></body></exData></value></caption></field></subform></template>
+            <xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form><who>Anna Nowak</who><days>5</days></form></xfa:data></xfa:datasets></xdp:xdp>
+            """;
+        var document = Strict.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", Bytes(xml))} 0 R>>"; }));
+        Assert.Equal(["Request for leave", "Name: Anna Nowak", "How many days? 5"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
     // ---- pages ----
 
     [Fact]

@@ -113,7 +113,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             for (var near = -1; near <= 1; near++) if (seen.TryGetValue((shape, place + near), out var on)) count = Math.Max(count, on.Count);
             var isRepeated = pages.Count >= 3 && count >= Math.Max(3, Math.Min(pages.Count / 4, 8)) && shape.Length > 0;
             var isNumber = IsPageNumber(line.Text) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
-            if (isRepeated || isNumber || IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
+            if (isRepeated || isNumber || line.Size <= 1.15 * _body && IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
         }
     }
 
@@ -157,7 +157,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (part.Count == 0) return;
             var text = new TextMaker(_words);
             foreach (var line in part) text.Add(line);
-            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsBold), GapBefore = before, Tag = TagOf(part[0], page) };
+            var draft = new Draft([.. part], page.Number, page.Frame) { Role = part[0].Role, Size = part.Max(l => l.Size), IsBold = part.TrueForAll(l => l.IsWhollyBold), GapBefore = before, Tag = TagOf(part[0], page) };
             (draft.Text, draft.Spans) = text.Done();
             draft.Mark = Lists.Mark(draft.Text, out var isBullet);
             draft.IsBullet = isBullet;
@@ -179,7 +179,9 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     {
         var p = part[^1];
         var gap = line.Base - p.Base;
-        if (gap > step * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
+        // Lines of a large heading stand further apart than those of the text.
+        var isLarge = line.Size > 1.15 * _body && Math.Abs(line.Size - p.Size) < 0.5 && line.IsBold == p.IsBold;
+        if (gap > Math.Max(step, isLarge ? 1.1 * line.Size : 0) * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
         if (Lists.Mark(line.Text, out _) > 0) return true;
@@ -221,7 +223,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             foreach (var draft in style.Value.Where(d => d.Level == 0))
             {
                 if (known.Count == 0) draft.Level = Math.Min(level, 6);
-                else if (draft.Size > 1.15 * _body || !isTagged) draft.Level = Math.Clamp(known.Where(k => k.Size <= draft.Size + 0.3).Select(k => k.Level).DefaultIfEmpty(known.Max(k => k.Level) + 1).Min(), 1, 6);
+                else draft.Level = Math.Clamp(known.Where(k => k.Size <= draft.Size + 0.3).Select(k => k.Level).DefaultIfEmpty(known.Max(k => k.Level) + 1).Min(), 1, 6);
             }
         }
         Footnotes(drafts);
@@ -267,7 +269,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var letters = 0;
         foreach (var c in text) if (char.IsLetter(c)) letters++;
         if (letters < 2 || letters * 3 < text.Length) return false;
-        if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && draft.Mark == 0) return false;
+        if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && (draft.Mark == 0 || draft.Lines.Count > 1)) return false;
         if (IsCaption(text)) return false;
         if (draft.Size > 1.15 * _body) return true;
         return draft.IsBold && !_bodyIsBold && draft.Lines.Count <= 2 && draft.Size >= 0.95 * _body;

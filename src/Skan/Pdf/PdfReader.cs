@@ -46,7 +46,7 @@ internal static class PdfReader
         }
         return new()
         {
-            Format = DocumentFormat.Pdf, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
+            Format = DocumentFormat.Pdf, Info = catalogue.Info(), PageCount = pages.Count, Pages = output, Blocks = XfaForm.Blocks(file, context) ?? new Structure(context, catalogue.Titles(), tags.HasHeadings).Blocks(parts), Attachments = catalogue.Attachments(pages), Hidden = context.Hidden, Warnings = context.Warnings,
         };
     }
 

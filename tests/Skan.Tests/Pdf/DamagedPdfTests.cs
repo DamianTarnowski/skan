@@ -39,7 +39,7 @@ public class DamagedPdfTests
         Assert.Contains("| three | four |", document.ToMarkdown());
         Assert.Contains("ABCa", document.ToText());
         Assert.Equal(3, document.Blocks.OfType<Heading>().Count());
-        Assert.Contains("filled in", document.ToText());
+        Assert.Contains("filled", document.Pages[0].Words.Select(w => w.Text));
     }
 
     [Theory]

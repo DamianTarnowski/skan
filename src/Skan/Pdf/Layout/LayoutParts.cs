@@ -55,6 +55,7 @@ internal sealed class LayoutLine
     public double Height => Bottom - Top;
     public Bounds Bounds => new(Left, Top, Right, Bottom);
     public bool IsBold => Words.Sum(w => w.IsBold ? w.Text.Length : 0) * 2 > Words.Sum(w => w.Text.Length);
+    public bool IsWhollyBold => Words.TrueForAll(w => w.IsBold || !w.Text.AsSpan().ContainsAnyExcept("0123456789.,:;()[]-\u2013\u2014\u2022*"));
     public bool IsItalic => Words.Sum(w => w.IsItalic ? w.Text.Length : 0) * 2 > Words.Sum(w => w.Text.Length);
     public bool IsMono => Words.TrueForAll(w => w.IsMono);
 
