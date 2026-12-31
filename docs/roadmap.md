@@ -154,7 +154,7 @@ Files that could not be read, of those that are neither encrypted nor broken on 
 | ExcelDataReader | 1 of 4 |
 | MimeKit | 2 of 2 |
 
-The slowest took Skan 2.0 s, and the largest process had 295 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. The slowest we know of is a workbook of 9 KB (`.ods`) that says it has the same four cells in a million rows: it takes 4 to 9 seconds and 760 MB until it is refused.
+The slowest took Skan 2.4 s, and the largest process had 295 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. The slowest we know of is a workbook of 9 KB (`.ods`) that says it has the same four cells in a million rows: it takes 4 to 9 seconds and 760 MB until it is refused.
 
 Damage at random (bytes changed, cut out, doubled) in 1,778 PDFs and in the files of the other formats: no exception, no process taken down.
 
