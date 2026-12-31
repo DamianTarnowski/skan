@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail from the command line and gives back Markdown, text, JSON or chunks. With "skan mcp" it is an MCP server that lets an AI assistant read documents, find quotations with their place on the page, and see text that was hidden from people.</Description>
+    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail from the command line and gives back Markdown, text, JSON or chunks. With "skan mcp" it is an MCP server that lets an AI assistant read documents, find quotations with their place on the page, and see text that was hidden from people.</Description>
     <PackageTags>$(PackageTags);cli;mcp-server</PackageTags>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>skan</ToolCommandName>

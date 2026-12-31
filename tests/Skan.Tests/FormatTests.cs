@@ -83,7 +83,7 @@ public class FormatTests
     [InlineData("<HEAD><TITLE>x</TITLE></HEAD>", null, DocumentFormat.Html)]
     [InlineData("<!DOCTYPE html><p>Not found", "report.pdf", DocumentFormat.Html)]
     [InlineData("<?xml version=\"1.0\"?><!-- a --><html xmlns=\"http://www.w3.org/1999/xhtml\"/>", null, DocumentFormat.Html)]
-    [InlineData("<?xml version=\"1.0\"?><rss><item><![CDATA[<html><p>x</html>]]></item></rss>", null, DocumentFormat.Text)]
+    [InlineData("<?xml version=\"1.0\"?><rss><item><![CDATA[<html><p>x</html>]]></item></rss>", null, DocumentFormat.Xml)]
     [InlineData("<xsl:stylesheet><html/></xsl:stylesheet>", null, DocumentFormat.Text)]
     [InlineData("<!-- badges -->\n# Title\n\n`<html>` is a tag.", "readme.md", DocumentFormat.Text)]
     [InlineData("title: x\ndate: 2026-12-31\nsubject: y@z\n\n# Text", "post.md", DocumentFormat.Text)]
@@ -158,10 +158,10 @@ public class FormatTests
     }
 
     [Theory]
-    [InlineData(Declared + "<a>Word.Document</a>")]
-    [InlineData(Declared + "<xsl:stylesheet xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"><w:wordDocument/></xsl:stylesheet>")]
-    [InlineData("<?xml")]
-    [InlineData("<?xml version=\"1.0\"?>")]
-    [InlineData("<!-- -->")]
-    public void Other_xml_stays_a_text(string text) => Assert.Equal(DocumentFormat.Text, Document.DetectFormat(Encoding.UTF8.GetBytes(text)));
+    [InlineData(Declared + "<a>Word.Document</a>", DocumentFormat.Xml)]
+    [InlineData(Declared + "<xsl:stylesheet xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"><w:wordDocument/></xsl:stylesheet>", DocumentFormat.Xml)]
+    [InlineData("<?xml", DocumentFormat.Text)]
+    [InlineData("<?xml version=\"1.0\"?>", DocumentFormat.Text)]
+    [InlineData("<!-- -->", DocumentFormat.Text)]
+    public void Other_xml_is_not_turned_away(string text, DocumentFormat format) => Assert.Equal(format, Document.DetectFormat(Encoding.UTF8.GetBytes(text)));
 }

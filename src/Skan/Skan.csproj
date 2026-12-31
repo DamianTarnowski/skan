@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Reads documents from strangers and gives back text a program or a language model can use: PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail as headings, paragraphs and tables with their place on the page. Plain C#, no dependencies, a bad file is an answer and not an exception.</Description>
+    <Description>Reads documents from strangers and gives back text a program or a language model can use: PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail as headings, paragraphs and tables with their place on the page. Plain C#, no dependencies, a bad file is an answer and not an exception.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
     <PackageReadmeFile>README.md</PackageReadmeFile>

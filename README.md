@@ -2,7 +2,7 @@
 
 [![NuGet](https://img.shields.io/nuget/vpre/Skan)](https://www.nuget.org/packages/Skan) [![Downloads](https://img.shields.io/nuget/dt/Skan)](https://www.nuget.org/packages/Skan) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/skan/blob/main/LICENSE)
 
-Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
+Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
 
 ```
 dotnet add package Skan --prerelease
@@ -47,6 +47,7 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | PowerPoint (`.pptx`), OpenDocument (`.odp`) | slides in order of reading, tables, charts as tables (`.pptx`), speaker notes |
 | Mail (`.eml`, `.msg`) | who, when, the text, what is new in it and what is quoted, forwarded or a signature, attachments, mails inside mails, `winmail.dat` |
 | Books (`.epub`) | every part in the order of reading as a page with its name from the table of contents, notes, pictures; an encrypted book says so |
+| XML (`.xml`) | any of it, such as electronic invoices, ledgers and letters of offices: values with the names of their elements, repeated elements as tables, files written into it as attachments |
 | HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
 
 It does not recognise letters in pictures. A page that is a scan, or has one beside its text, says so (`page.NeedsOcr`), and `PdfPages.Take` puts chosen pages into a small PDF of their own for an OCR program or a model that can see. What that program reads goes back with `WithRecognized`, and is searched, cut and quoted like any other text, but marked (`IsRecognized`):

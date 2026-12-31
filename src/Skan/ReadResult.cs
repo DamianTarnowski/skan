@@ -35,6 +35,8 @@ public enum DocumentFormat
     Msg,
     /// <summary>Plain text and Markdown.</summary>
     Text,
+    /// <summary>XML of any kind, such as an electronic invoice.</summary>
+    Xml,
 }
 
 /// <summary>Why a file was turned away.</summary>

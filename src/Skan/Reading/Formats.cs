@@ -33,8 +33,9 @@ internal static class Formats
         var start = head.AsSpan().TrimStart(Blank);
         if (IsPage(start)) return (DocumentFormat.Html, null);
         if (extension is ".md" or ".markdown" or ".mdown" or ".mkd") return (DocumentFormat.Text, null); // may begin with comments and elements of HTML, or with lines that look like those of a mail
-        if (IsHtml(start, extension is ".txt")) return (DocumentFormat.Html, null);
+        if (IsHtml(start, extension is ".txt" or ".xml")) return (DocumentFormat.Html, null);
         if (OldXml(start) is { } advice) return (null, advice);
+        if (IsXml(start, extension)) return (DocumentFormat.Xml, null);
         if (!d.TrimStart("\uFEFF \t\r\n"u8).StartsWith("<!--"u8) && IsMail(start, d.Length > Shown) && !(start.StartsWith("From ") && HasMore(d))) return (DocumentFormat.Eml, null); // a mailbox of several mails is not one mail
         return (DocumentFormat.Text, null);
     }
@@ -76,6 +77,22 @@ internal static class Formats
         foreach (var known in (ReadOnlySpan<string>)["head", "script", "iframe", "h1", "h2", "h3", "div", "font", "table", "a", "style", "title", "b", "body", "br", "p", "meta", "link", "span", "ul", "ol", "img", "center", "strong", "section", "article"])
             if (length > 0 && name.Equals(known, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
+    }
+
+    /// <summary>Whether a text is XML: it says so in its first line or by its name, or its outermost element names a namespace.</summary>
+    private static bool IsXml(ReadOnlySpan<char> start, string extension)
+    {
+        var says = start.StartsWith("<?xml") && start.Length > 5 && Blank.Contains(start[5]) || extension is ".xml";
+        while (start.StartsWith("<?") || start.StartsWith("<!"))
+        {
+            var end = start.IndexOf(start.StartsWith("<!--") ? "-->" : ">");
+            if (end < 0) return says;
+            start = start[(end + 1)..];
+            start = start[Math.Max(0, start.IndexOf('<'))..];
+        }
+        if (start.Length < 2 || start[0] != '<' || !(char.IsLetter(start[1]) || start[1] == '_')) return false;
+        var root = start.IndexOf('>') is >= 0 and var close ? start[..close] : start;
+        return says || root.Contains(" xmlns=", StringComparison.Ordinal) || root.Contains(" xmlns:", StringComparison.Ordinal);
     }
 
     /// <summary>What to do with a document that Office 2003 or LibreOffice wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>

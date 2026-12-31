@@ -34,7 +34,7 @@
 | Property | Type | |
 |---|---|---|
 | `skan` | number | Version of the shape: 1. Always there, except in a document inside an attachment. |
-| `format` | text | `pdf`, `docx`, `xlsx`, `xls`, `pptx`, `odt`, `ods`, `odp`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`. Always there. |
+| `format` | text | `pdf`, `docx`, `xlsx`, `xls`, `pptx`, `odt`, `ods`, `odp`, `doc`, `rtf`, `epub`, `html`, `csv`, `eml`, `msg`, `text`, `xml`. Always there. |
 | `pageCount` | number | Pages of the file, read or not. Missing in formats without pages. |
 | `encrypted` | true | The file is encrypted, also when it opened without a password. |
 | `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |

@@ -16,7 +16,7 @@ internal static class JsonShape
     [
         (DocumentFormat.Pdf, "pdf"), (DocumentFormat.Docx, "docx"), (DocumentFormat.Xlsx, "xlsx"), (DocumentFormat.Xls, "xls"), (DocumentFormat.Pptx, "pptx"), (DocumentFormat.Odt, "odt"),
         (DocumentFormat.Ods, "ods"), (DocumentFormat.Odp, "odp"), (DocumentFormat.Doc, "doc"), (DocumentFormat.Rtf, "rtf"), (DocumentFormat.Epub, "epub"),
-        (DocumentFormat.Html, "html"), (DocumentFormat.Csv, "csv"), (DocumentFormat.Eml, "eml"), (DocumentFormat.Msg, "msg"), (DocumentFormat.Text, "text"),
+        (DocumentFormat.Html, "html"), (DocumentFormat.Csv, "csv"), (DocumentFormat.Eml, "eml"), (DocumentFormat.Msg, "msg"), (DocumentFormat.Text, "text"), (DocumentFormat.Xml, "xml"),
     ];
 
     public static readonly (BlockRole Value, string Name)[] Roles =
