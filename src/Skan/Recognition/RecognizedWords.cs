@@ -45,17 +45,25 @@ internal sealed class RecognizedWords(ReadContext context)
         public List<Run> Runs { get; set; } = [];
     }
 
-    /// <summary>Looks at the words of one page by themselves. <paramref name="standing"/> says which of them were cut from a line that runs up or down.</summary>
-    public Sheet Look(int number, double width, double height, IReadOnlyList<Word> words, IReadOnlyList<Bounds> lines, IReadOnlyList<bool> standing)
+    /// <summary>Looks at the words of one page by themselves. <paramref name="standing"/> says how those are turned that were cut from a line that runs up (270) or down (90); 0 for the others.</summary>
+    public Sheet Look(int number, double width, double height, IReadOnlyList<Word> words, IReadOnlyList<Bounds> lines, IReadOnlyList<short> standing)
     {
         var sheet = new Sheet(number, width, height, words, lines);
         // The more words stand on one page, the more of them lie over each other, and the longer each step after this takes. A full page of a newspaper has 5,000.
         context.Work(words.Count * 8L + (long)words.Count * words.Count / 4_000);
-        sheet.Frame = new(Turn(words));
+        var turn = Turn(words);
+        sheet.Frame = new(turn);
         var boxes = words.Select(w => sheet.Frame.In(w.Bounds)).ToArray();
         var angles = new short[boxes.Length];
-        // Words that run up or down beside level text, as a stamp at the edge does. How they are read cannot be told from one box; mostly it is upwards.
-        for (var i = 0; i < boxes.Length; i++) if (words[i].Text.Length >= 4 && boxes[i].Height > 2 * boxes[i].Width || standing[i] && sheet.Frame.Turn == 0) angles[i] = 270;
+        // Words that run up or down beside level text, as a stamp at the edge does. Which of the two it is cannot be told from one box, but from the order in which they came; mostly it is upwards.
+        var down = 0;
+        for (var i = 1; i < boxes.Length; i++) if (Follows(boxes[i - 1], boxes[i])) down += Math.Sign(boxes[i].Top - boxes[i - 1].Top);
+        for (var i = 0; i < boxes.Length; i++)
+            if (turn == 0 && standing[i] != 0) angles[i] = standing[i];
+            else if (words[i].Text.Length >= 4 && boxes[i].Height > 2 * boxes[i].Width) angles[i] = down > 0 ? (short)90 : (short)270;
+        // Short ones are hardly higher than wide, and are told by those beside them.
+        for (var i = 1; i < boxes.Length; i++) if (angles[i] == 0 && angles[i - 1] != 0 && Follows(boxes[i - 1], boxes[i])) angles[i] = angles[i - 1];
+        for (var i = boxes.Length - 2; i >= 0; i--) if (angles[i] == 0 && angles[i + 1] != 0 && Follows(boxes[i + 1], boxes[i])) angles[i] = angles[i + 1];
         if (Skew(Runs(boxes, angles, words)) is var skew && Math.Abs(skew) >= LeastTurn)
         {
             double cos = Math.Cos(skew), sin = Math.Sin(skew), x = width / 2, y = height / 2;
@@ -101,6 +109,10 @@ internal sealed class RecognizedWords(ReadContext context)
         }
     }
 
+    /// <summary>Whether two words that are higher than wide stand next to each other on a line that runs up or down.</summary>
+    private static bool Follows(Bounds before, Bounds b) =>
+        b.Height > 1.2 * b.Width && before.Height > 1.2 * before.Width && Math.Min(before.Right, b.Right) - Math.Max(before.Left, b.Left) > 0.7 * Math.Max(before.Width, b.Width) && Math.Max(b.Top - before.Bottom, before.Top - b.Bottom) < 1.5 * before.Width;
+
     /// <summary>How far the page is turned for reading, when most of its words are higher than wide. The order in which they came says whether they run down or up.</summary>
     private static short Turn(IReadOnlyList<Word> words)
     {
@@ -139,6 +151,7 @@ internal sealed class RecognizedWords(ReadContext context)
         }
         var marks = new bool[boxes.Length];
         for (var i = 0; i < boxes.Length; i++) marks[i] = boxes[i].Height < 0.6 * band && IsMark(words[i].Text);
+        var hasLine = new bool[boxes.Length]; // of the marks that a word stands before; the others do not know yet how high their line is
         var levels = (Bounds[])boxes.Clone();
         int[] next = new int[boxes.Length], before = new int[boxes.Length];
         Array.Fill(next, -1);
@@ -146,7 +159,7 @@ internal sealed class RecognizedWords(ReadContext context)
         foreach (var i in order)
         {
             var a = levels[i];
-            var isLoose = marks[i] && before[i] < 0;
+            var isLoose = marks[i] && !hasLine[i];
             var reach = isLoose ? band : a.Height;
             var (best, nearest) = (-1, 1.5 * reach);
             for (int at = BandOf(a) - 1, last = at + 2; at <= last; at++)
@@ -173,7 +186,7 @@ internal sealed class RecognizedWords(ReadContext context)
             }
             if (best < 0) continue;
             (next[i], before[best]) = (best, i);
-            if (marks[best] && !isLoose) levels[best] = levels[best] with { Top = a.Top, Bottom = a.Bottom };
+            if (marks[best] && !isLoose) (levels[best], hasLine[best]) = (levels[best] with { Top = a.Top, Bottom = a.Bottom }, true);
         }
         var runs = new List<Run>();
         foreach (var i in order)
@@ -339,18 +352,23 @@ internal sealed class RecognizedWords(ReadContext context)
                 var (size, foot) = isRaised ? (box.Height, box.Bottom - Under * box.Height) : (run.Size, run.Base);
                 Add(i, new() { Text = word.Text, Left = box.Left, Right = Math.Max(box.Right, box.Left + 0.1), Base = foot, Size = size, Top = foot - Over * size, Bottom = foot + Under * size, Confidence = word.Confidence });
             }
-        // What runs upwards has its feet at the right. A line is what has one base, so the bases of neighbours are made the same.
-        var last = double.NaN;
-        var standing = new List<(int Word, double Foot)>();
-        foreach (var (i, foot) in Enumerable.Range(0, sheet.Boxes.Length).Where(i => sheet.Angles[i] != 0).Select(i => (i, Foot: sheet.Boxes[i].Right - Under * sheet.Boxes[i].Width)).OrderBy(w => w.Foot))
+        // What runs upwards has its feet at the right, and what runs downwards at the left, where its next line is too. A line is what has one base, so the bases of neighbours are made the same.
+        foreach (var angle in (short[])[270, 90])
         {
-            if (!(foot - last < 0.5 * sheet.Boxes[i].Width)) last = foot;
-            standing.Add((i, last));
-        }
-        foreach (var (i, foot) in standing.OrderBy(w => w.Foot).ThenByDescending(w => sheet.Boxes[w.Word].Bottom))
-        {
-            var box = sheet.Boxes[i];
-            Add(i, new() { Text = sheet.Words[i].Text, Left = box.Left, Right = box.Right, Top = box.Top, Bottom = box.Bottom, Base = foot, Size = box.Width, Angle = sheet.Angles[i], Confidence = sheet.Words[i].Confidence });
+            var isUp = angle == 270;
+            var last = double.NaN;
+            var standing = new List<(int Word, double Foot)>();
+            var feet = Enumerable.Range(0, sheet.Boxes.Length).Where(i => sheet.Angles[i] == angle).Select(i => (i, Foot: isUp ? sheet.Boxes[i].Right - Under * sheet.Boxes[i].Width : sheet.Boxes[i].Left + Under * sheet.Boxes[i].Width));
+            foreach (var (i, foot) in isUp ? feet.OrderBy(w => w.Foot) : feet.OrderByDescending(w => w.Foot))
+            {
+                if (!(Math.Abs(foot - last) < 0.5 * sheet.Boxes[i].Width)) last = foot;
+                standing.Add((i, last));
+            }
+            foreach (var (i, foot) in isUp ? standing.OrderBy(w => w.Foot).ThenByDescending(w => sheet.Boxes[w.Word].Bottom) : standing.OrderByDescending(w => w.Foot).ThenBy(w => sheet.Boxes[w.Word].Top))
+            {
+                var box = sheet.Boxes[i];
+                Add(i, new() { Text = sheet.Words[i].Text, Left = box.Left, Right = box.Right, Top = box.Top, Bottom = box.Bottom, Base = foot, Size = box.Width, Angle = angle, Confidence = sheet.Words[i].Confidence });
+            }
         }
         sheet.Words = order.ConvertAll(i => sheet.Words[i]);
         var page = new PageDrawing(sheet.Width, sheet.Height);
@@ -371,34 +389,35 @@ internal sealed class RecognizedWords(ReadContext context)
     }
 
     /// <summary>
-    /// The words of a page in points, without those that hold nothing, and whether each was cut from a line that runs up or down. A text of several words is cut between them, along its line. <paramref name="lost"/> says whether one had a place that makes no sense.
+    /// The words of a page in points, without those that hold nothing, and how each is turned that was cut from a line that runs up (270) or down (90). A text of several words is cut between them, along its line. <paramref name="lost"/> says whether one had a place that makes no sense.
     /// </summary>
-    public List<(Word Word, bool IsStanding)> Clean(RecognizedPage page, double x, double y, out bool lost)
+    public List<(Word Word, short Angle)> Clean(RecognizedPage page, double x, double y, out bool lost)
     {
-        var output = new List<(Word, bool)>(Math.Min(page.Words.Count, 1 << 16));
+        var output = new List<(Word, short)>(Math.Min(page.Words.Count, 1 << 16));
         lost = false;
         // Lines that run downwards follow each other from right to left, and those that run upwards from left to right. A stamp that is alone runs upwards, as nearly all do.
-        var (right, before) = (0, double.NaN);
+        var right = 0;
+        Bounds? before = null;
         foreach (var word in page.Words)
         {
             context.Work();
-            if (word.Text is not { } line || Place(word.Bounds, x, y) is not { } b || !IsStanding(line, b)) continue;
-            if (!double.IsNaN(before)) right += Math.Sign(b.Left - before);
-            before = b.Left;
+            if (word.Text is not { } line || Box(word) is not { } b || !IsStanding(line, b)) continue;
+            // Two stamps at the two edges of a page say nothing of each other.
+            if (before is { } last && Math.Abs(b.Left - last.Left) < 4 * b.Width && b.Top < last.Bottom && b.Bottom > last.Top) right += Math.Sign(b.Left - last.Left);
+            before = b;
         }
         foreach (var word in page.Words)
         {
             context.Work(2);
             var text = word.Text;
+            context.Work((text?.Length ?? 0) / 8);
             if (string.IsNullOrWhiteSpace(text)) continue;
             context.Characters(text.Length);
-            if (Place(word.Bounds, x, y) is not { } b || b.Width + b.Height < 0.2)
+            if (Box(word) is not { } b)
             {
                 lost = true;
                 continue;
             }
-            if (b.Height < 0.5) b = b with { Bottom = b.Top + 0.5 };
-            if (b.Width < 0.5) b = b with { Right = b.Left + 0.5 };
             var isStanding = IsStanding(text, b);
             text = Whole(text);
             for (int from = 0, end; from < text.Length; from = end + 1)
@@ -411,14 +430,22 @@ internal sealed class RecognizedWords(ReadContext context)
                     : !isStanding ? b with { Left = b.Left + b.Width * start, Right = b.Left + b.Width * stop }
                     : right < 0 ? b with { Top = b.Top + b.Height * start, Bottom = b.Top + b.Height * stop }
                     : b with { Top = b.Bottom - b.Height * stop, Bottom = b.Bottom - b.Height * start };
-                output.Add((word with { Text = text[from..end], Bounds = part }, isStanding));
+                output.Add((word with { Text = text[from..end], Bounds = part }, !isStanding ? (short)0 : right < 0 ? (short)90 : (short)270));
             }
         }
         return output;
+
+        Bounds? Box(Word word) => Place(word.Bounds, x, y) is { } b && b.Width + b.Height >= 0.2 ? b with { Right = Math.Max(b.Right, b.Left + 0.5), Bottom = Math.Max(b.Bottom, b.Top + 0.5) } : null;
     }
 
     /// <summary>Whether a text of several words is one line that runs up or down. A paragraph in a narrow column is higher than wide too, but not by so much for all its letters.</summary>
-    private static bool IsStanding(string text, Bounds b) => b.Height > Math.Max(1.5, 0.2 * text.Length) * b.Width && text.AsSpan().Trim().IndexOf(' ') > 0;
+    private bool IsStanding(string text, Bounds b)
+    {
+        if (b.Height <= Math.Max(1.5, 0.2 * text.Length) * b.Width) return false;
+        context.Work(text.Length / 8);
+        foreach (var c in text.AsSpan().Trim()) if (char.IsWhiteSpace(c)) return true;
+        return false;
+    }
 
     /// <summary>A place in points, with its sides in order; null when it cannot be one.</summary>
     public static Bounds? Place(Bounds b, double x, double y)

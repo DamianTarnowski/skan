@@ -163,6 +163,111 @@ public class RecognizedAgainTests(ITestOutputHelper log)
         Assert.Equal("inter law and more", After(2));
     }
 
+    private static IReadOnlyList<Word> Tight(double x, double foot, string text, double size) => [.. Line(x, foot, text, size).Select(w =>
+        w with { Bounds = new(w.Bounds.Left, foot - (w.Text.Any(c => char.IsUpper(c) || char.IsDigit(c) || "bdfhklt".Contains(c)) ? 0.72 : 0.48) * size, w.Bounds.Right, foot + (w.Text.Any("gjpqy".Contains) ? 0.2 : 0) * size) })];
+
+    [Theory]
+    [InlineData(PageContent.ScanWithText, "____")] [InlineData(PageContent.Unreadable, "-")] [InlineData(PageContent.ScanWithText, "")]
+    public void What_was_written_into_an_empty_form_is_read(PageContent content, string blank)
+    {
+        var form = new Table(2, 2, [Cell(0, 0, blank, 1, 100), Cell(0, 1, blank, 1, 100), Cell(1, 0, blank, 1, 120), Cell(1, 1, blank, 1, 120)]) { Page = 1, Bounds = new(60, 100, 320, 130) };
+        var text = Of(content, 1, form).WithRecognized([new(1) { Words = [.. Line(60, 108, "Rent"), .. Line(260, 108, "1,200.00"), .. Line(60, 128, "Paid")] }]).ToText();
+        foreach (var word in new[] { "Rent", "1,200.00", "Paid" }) Assert.Equal(2, text.Split(word).Length);
+    }
+
+    [Fact]
+    public void What_was_written_beside_the_rows_that_stay_is_read()
+    {
+        var form = new Table(4, 2, [.. Enumerable.Range(0, 4).SelectMany(r => new[] { Cell(r, 0, $"Item {r}", 1, 100 + 20 * r), Cell(r, 1, "____", 1, 100 + 20 * r) })]) { Page = 1, Bounds = new(60, 100, 320, 170) };
+        var text = Of(PageContent.ScanWithText, 1, form).WithRecognized([new(1) { Words = [.. Line(260, 128, "7.31")] }]).ToText();
+        Assert.Contains("7.31", text);
+        Assert.Contains("Item 1", text);
+    }
+
+    [Fact]
+    public void A_row_of_dashes_stays_with_the_rows_around_it()
+    {
+        var table = new Table(3, 2, [Cell(0, 0, "Head", 1, 100), Cell(0, 1, "Rent", 1, 100), Cell(1, 0, "-", 1, 120), Cell(1, 1, "-", 1, 120), Cell(2, 0, "Sum", 1, 140), Cell(2, 1, "9.10", 1, 140)]) { Page = 1, Bounds = new(60, 100, 320, 150) };
+        var after = Of(PageContent.ScanWithText, 1, table).WithRecognized([new(1) { Words = [.. Line(60, 108, "Head"), .. Line(260, 108, "Rent")] }]);
+        Assert.Equal(["-", "-", "Sum", "9.10"], after.Blocks.OfType<Table>().Single(t => !t.IsRecognized).Cells.Select(c => c.Text));
+    }
+
+    [Theory]
+    [InlineData(100)] [InlineData(120)]
+    public void Rows_that_share_a_cell_stay_or_go_together(double top)
+    {
+        // Only one of the two rows was read again; the cell beside them belongs to both.
+        var table = new Table(2, 2, [new(0, 0, "Utilities") { RowSpan = 2, Page = 1, Bounds = new(60, 100, 150, 140) }, Cell(0, 1, "Jan 100", 1, 100), Cell(1, 1, "Feb 200", 1, 120)]) { Page = 1, Bounds = new(60, 100, 320, 140) };
+        var after = Of(PageContent.ScanWithText, 1, table).WithRecognized([new(1) { Words = [.. Line(60, top + 8, "Utilities"), .. Line(260, top + 8, top == 100 ? "Jan 100" : "Feb 200")] }]);
+        var text = after.ToText();
+        foreach (var word in new[] { "Utilities", "100", "200" }) Assert.Equal(2, text.Split(word).Length);
+        Assert.Equal(2, Assert.Single(after.Blocks.OfType<Table>()).Cells[0].RowSpan);
+    }
+
+    [Theory]
+    [InlineData(12, 24)] [InlineData(12, 28.8)] [InlineData(10, 12)]
+    public void Small_signs_in_a_text_of_the_file_are_not_read_a_second_time(double size, double step)
+    {
+        const string line = "The rent for the whole year is to be paid in advance, one month after another";
+        var text = string.Join(' ', Enumerable.Repeat(line, 8));
+        var box = new Bounds(60, 100, 60 + Width(line, size), 100 + 7 * step + size);
+        Word[] signs = [new(",", new(200, 108, 202, 110)), new(".", new(220, 100 + step + 7, 222, 100 + step + 9)), new("one", new(240, 100 + 2 * step + 4, 256, 100 + 2 * step + 4 + 0.46 * size))];
+        var after = Of(PageContent.Text, 1, new Paragraph(text) { Page = 1, Bounds = box }).WithRecognized([new(1) { Words = [.. signs, .. Line(60, 700, "Only on the picture")] }]);
+        Assert.Equal([text, "Only on the picture"], after.Blocks.Select(b => ((TextBlock)b).Text));
+        // And a watermark over the page says nothing of what stands under it.
+        after = Of(PageContent.Text, 1, new Paragraph("CONFIDENTIAL") { Page = 1, Bounds = new(100, 200, 500, 700) }).WithRecognized([new(1) { Words = [.. Line(150, 400, "The rent is paid")] }]);
+        Assert.Contains("The rent is paid", after.ToText());
+    }
+
+    [Theory]
+    [InlineData(12, 14.4, 0)] [InlineData(12, 18, 0)] [InlineData(12, 24, 0)] [InlineData(12, 28.8, 0)] [InlineData(12, 14.4, 2)] [InlineData(12, 24, 2)] [InlineData(12, 28.8, 3)]
+    public void Lines_far_apart_are_one_text_and_a_line_that_is_missing_is_noticed(double size, double step, int missing)
+    {
+        string[] lines = ["was so near our own case as one can see on a map", "The costs 1,200.00 are borne by one of us in a year", "or more as soon as someone comes near our home", "Nobody knew 3,600.00 was too much for a room so near"];
+        var old = new Paragraph(string.Join(' ', lines).Replace("near", "ncar")) { Page = 1, Bounds = new(60, 100, 60 + lines.Max(l => Width(l, size)), 100 + 3 * step + size) };
+        var after = Of(PageContent.ScanWithText, 1, old).WithRecognized([new(1) { Words = [.. lines.SelectMany((l, i) => i + 1 == missing ? [] : Tight(60, 100 + i * step + 0.8 * size, l, size))] }]);
+        Assert.Equal(missing == 0 ? string.Join(' ', lines) : old.Text, string.Join(' ', after.Blocks.Select(b => ((TextBlock)b).Text)));
+        Assert.Equal(missing == 0, after.Blocks[0].IsRecognized);
+    }
+
+    [Theory]
+    [InlineData(PageContent.ScanWithText)] [InlineData(PageContent.Unreadable)]
+    public void The_words_of_a_reading_go_with_its_blocks(PageContent content)
+    {
+        var before = Of(content, 1, new Paragraph("old") { Page = 1, Bounds = new(60, 500, 80, 510) });
+        before = before with { Pages = [before.Pages[0] with { Words = [new("old", new(60, 500, 80, 510))] }] };
+        var once = before.WithRecognized([new(1) { Words = [.. Line(60, 108, "Hello")] }]);
+        Assert.Equal(["Hello", "old"], once.Pages[0].Words.Select(w => w.Text));
+        Assert.Equal(["old"], once.WithRecognized([new(1)]).Pages[0].Words.Select(w => w.Text));
+        Assert.Equal(["old"], once.WithRecognized([new(1)]).Blocks.Select(b => ((TextBlock)b).Text));
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void A_stamp_in_an_empty_cell_or_beside_a_short_line_is_read(bool hasWords)
+    {
+        var table = new Table(1, 2, [Cell(0, 0, "Decision", 1, 100), new(0, 1, "") { Page = 1, Bounds = new(200, 100, 400, 140) }]) { Page = 1, Bounds = new(60, 100, 400, 140) };
+        var paragraph = new Paragraph("The rent for the whole year is to be paid at once by the tenant or not.") { Page = 1, Bounds = new(60, 300, 330, 322) };
+        var before = Of(PageContent.Text, 1, table, paragraph);
+        if (hasWords) before = before with { Pages = [before.Pages[0] with { Words = [.. Line(60, 108, "Decision"), .. Line(60, 308, "The rent for the whole year is to be paid at once by"), .. Line(60, 320, "the tenant or not.")] }] };
+        RecognizedPage page = new(1) { Words = [.. Line(60, 108, "Decislon"), .. Line(230, 128, "APPROVED"), .. Line(60, 320, "the tenant or not."), .. hasWords ? Line(220, 320, "SIGNED") : []] };
+        var once = before.WithRecognized([page]);
+        foreach (var after in new[] { once, once.WithRecognized([page]) })
+        {
+            Assert.Equal(hasWords ? ["APPROVED", "SIGNED"] : ["APPROVED"], after.Blocks.Where(b => b.IsRecognized).Select(b => ((TextBlock)b).Text));
+            Assert.Equal(before.Pages[0].Words.Count + (hasWords ? 2 : 1), after.Pages[0].Words.Count);
+            Assert.Equal(before.Blocks, after.Blocks.Where(b => !b.IsRecognized));
+        }
+        if (hasWords) Assert.Equal(before.Pages[0].Words, once.WithRecognized([new(1)]).Pages[0].Words);
+    }
+
+    [Fact]
+    public void A_page_without_a_size_gets_that_of_its_words()
+    {
+        var before = new Document { Format = DocumentFormat.Pdf, Pages = [new(1) { Content = PageContent.Scan }] };
+        Assert.Equal(new Bounds(0, 0, 600, 800), Assert.Single(before.WithRecognized([new(1) { Words = [new("end", new(570, 788, 600, 800))] }]).Pages[0].ScannedParts));
+    }
+
     // ---- lines and boxes ----
 
     [Theory]
@@ -180,6 +285,46 @@ public class RecognizedAgainTests(ITestOutputHelper log)
     {
         var after = Of(PageContent.Scan, 1).WithRecognized([new(1) { Words = [.. Line(100, 108, "The court has heard the case of the company"), .. Line(100, 122, "against the tenant and has decided so."), new("Received 2027 registry", new(20, 100, 30, 210))] }]);
         Assert.Contains("Received 2027 registry", after.ToText());
+    }
+
+    [Theory]
+    [InlineData(true, " ")] [InlineData(false, " ")] [InlineData(true, "\u00A0")] [InlineData(false, "\t")]
+    public void A_stamp_that_runs_down_is_read_downwards(bool isWhole, string space)
+    {
+        List<Word> words = [.. Line(60, 108, "The court has heard the case of the company"), .. Line(60, 122, "against the tenant and has decided so.")];
+        string[] stamp = ["PAID IN FULL", "12 MAY 2026"];
+        if (isWhole) words.AddRange(stamp.Select((l, i) => new Word(l.Replace(" ", space), new(570 - 20 * i, 100, 582 - 20 * i, 300))));
+        else
+            for (var i = 0; i < stamp.Length; i++)
+            {
+                double y = 100;
+                foreach (var word in stamp[i].Split(' '))
+                {
+                    words.Add(new(word, new(570 - 20 * i, y, 582 - 20 * i, y + 8 * word.Length)));
+                    y += 8 * word.Length + 5;
+                }
+            }
+        var after = Of(PageContent.Scan, 1).WithRecognized([new(1) { Words = words }]);
+        Assert.EndsWith("PAID IN FULL 12 MAY 2026", after.ToText().ReplaceLineEndings(" ").Replace("  ", " ").Trim());
+        Assert.Equal(["PAID", "IN", "FULL", "12", "MAY", "2026"], after.Pages[0].Words.Skip(16).Select(w => w.Text));
+    }
+
+    [Fact]
+    public void A_number_with_a_hard_space_that_stands_is_divided_along_its_line()
+    {
+        var reader = new RecognizedWords(new(new(), new(), default));
+        var parts = reader.Clean(new(1) { Words = [new("100\u00A0000", new(50, 100, 62, 220))] }, 1, 1, out _).ConvertAll(w => w.Word.Bounds);
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, b => Assert.Equal((50, 62), (b.Left, b.Right)));
+    }
+
+    [Fact]
+    public void Two_signs_before_a_word_stay_on_its_line()
+    {
+        Word[] words = [new("•", new(50, 104, 53, 107)), new("\"", new(58, 101, 61, 104)), .. Line(62, 109.6, "Hello again and again", 12)];
+        var after = Of(PageContent.Scan, 1).WithRecognized([new(1) { Words = words }]);
+        Assert.Equal(words.Select(w => w.Text), after.Pages[0].Words.Select(w => w.Text));
+        Assert.Single(after.Blocks);
     }
 
     [Fact]
@@ -206,7 +351,7 @@ public class RecognizedAgainTests(ITestOutputHelper log)
         Assert.Equal(108, standing.Single(w => w.Text == "STAMP" && w.Left == 100).Base, 6);
     }
 
-    private static RecognizedWords.Sheet Look(RecognizedWords reader, List<(Word Word, bool IsStanding)> words) => reader.Look(1, 595, 842, words.ConvertAll(w => w.Word), [], words.ConvertAll(w => w.IsStanding));
+    private static RecognizedWords.Sheet Look(RecognizedWords reader, List<(Word Word, short Angle)> words) => reader.Look(1, 595, 842, words.ConvertAll(w => w.Word), [], words.ConvertAll(w => w.Angle));
 
     // ---- work and memory ----
 
@@ -229,6 +374,20 @@ public class RecognizedAgainTests(ITestOutputHelper log)
         catch (ArgumentException e) { answer = e.Message; }
         log.WriteLine($"{time.Elapsed.TotalSeconds:0.0} s: {answer}");
         Assert.True(time.Elapsed < Patience.Seconds(20), time.Elapsed.ToString());
+    }
+
+    [Theory]
+    [InlineData("spaces")] [InlineData("cells")] [InlineData("words")] [InlineData("blanks")]
+    public void What_is_looked_through_is_counted(string what)
+    {
+        // The same list a hundred times over costs the caller nothing, and the reader the whole of it each time.
+        var before = Of(what == "cells" ? PageContent.Text : PageContent.ScanWithText, 1);
+        IReadOnlyList<Word> words = [new("a", new(10, 10, 20, 20))];
+        if (what == "spaces") words = [.. Enumerable.Repeat(new Word(new string(' ', 500_000), new(10, 10, 10, 20)), 1_000)];
+        if (what == "cells") before = before with { Blocks = [.. Enumerable.Repeat(new Table(100_000, 1, [.. Enumerable.Repeat(new TableCell(0, 0, "a"), 100_000)]), 50)] };
+        if (what == "blanks") before = before with { Blocks = [new Table(1_000, 1, [.. Enumerable.Repeat(new TableCell(0, 0, new string('_', 500_000)) { Page = 1, Bounds = new(0, 0, 100, 30) }, 1_000)])] };
+        if (what == "words") before = before with { Pages = [before.Pages[0] with { Words = [.. Enumerable.Repeat(new Word("a", new(10, 10, 20, 20)), 2_000_000)] }] };
+        Assert.Contains("steps of work", Assert.Throws<ArgumentException>(() => before.WithRecognized([new(1) { Words = what == "words" ? [] : words }], new() { MaxWork = 1_000_000 })).Message);
     }
 
     [Fact]
