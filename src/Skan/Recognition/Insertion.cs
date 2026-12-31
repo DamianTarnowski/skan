@@ -12,7 +12,7 @@ internal sealed class Insertion(Document document, ReadContext context)
     /// <summary>How far a box of the other program may be off, in points.</summary>
     private const double Slack = 2;
 
-    private const string Missed = "Some of the text that an earlier program had recognised on the page was replaced, although nothing new was found at its place.";
+    private const string Fewer = "Words that were recognised where the page has text already were left out: they may not be the whole of it, so that text stays.";
 
     private static readonly SearchValues<char> Blanks = SearchValues.Create(" \u00A0\t\r\n.,-_|•·…–—");
 
@@ -60,8 +60,15 @@ internal sealed class Insertion(Document document, ReadContext context)
                 var staying = new Places(sheet.Staying, context);
                 context.Work(sheet.Page.Words.Count);
                 // When nothing was found, all stays that is not of an earlier call: that went with its blocks.
-                sheet.Kept.AddRange(sheet.Page.Words.Where(w => !sheet.HasText && !sheet.Page.IsRecognized || staying.Holds(w)));
-                if (sheet.HasText) sheet.Words.RemoveAll(w => staying.Holds(w.Word));
+                sheet.Kept.AddRange(sheet.Page.Words.Where(w => !w.IsRecognized && (!sheet.HasText || staying.Holds(w))));
+                var isFewer = false;
+                sheet.Words.RemoveAll(w =>
+                {
+                    if (!staying.Holds(w.Word)) return false;
+                    isFewer |= Says(w.Word.Text);
+                    return true;
+                });
+                if (isFewer) context.Warn(WarningKind.LeftOut, Fewer, sheet.Page.Number);
             }
             Look(sheet, reader);
         }
@@ -112,16 +119,15 @@ internal sealed class Insertion(Document document, ReadContext context)
     /// <summary>Takes out what was recognised where the file has the text itself.</summary>
     private void WithoutTwice()
     {
-        var (own, others) = (new Dictionary<int, List<Place>>(), new Dictionary<int, List<Place>>());
+        var own = new Dictionary<int, List<Place>>();
         foreach (var block in document.Blocks)
         {
             context.Work();
-            if (block is Picture) continue;
-            var places = block.IsRecognized ? others : own;
+            if (block.IsRecognized || block is Picture) continue;
             foreach (var (page, place) in On(block))
             {
                 if (!_sheets.TryGetValue(page, out var sheet) || sheet.Replaces) continue;
-                if (!places.TryGetValue(page, out var list)) places[page] = list = [];
+                if (!own.TryGetValue(page, out var list)) own[page] = list = [];
                 list.Add(place);
             }
         }
@@ -130,17 +136,11 @@ internal sealed class Insertion(Document document, ReadContext context)
             if (sheet.Replaces) continue;
             var blocks = own.GetValueOrDefault(page) ?? [];
             context.Work(sheet.Page.Words.Count);
-            if (!sheet.Page.IsRecognized) sheet.Kept.AddRange(sheet.Page.Words);
-            else
-            {
-                // After an earlier call some of the words are of the file and some are not. Each is of the smallest text around it: a stamp may stand in a long text, and either of them may be the new one.
-                var (ours, theirs) = (new Places(blocks, context), new Places(others.GetValueOrDefault(page) ?? [], context));
-                sheet.Kept.AddRange(sheet.Page.Words.Where(w => ours.Around(w) is var area && area < double.PositiveInfinity && area <= theirs.Around(w)));
-            }
+            sheet.Kept.AddRange(sheet.Page.Words.Where(w => !w.IsRecognized));
             if (sheet.Words.Count == 0) continue;
-            var words = new Places(sheet.Kept.Select(w => new Place(w.Bounds) { Letters = w.Text.Length }), context);
+            var words = new Places(sheet.Kept.Select(w => Of(w.Bounds, w.Text)), context);
             // The words of a text say better where it stands than the rectangle around it, which has room beside a short line. It is needed where the document came without them.
-            var bare = new Places(blocks.Where(b => 2 * words.Under(b.Box).Sum(w => (long)w.Letters) < b.Letters), context);
+            var bare = new Places(blocks.Where(b => words.Under(b.Box) is var under && (under.Count == 0 || 2 * under.Sum(w => (long)w.Letters) < b.Letters)), context);
             sheet.Words.RemoveAll(w => words.Holds(w.Word, isWord: true) || bare.Holds(w.Word));
         }
     }
@@ -159,12 +159,12 @@ internal sealed class Insertion(Document document, ReadContext context)
     {
         switch (block)
         {
-            case TextBlock { Parts: { Count: > 0 } parts }:
+            case TextBlock { Parts: { Count: > 0 } parts } text:
                 context.Work(parts.Count);
-                foreach (var part in parts) yield return (part.Area.Page, new(part.Area.Bounds, true) { Letters = part.Length });
+                foreach (var part in parts) yield return (part.Area.Page, Of(text, part));
                 break;
             case Table table when HasPlaces(table):
-                foreach (var cell in table.Cells) if (cell.Bounds is { } box && cell.Text.Length > 0 && (cell.Page ?? table.Page) is { } page) yield return (page, Of(cell, box));
+                foreach (var cell in table.Cells) if (cell.Bounds is { } box && cell.Text.Length > 0 && (cell.Page ?? table.Page) is { } page) yield return (page, Of(box, cell.Text));
                 break;
             default:
                 if (block.Bounds is { } bounds && block.Page is { } number) yield return (number, Of(block, bounds));
@@ -172,18 +172,36 @@ internal sealed class Insertion(Document document, ReadContext context)
         }
     }
 
-    private static Place Of(Block block, Bounds box) => block is TextBlock { Text: var text } ? new(box, true) { Letters = text.Length } : new(box);
-
-    private Place Of(TableCell cell, Bounds box) => new(box) { Letters = cell.Text.Length, IsBlank = !IsWritten(cell) };
-
-    private bool IsWritten(TableCell cell)
+    private Place Of(Block block, Bounds box)
     {
-        context.Work(cell.Text.Length / 8); // a million cells may share one long text
-        return Says(cell.Text);
+        if (block is TextBlock { Text: var text }) return Of(box, text, isText: true);
+        if (block is not Table table) return new(box);
+        context.Work(table.Cells.Count);
+        var (letters, isBlank) = (0L, true);
+        foreach (var cell in table.Cells)
+        {
+            var place = Of(box, cell.Text);
+            (letters, isBlank) = (letters + place.Letters, isBlank && place.IsBlank);
+        }
+        return new(box) { Letters = (int)Math.Min(letters, int.MaxValue), IsBlank = isBlank };
+    }
+
+    private Place Of(TextBlock text, TextPart part)
+    {
+        var start = Math.Clamp(part.Start, 0, text.Text.Length);
+        return Of(part.Area.Bounds, text.Text.AsSpan(start, Math.Clamp(part.Length, 0, text.Text.Length - start)), isText: true);
+    }
+
+    private Place Of(Bounds box, ReadOnlySpan<char> text, bool isText = false)
+    {
+        context.Work(text.Length / 8); // a million cells may share one long text
+        var letters = 0;
+        foreach (var c in text) if (char.IsLetterOrDigit(c)) letters++;
+        return new(box, isText) { Letters = letters, IsBlank = letters == 0 && !Says(text) };
     }
 
     /// <summary>Whether a text says anything. A form has dots, dashes or a line where something is to be written.</summary>
-    private static bool Says(string text) => text.AsSpan().ContainsAnyExcept(Blanks);
+    private static bool Says(ReadOnlySpan<char> text) => text.ContainsAnyExcept(Blanks);
 
     private bool HasPlaces(Table table)
     {
@@ -287,7 +305,7 @@ internal sealed class Insertion(Document document, ReadContext context)
             case Picture: return block;
             case TextBlock { Parts: { Count: > 0 } parts } text:
                 context.Work(parts.Count);
-                var stay = parts.Where(p => !IsGone(block, p.Area.Page, new(p.Area.Bounds, true) { Letters = p.Length })).ToList();
+                var stay = parts.Where(p => !IsGone(block, p.Area.Page, Of(text, p))).ToList();
                 return stay.Count == parts.Count ? block : stay.Count == 0 ? null : Cut(text, stay);
             case Table table when HasPlaces(table):
                 var cells = Left(table);
@@ -297,8 +315,8 @@ internal sealed class Insertion(Document document, ReadContext context)
     }
 
     /// <summary>
-    /// Whether the new text takes the place of the old one here. When only a part of it was read, as of a paragraph on a picture that was cut, it stays, and the new words in it go: so nothing is lost, and
-    /// nothing comes twice.
+    /// Whether the new text takes the place of the old one here. When it may be only a part of it, as of a paragraph on a picture that was cut, the old one stays, and the new words in it go: so nothing is
+    /// lost, and nothing comes twice.
     /// </summary>
     private bool IsGone(Block block, int? page, Place? place)
     {
@@ -309,50 +327,42 @@ internal sealed class Insertion(Document document, ReadContext context)
         {
             if (!sheet.HasPlaces || place is not { } old) return true;
             var found = ReadOn(sheet).Under(old.Box);
-            if (found.Count > 0 && (sheet.Page.Content == PageContent.Unreadable || IsCovered(old, found))) return true;
+            if (found.Count > 0 && (sheet.Page.Content == PageContent.Unreadable || IsCovered(old, found, isCell: false))) return true;
         }
         if (place is { } stays) sheet.Staying.Add(stays);
         return false;
     }
 
-    private Places ReadOn(Sheet sheet) => sheet.Read ??= new(sheet.Words.Select(w => new Place(w.Word.Bounds) { Letters = w.Word.Text.Length }), context);
+    private Places ReadOn(Sheet sheet) => sheet.Read ??= new(sheet.Words.Select(w => Of(w.Word.Bounds, w.Word.Text)), context);
 
     /// <summary>
-    /// Whether the words run through the whole of a text: no line of it is without one, and they are about as wide. In a text with wide spaces the next line may be as far as the one after the next
-    /// is in another, and boxes that are close around the ink make it look further still. There the steps from line to line have to be alike, and about as many letters must have been found as there were.
+    /// Whether the words are the whole of what stood there. Nine letters or digits of ten have to be there, as no two readings are quite the same. That says nothing of a short line in a long text, so there must
+    /// be no room for a line without a word; where there is, because the lines are far apart, the words need as many letters as the text had. When in doubt they are not, and the old text stays.
     /// </summary>
-    private static bool IsCovered(Place old, List<Place> words)
+    private static bool IsCovered(Place old, List<Place> words, bool isCell)
     {
+        var letters = words.Sum(w => (long)w.Letters);
+        if (letters < 0.9 * old.Letters) return false;
         var box = old.Box;
         var heights = words.ConvertAll(w => w.Box.Height);
         heights.Sort();
         var high = heights[heights.Count / 2];
-        words.Sort((a, b) => a.Box.Bottom.CompareTo(b.Box.Bottom));
-        var (left, right) = (double.MaxValue, double.MinValue);
-        var letters = 0L;
-        var lines = new List<(double Top, double Bottom)>();
-        foreach (var (word, _) in words)
+        words.Sort((a, b) => a.Box.Top.CompareTo(b.Box.Top));
+        // A cell may have much room over and under its text.
+        if (!isCell && (words[0].Box.Top - box.Top > 0.8 * high || box.Bottom - words.Max(w => w.Box.Bottom) > 0.8 * high)) return false;
+        if (letters >= old.Letters) return true;
+        var bottom = words[0].Box.Bottom;
+        foreach (var word in words)
         {
-            (left, right) = (Math.Min(left, word.Left), Math.Max(right, word.Right));
-            if (lines.Count > 0 && word.Top < lines[^1].Bottom) lines[^1] = (Math.Min(lines[^1].Top, word.Top), word.Bottom); else lines.Add((word.Top, word.Bottom));
+            if (word.Box.Top - bottom > 1.35 * high) return false;
+            bottom = Math.Max(bottom, word.Box.Bottom);
         }
-        foreach (var word in words) letters += word.Letters + 1;
-        if (lines.Min(l => l.Top) - box.Top > 0.8 * high || box.Bottom - lines[^1].Bottom > 0.8 * high || right - left < 0.6 * box.Width) return false;
-        var steps = new List<double>();
-        var isNear = true;
-        for (var i = 1; i < lines.Count; i++)
-        {
-            steps.Add(lines[i].Bottom - lines[i - 1].Bottom);
-            isNear &= lines[i].Top - lines[i - 1].Bottom <= 1.35 * high;
-        }
-        if (isNear) return true;
-        steps.Sort();
-        return steps[^1] < 1.6 * steps[(steps.Count - 1) / 2] && letters >= 0.75 * old.Letters;
+        return true;
     }
 
     /// <summary>
-    /// The cells that stay, page by page. A row goes when each cell of it was read again, and one in which nothing was read stays; rows that share a cell do so together. When some of a row was read, it goes if
-    /// the table as a whole was, and what it had more than the new text gets a warning. Cells that say nothing go with the last of the others, and never keep out what was written into them.
+    /// The cells that stay. On each page all of them go, when every one that says something was read again, or none: rows of an old and of a new table one after another are no table. Where they stay, those that
+    /// say nothing do not keep out what was written into them.
     /// </summary>
     private List<TableCell> Left(Table table)
     {
@@ -368,42 +378,23 @@ internal sealed class Insertion(Document document, ReadContext context)
                 if (!pages.TryGetValue(page, out var list)) pages[page] = list = [];
                 list.Add(cell);
             }
-            else if (sheet.Replaces && cell.Bounds is { } box) sheet.Staying.Add(Of(cell, box));
+            else if (sheet.Replaces && cell.Bounds is { } box) sheet.Staying.Add(Of(box, cell.Text));
         }
         foreach (var (page, cells) in pages)
         {
             var sheet = _sheets[page];
-            cells.Sort((a, b) => a.Row.CompareTo(b.Row));
-            var rows = new List<(int All, int Read)>(); // or several of them that share a cell
-            var rowOf = new Dictionary<TableCell, int>(ReferenceEqualityComparer.Instance);
-            var (last, all, read) = (-1L, 0, 0);
-            var isWritten = false;
+            var (isWritten, isWhole) = (false, true);
             foreach (var cell in cells)
             {
-                if (cell.Row > last) rows.Add(default);
-                last = Math.Max(last, (long)cell.Row + Math.Max(1, cell.RowSpan) - 1);
-                rowOf[cell] = rows.Count - 1;
-                if (cell.Bounds is not { } box) continue; // it goes with its row
-                var isFound = ReadOn(sheet).Under(box).Count > 0;
-                isWritten |= isFound;
-                if (!IsWritten(cell)) continue;
-                rows[^1] = (rows[^1].All + 1, rows[^1].Read + (isFound ? 1 : 0));
-                (all, read) = (all + 1, read + (isFound ? 1 : 0));
+                var old = Of(cell.Bounds ?? default, cell.Text);
+                var found = cell.Bounds is { } box ? ReadOn(sheet).Under(box) : [];
+                isWritten |= found.Count > 0;
+                isWhole &= old.IsBlank || found.Count > 0 && IsCovered(old, found, isCell: true);
             }
-            var isWhole = sheet.Page.Content == PageContent.Unreadable && isWritten;
-            bool Goes((int All, int Read) row) => isWhole || row.All > 0 && (row.Read == row.All || row.Read > 0 && read >= 0.8 * all);
-            // A row that says nothing is worth no more than the rows around it.
-            var isDone = isWritten && rows.TrueForAll(r => r.All == 0 || Goes(r));
+            var isGone = isWritten && (isWhole || sheet.Page.Content == PageContent.Unreadable);
             foreach (var cell in cells)
-            {
-                var row = rows[rowOf[cell]];
-                if (Goes(row) || isDone)
-                {
-                    gone.Add(cell);
-                    if (row.Read < row.All && !isWhole) context.Warn(WarningKind.LeftOut, Missed, page);
-                }
-                else if (cell.Bounds is { } box) sheet.Staying.Add(Of(cell, box));
-            }
+                if (isGone) gone.Add(cell);
+                else if (cell.Bounds is { } box) sheet.Staying.Add(Of(box, cell.Text));
         }
         var output = new List<TableCell>(table.Cells.Count);
         foreach (var cell in table.Cells) if (!gone.Contains(cell)) output.Add(cell);
@@ -506,17 +497,17 @@ internal sealed class Insertion(Document document, ReadContext context)
     /// <summary>A rectangle on a page: that of a text, whose lines run through it, or of a word or a cell.</summary>
     private readonly record struct Place(Bounds Box, bool IsText = false)
     {
-        /// <summary>How many letters stand in it.</summary>
+        /// <summary>How many letters and digits stand in it.</summary>
         public int Letters { get; init; }
 
-        /// <summary>Whether it is a cell with nothing but signs that keep a place.</summary>
+        /// <summary>Whether it has nothing but signs that keep a place.</summary>
         public bool IsBlank { get; init; }
 
         /// <summary>
         /// Whether a word that stands here is one of its own. The letters of a text are at least so large that they fill it with two lines of space between its lines; if that is far more than the word has, as
         /// with a watermark across a page, something else stands under it. Its smallest signs and letters are no measure for that, so all that is no larger than print is taken for its own.
         /// </summary>
-        public bool Owns(Word word, bool says) => IsBlank ? !says : !IsText || Math.Sqrt(Box.Width * Box.Height / (1.2 * Math.Max(1, Letters))) <= Math.Max(18, 2.5 * word.Bounds.Height);
+        public bool Owns(Word word, bool says) => IsBlank ? !says : !IsText || Math.Sqrt(Box.Width * Box.Height / (1.5 * Math.Max(1, Letters))) <= Math.Max(18, 2.5 * word.Bounds.Height);
     }
 
     /// <summary>Rectangles on a page, sorted by their height on it, because every word asks for them.</summary>
@@ -548,25 +539,22 @@ internal sealed class Insertion(Document document, ReadContext context)
         private static int BandOf(double y) => (int)Math.Clamp(Math.Floor(y / Band), -1e6, 1e6);
 
         /// <summary>Whether the middle of a word lies in one of them. With <paramref name="isWord"/> they are words too, and only one of about the same height counts.</summary>
-        public bool Holds(Word word, bool isWord = false) => Around(word, isWord) < double.PositiveInfinity;
-
-        /// <summary>How large the smallest of them is that such a word lies in.</summary>
-        public double Around(Word word, bool isWord = false)
+        public bool Holds(Word word, bool isWord = false)
         {
-            var (box, least) = (word.Bounds, double.PositiveInfinity);
+            var box = word.Bounds;
             var (x, y) = ((box.Left + box.Right) / 2, (box.Top + box.Bottom) / 2);
             _context.Work(word.Text.Length / 8);
             var says = Says(word.Text);
-            In(_bands.GetValueOrDefault(BandOf(y)));
-            In(_high);
-            return least;
+            return In(_bands.GetValueOrDefault(BandOf(y))) || In(_high);
 
-            void In(List<Place>? list)
+            bool In(List<Place>? list)
             {
                 _context.Work(1 + (list?.Count ?? 0) / 8);
-                if (list is null) return;
+                if (list is null) return false;
                 foreach (var place in list)
-                    if (place.Box is var b && x > b.Left - Slack && x < b.Right + Slack && y > b.Top - Slack && y < b.Bottom + Slack && (isWord ? b.Height < 3 * box.Height + 2 * Slack : place.Owns(word, says))) least = Math.Min(least, b.Width * b.Height);
+                    if (place.Box is var b && x > b.Left - Slack && x < b.Right + Slack && y > b.Top - Slack && y < b.Bottom + Slack
+                        && (isWord ? !(place.IsBlank && says) && b.Height < 3 * box.Height + 2 * Slack && box.Height < 3 * b.Height + 2 * Slack : place.Owns(word, says))) return true;
+                return false;
             }
         }
 

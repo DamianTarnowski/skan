@@ -111,6 +111,9 @@ public readonly record struct Word(string Text, Bounds Bounds)
             _confidence = value is { } sure ? (ushort)(Math.Round(sure * 10_000) + 1) : (ushort)0;
         }
     }
+
+    /// <summary>Whether the word was put in by <see cref="Document.WithRecognized"/> and does not come from the file itself.</summary>
+    public bool IsRecognized { get; init; }
 }
 
 /// <summary>Why a text cannot be seen.</summary>

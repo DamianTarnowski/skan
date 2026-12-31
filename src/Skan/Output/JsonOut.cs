@@ -218,6 +218,7 @@ internal sealed class JsonOut
             _to.WriteStringValue(word.Text);
             Four(word.Bounds);
             if (word.Confidence is { } sure) _to.WriteNumberValue(sure);
+            if (word.IsRecognized) _to.WriteBooleanValue(true);
             _to.WriteEndArray();
         }
         _to.WriteEndArray();
