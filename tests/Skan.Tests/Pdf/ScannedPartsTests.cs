@@ -43,6 +43,30 @@ public class ScannedPartsTests(ITestOutputHelper log)
         IsAsked(Read(Draw(0, 0, 595, 842) + At(380, 800, "Received 2027-01-04, number 1234/27, registry of the court", 9) + At(60, 20, "Printed from the portal of the court by J. Example on 2027-01-05, page 1 of 7", 8), 1654, 2339, 300_000), true);
 
     [Fact]
+    public void A_scan_with_nothing_but_a_word_or_two_is_a_scan()
+    {
+        var document = Read(Draw(20, 22, 555, 740) + At(60, 810, "ANNEX A", 14), 1540, 2055, 100_000);
+        Assert.Equal((PageContent.Scan, true), (document.Pages[0].Content, document.Pages[0].NeedsOcr));
+    }
+
+    [Fact]
+    public void A_scan_under_a_large_printed_head_is_found() =>
+        IsAsked(Read(Draw(20, 22, 555, 740) + At(40, 800, "Annex A to the contract number 1234/27 of 4 January 2027", 14) + At(40, 785, "between the parties", 14), 1540, 2055, 100_000), true);
+
+    [Fact]
+    public void A_scan_under_a_watermark_is_found()
+    {
+        var slanted = "BT /F1 90 Tf 0.707 0.707 -0.707 0.707 120 200 Tm (CONFIDENTIAL) Tj ET\n";
+        IsAsked(Read(Paragraph(780, 8) + Draw(50, 300, 495, 300) + At(100, 420, "DRAFT", 110), 4100, 2500, 30_000, isInk: true), true);
+        IsAsked(Read(Paragraph(780, 8) + Draw(50, 60, 495, 560) + slanted, 4100, 4600, 60_000, isInk: true), true);
+        IsAsked(Read(Draw(0, 0, 595, 842) + At(60, 20, "Printed from the portal of the court by J. Example on 2027-01-05, page 1 of 7", 8) + slanted, 1654, 2339, 300_000), true);
+    }
+
+    [Fact]
+    public void A_cover_with_a_large_title_is_left_alone() =>
+        IsAsked(Read(Draw(0, 0, 595, 842) + At(60, 600, "The atlas of quiet rivers", 26) + At(60, 560, "and of the towns that stand beside them, with forty new maps", 18), 1654, 2339, 300_000), false);
+
+    [Fact]
     public void Strips_of_a_scan_are_one_part() =>
         IsAsked(Read(Paragraph(780, 8) + string.Concat(Enumerable.Range(0, 10).Select(i => Draw(50, 60 + i * 56, 495, 56))), 4100, 460, 6_000, isInk: true), true);
 

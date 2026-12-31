@@ -11,7 +11,8 @@ public sealed partial record Document
     /// <para>What comes in is marked: <see cref="Block.IsRecognized"/>, <see cref="DocumentPage.IsRecognized"/>, <see cref="Chunk.IsRecognized"/> and <see cref="QuoteMatch.IsRecognized"/>. The pages no longer ask for OCR,
     /// even when nothing was found on them, and a <see cref="PageContent.Scan"/> becomes <see cref="PageContent.ScanWithText"/>.</para>
     /// <para>Text of the file wins over the same text on the picture: a word that stands where the page has a word of its own, such as that of a stamp, is not taken a second time. Only on pages whose text was
-    /// recognised before (<see cref="PageContent.ScanWithText"/>, or an earlier call) or cannot be read (<see cref="PageContent.Unreadable"/>) the new text takes the place of the old one. Of a page that has
+    /// recognised before (<see cref="PageContent.ScanWithText"/>, or an earlier call) or cannot be read (<see cref="PageContent.Unreadable"/>) the new text takes the place of the old one, and when only a part of a paragraph
+    /// or a table was read again, the old one stays there. Of a page that has
     /// only <see cref="RecognizedPage.Text"/> nobody can tell what stands where, so a stamp may come twice.</para>
     /// </summary>
     /// <param name="pages">What was read, one for each page.</param>

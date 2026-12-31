@@ -271,6 +271,10 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     {
         int[] Of(PageContent content) => [.. document.Pages.Where(p => p.Content == content && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (Of(PageContent.Scan) is { Length: > 0 } scans) yield return $"Only pictures, without text: page {Ranges(scans)}. {(scannedPages is null ? "They need OCR." : $"If you can look at pictures, {scannedPages} shows them; otherwise they need OCR.")}";
+        int[] parts = [.. document.Pages.Where(p => p.Content is not (PageContent.Scan or PageContent.Drawing or PageContent.Unreadable) && p.NeedsOcr && p.Number >= first && p.Number <= last).Select(p => p.Number)];
+        if (parts.Length > 0) yield return $"With text and with a scan beside it, whose writing is missing here: page {Ranges(parts)}. {(scannedPages is null ? "It needs OCR." : $"If you can look at pictures, {scannedPages} shows it; otherwise it needs OCR.")}";
+        int[] recognized = [.. document.Pages.Where(p => p.IsRecognized && p.Number >= first && p.Number <= last).Select(p => p.Number)];
+        if (recognized.Length > 0) yield return $"Text that a program read off a picture, which may hold mistakes: page {Ranges(recognized)}.";
         if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";
         if (Of(PageContent.Unreadable) is { Length: > 0 } unreadable) yield return $"{noLetters} Page {Ranges(unreadable)}.";
         var hidden = document.Hidden.Count(h => h.Page is not { } p || p >= first && p <= last);

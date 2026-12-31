@@ -18,7 +18,7 @@ internal static class ScannedPages
         if (last < (first ?? 1)) return ToolResult.Problem("last_page is before first_page.");
         if (first > document.PageCount) return ToolResult.Problem($"The document has only {document.PageCount} pages.");
         var range = document.Pages.Where(p => p.Number >= (first ?? 1) && p.Number <= (last ?? int.MaxValue)).ToArray();
-        int[] wanted = [.. range.Where(p => p.Content == PageContent.Scan || first is not null && p.Content == PageContent.ScanWithText).Select(p => p.Number)];
+        int[] wanted = [.. range.Where(p => p.Content == PageContent.Scan || p.ScannedParts.Count > 0 || first is not null && p.Content == PageContent.ScanWithText).Select(p => p.Number)];
         int[] unreadable = [.. range.Where(p => p.Content == PageContent.Unreadable).Select(p => p.Number)];
         int[] drawn = [.. range.Where(p => p.Content == PageContent.Drawing).Select(p => p.Number)];
         var about = new StringBuilder();
@@ -37,7 +37,8 @@ internal static class ScannedPages
                 tried++;
                 continue;
             }
-            Picture[] all = [.. one.Blocks.OfType<Picture>().OrderBy(p => p.Bounds?.Top).ThenBy(p => p.Bounds?.Left)];
+            var parts = one.Pages.FirstOrDefault(p => p.Number == page)?.ScannedParts ?? []; // a logo beside the text is not what was asked for
+            Picture[] all = [.. one.Blocks.OfType<Picture>().Where(p => parts.Count == 0 || p.Bounds is not { } b || parts.Any(s => s.Left < b.Right && s.Right > b.Left && s.Top < b.Bottom && s.Bottom > b.Top)).OrderBy(p => p.Bounds?.Top).ThenBy(p => p.Bounds?.Left)];
             Picture[] good = [.. all.Where(p => Obstacle(p) is null)];
             // A page is not torn between two answers, unless it would not fit into any.
             if (pictures > 0 && (bytes + good.Sum(p => (long)p.Data.Length) > MostBytes || pictures + good.Length > MostPictures)) break;

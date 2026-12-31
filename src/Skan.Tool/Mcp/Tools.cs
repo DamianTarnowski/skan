@@ -30,7 +30,7 @@ internal sealed class Tools(Folders folders)
             ],
         },
         new(ScannedPages.Name, "Look at scanned pages",
-            "Shows the pages of a PDF that are only pictures, so that you can read a scan yourself: read_document has no text for them. Without a page range it starts at the first such page. "
+            "Shows the pages of a PDF that are only pictures, so that you can read a scan yourself: read_document has no text for them. Pages that have such a picture beside their text are shown too. Without a page range it starts at the first such page. "
             + "One answer holds a few pages; it says which were left out and how to ask for them.",
             [
                 Path,

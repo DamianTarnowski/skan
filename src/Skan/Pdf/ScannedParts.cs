@@ -20,6 +20,8 @@ internal static class ScannedParts
 
     /// <summary>Words no further apart than this, in points, belong to one stamp. While they are being put together there may be more places than stamps.</summary>
     private const double Near = 20;
+    /// <summary>Letters of this size over black and white are a watermark or a stamp.</summary>
+    private const double HugeInk = 60;
     private const int MostStamps = 3, MostPlaces = 12;
 
     /// <param name="Box">Where it is.</param>
@@ -31,7 +33,8 @@ internal static class ScannedParts
     public static List<Bounds> Find(PageDrawing page, Frame frame, List<LayoutWord> layout, PdfFile file, ReadContext context)
     {
         if (page.Pictures.Count is 0 or > MostPictures || layout.Count > MostWords || page.PictureShare() < 0.03) return [];
-        var words = layout.ConvertAll(w => (Box: frame.Out(w.Bounds), w.Size, w.Text));
+        // Huge letters across a page are a watermark: they do not say that somebody wrote the text there.
+        var words = layout.Where(w => !(w.Size > 24 && w.Angle is not (0 or 90 or 180 or 270))).Select(w => (Box: frame.Out(w.Bounds), w.Size, w.Text)).ToList();
         var output = new List<Bounds>();
         foreach (var part in Whole(page, file, context))
         {
@@ -88,6 +91,7 @@ internal static class ScannedParts
         for (var i = 0; i < words.Count; i++)
         {
             var (word, size, text) = words[i];
+            if (size > HugeInk) continue;
             var middle = (word.Top + word.Bottom) / 2;
             if (middle > box.Top && middle < box.Bottom && word.Right > box.Left && word.Left < box.Right) under += (word.Width + size) * 1.5 * size;
             else if (i + 1 < words.Count && Math.Min(Math.Abs(word.Top - box.Bottom), Math.Abs(word.Bottom - box.Top)) < 40 && (i == 0 || words[i - 1].Box.Bottom < word.Top || words[i - 1].Box.Left > word.Left) && Structure.IsCaption($"{text} {words[i + 1].Text}")) return false;
@@ -108,8 +112,8 @@ internal static class ScannedParts
         foreach (var (word, size, text) in words)
         {
             letters += text.Length;
-            if (size > 13) large += text.Length;
             if (word.Bottom < 0.09 * page.Height || word.Top > 0.91 * page.Height || word.Right < 0.06 * page.Width || word.Left > 0.94 * page.Width) continue;
+            if (size > 13) large += text.Length; // a printed head may be as large as it likes
             var place = word;
             for (var i = places.Count - 1; i >= 0; i--)
             {

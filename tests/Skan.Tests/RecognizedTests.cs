@@ -35,6 +35,18 @@ public class RecognizedTests(ITestOutputHelper log)
         .. Line(60, 260, "The costs of the case are paid by the tenant who has lost it in full."),
     ];
 
+    [Fact]
+    public void A_page_drawn_from_shapes_is_filled_like_a_scan()
+    {
+        var drawn = Scans(1) with { Pages = [new DocumentPage(1) { Width = 595, Height = 842, Content = PageContent.Drawing }] };
+        Assert.True(drawn.Pages[0].NeedsOcr);
+        var read = drawn.WithRecognized([new(1) { Words = Page(), Lines = Grid }]);
+        IsWhole(read);
+        Assert.Equal((PageContent.ScanWithText, false), (read.Pages[0].Content, read.Pages[0].NeedsOcr));
+        // The second reading takes the place of the first one and does not come beside it.
+        IsWhole(read.WithRecognized([new(1) { Words = Page(), Lines = Grid }]));
+    }
+
     private static readonly Bounds[] Grid = [.. Enumerable.Range(0, 5).Select(i => new Bounds(55, 158 + 16 * i, 420, 158.5 + 16 * i)), .. new[] { 55, 190, 310, 420 }.Select(x => new Bounds(x, 158, x + 0.5, 222))];
 
     private static void IsWhole(Document document)
@@ -204,11 +216,20 @@ public class RecognizedTests(ITestOutputHelper log)
         IsWhole(Scans(1).WithRecognized([new(1) { Words = [.. Page().Select(w => w with { Bounds = new(w.Bounds.Right, w.Bounds.Bottom, w.Bounds.Left, w.Bounds.Top) })], Lines = Grid }]));
     }
 
+    [Fact]
+    public void A_million_words_on_a_page_are_turned_away_at_once()
+    {
+        RecognizedPage page = new(1) { Words = [.. Enumerable.Range(0, 1_000_000).Select(i => new Word("word", new(i * 0.0002, i * 0.0002, 595 - i * 0.0002, 842 - i * 0.0002)))] };
+        var time = Stopwatch.StartNew();
+        Assert.Contains("steps of work", Assert.Throws<ArgumentException>(() => Scans(1).WithRecognized([page])).Message);
+        Assert.True(time.Elapsed < Patience.Seconds(5), time.Elapsed.ToString());
+    }
+
     [Theory]
     [InlineData("at one place")] [InlineData("anywhere")] [InlineData("in one line")] [InlineData("in one column")] [InlineData("one in another")] [InlineData("far away")] [InlineData("standing")] [InlineData("one long text")] [InlineData("lines")] [InlineData("over words of the file")]
-    public void A_million_words_end_soon(string how)
+    public void Words_without_end_come_to_one(string how)
     {
-        const int Many = 1_000_000;
+        const int Many = 400_000;
         var random = new Random(3);
         var time = Stopwatch.StartNew();
         IEnumerable<Word> All(Func<int, Bounds> place) => Enumerable.Range(0, Many).Select(i => new Word("word", place(i)));

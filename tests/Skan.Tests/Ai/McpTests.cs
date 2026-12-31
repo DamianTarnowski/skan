@@ -380,6 +380,24 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scan_beside_text_is_shown_without_the_logo()
+    {
+        var pdf = PdfBuilder.With(b =>
+        {
+            var scan = b.Stream("/Type/XObject/Subtype/Image/Width 4100/Height 4600/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 4100>>", FaxWriter.Group4(Drawing.Make(4100, 4600, 5)));
+            var logo = b.Stream("/Type/XObject/Subtype/Image/Width 80/Height 100/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/DCTDecode", Jpeg(3));
+            b.PageResources = $"/XObject<</Scan {scan} 0 R/Logo {logo} 0 R>>";
+            b.Page(PdfBuilder.Lines(60, 780, 14, [.. Enumerable.Range(0, 8).Select(i => $"This is line {i} of the text that the office wrote itself and that is in the file.")])
+                + "q 495 0 0 560 50 60 cm /Scan Do Q q 40 0 0 50 540 785 cm /Logo Do Q");
+        });
+        _folder.Add("docs/half.pdf", pdf);
+        Assert.Contains("With text and with a scan beside it, whose writing is missing here: page 1. If you can look at pictures, view_scanned_pages shows it", TextOf(await CallAsync("read_document", """{"path":"half.pdf"}""")));
+        var shown = await CallAsync("view_scanned_pages", """{"path":"half.pdf"}""");
+        Assert.Equal(["text", "text", "image/png"], Kinds(shown));
+        Assert.StartsWith("Page 1, 4100 x 4600 pixels", shown.GetProperty("content")[1].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task Many_scanned_pages_come_a_few_at_a_time()
     {
         // Noise cannot be packed: each page takes 1.2 MB, the ninth 4.3 MB, more than one answer.
