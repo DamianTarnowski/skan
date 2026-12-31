@@ -37,6 +37,11 @@ public enum DocumentFormat
     Text,
     /// <summary>XML of any kind, such as an electronic invoice.</summary>
     Xml,
+    /// <summary>
+    /// Files packed together with their electronic signatures (.p7m, .p7s, .asice, .asics, .sce). It has no text of its own: the files are <see cref="Document.Attachments"/>, and what the signatures claim is
+    /// in <see cref="Document.Signatures"/>.
+    /// </summary>
+    Signed,
 }
 
 /// <summary>Why a file was turned away.</summary>

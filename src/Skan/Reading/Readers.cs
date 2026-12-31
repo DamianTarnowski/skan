@@ -1,3 +1,4 @@
+using Skan.Envelopes;
 using Skan.Mail;
 using Skan.Office;
 using Skan.Pdf;
@@ -82,6 +83,7 @@ internal static class Readers
         DocumentFormat.Eml => EmlReader.Read(data, context),
         DocumentFormat.Msg => MsgReader.Read(data, context),
         DocumentFormat.Xml => XmlFileReader.Read(data, context),
+        DocumentFormat.Signed => SignedReader.Read(data, context),
         _ => TextReader.Read(Formats.WithoutEnd(data), context),
     };
 }

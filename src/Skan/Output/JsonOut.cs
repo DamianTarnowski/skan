@@ -58,6 +58,22 @@ internal sealed class JsonOut
         _to.WriteEndArray();
         List("pages", document.Pages, Write);
         List("attachments", document.Attachments, a => Write(a, inside));
+        List("signatures", document.Signatures, s =>
+        {
+            _to.WriteString("kind", JsonShape.NameOf(JsonShape.Signatures, s.Kind));
+            Text("claimedSigner", s.ClaimedSigner);
+            Text("claimedOrganization", s.ClaimedOrganization);
+            Text("claimedIssuer", s.ClaimedIssuer);
+            Date("claimedDate", s.ClaimedDate);
+            Text("reason", s.Reason);
+            Text("location", s.Location);
+            if (s.Coverage != SignatureCoverage.Unknown) _to.WriteString("coverage", JsonShape.NameOf(JsonShape.Coverages, s.Coverage));
+            Number("page", s.Page);
+            if (s.Files.Count == 0) return;
+            _to.WriteStartArray("files");
+            foreach (var file in s.Files) _to.WriteStringValue(file);
+            _to.WriteEndArray();
+        });
         List("changes", document.Changes, c =>
         {
             _to.WriteString("kind", JsonShape.NameOf(JsonShape.Changes, c.Kind));

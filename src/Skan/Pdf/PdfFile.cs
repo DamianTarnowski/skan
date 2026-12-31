@@ -29,6 +29,9 @@ internal sealed class PdfFile
     /// <summary>An object stream: many small objects packed together.</summary>
     private sealed record Pack(byte[] Data, int Length, int[] Numbers, int[] Offsets, int First);
 
+    /// <summary>The whole file as it is.</summary>
+    public ReadOnlySpan<byte> Bytes => _data.AsSpan(0, _length);
+
     public Dict Trailer { get; } = new();
 
     /// <summary>Whether the places of the objects had to be found by looking at the whole file.</summary>

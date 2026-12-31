@@ -22,8 +22,8 @@ internal sealed class XmlFileReader(ReadContext context)
     public static Document Read(ReadOnlyMemory<byte> data, ReadContext context)
     {
         var reader = new XmlFileReader(context);
-        if (XmlTree.Read(data, context) is { } root) reader.Write(root, root.Name, 1);
-        return new Document { Format = DocumentFormat.Xml, Blocks = reader._blocks, Attachments = reader._attachments };
+        if (XmlTree.Read(data, context, out var signatures) is { } root) reader.Write(root, root.Name, 1);
+        return new Document { Format = DocumentFormat.Xml, Blocks = reader._blocks, Attachments = reader._attachments, Signatures = signatures };
     }
 
     private void Write(XmlNode node, string name, int level)
@@ -308,7 +308,7 @@ internal sealed class XmlFileReader(ReadContext context)
     ];
 
     /// <summary>The ending that fits the first bytes of a file; null when they say nothing.</summary>
-    private static string? Ending(byte[] data)
+    public static string? Ending(byte[] data)
     {
         ReadOnlySpan<byte> d = data;
         if (d.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47])) return ".png";
@@ -319,6 +319,7 @@ internal sealed class XmlFileReader(ReadContext context)
         {
             null => d.StartsWith("PK\x03\x04"u8) ? ".zip" : null,
             DocumentFormat.Text => Utf8.IsValid(d) ? ".txt" : null,
+            DocumentFormat.Signed => d.StartsWith("PK"u8) ? ".asice" : ".p7m",
             var format => "." + format.Value.ToString().ToLowerInvariant(),
         };
     }

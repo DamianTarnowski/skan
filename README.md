@@ -48,6 +48,7 @@ switch (await Document.ReadFileAsync("contract.pdf"))
 | Mail (`.eml`, `.msg`) | who, when, the text, what is new in it and what is quoted, forwarded or a signature, attachments, mails inside mails, `winmail.dat` |
 | Books (`.epub`) | every part in the order of reading as a page with its name from the table of contents, notes, pictures; an encrypted book says so |
 | XML (`.xml`) | any of it, such as electronic invoices, ledgers and letters of offices: values with the names of their elements, repeated elements as tables, files written into it as attachments |
+| Signed files (`.p7m`, `.p7s`, `.asice`, `.asics`, `.sce`) | what was signed, as attachments; for these, for signed PDF, XML and mail, who and when according to the file, and whether something was added to a PDF or a container afterwards (`document.Signatures`). Signatures are **not checked** |
 | HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
 
 It does not recognise letters in pictures. A page that is a scan, or has one beside its text, says so (`page.NeedsOcr`), and `PdfPages.Take` puts chosen pages into a small PDF of their own for an OCR program or a model that can see. What that program reads goes back with `WithRecognized`, and is searched, cut and quoted like any other text, but marked (`IsRecognized`):

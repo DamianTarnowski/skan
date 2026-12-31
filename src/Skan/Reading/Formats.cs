@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Unicode;
+using Skan.Envelopes;
 using Skan.Mail;
 using Skan.Office;
 
@@ -18,6 +19,9 @@ internal static class Formats
         var d = data.Span;
         if (d.StartsWith("PK"u8) && d.Length > 2 && d[2] < 9) return Zip(data); // a text may begin with these letters too
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(data);
+        // Before all others, because a document inside may begin so near the start that it would be taken for the file.
+        if (Cms.KindOf(d) is not CmsKind.None and var kind)
+            return kind switch { CmsKind.Signed => (DocumentFormat.Signed, null), CmsKind.Encrypted => (null, Cms.Encrypted), _ => (null, "Of the files of CMS (PKCS #7) only signed ones are read.") };
         // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
         if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
@@ -177,6 +181,7 @@ internal static class Formats
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.presentation"u8)) return (DocumentFormat.Odp, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only texts, spreadsheets and presentations are read; save it as .odt or .pdf.");
                 if (kind.AsSpan().StartsWith("application/epub"u8)) return (DocumentFormat.Epub, null);
+                if (kind.AsSpan().StartsWith("application/vnd.etsi.asic-"u8)) return (DocumentFormat.Signed, null);
             }
             names = [.. package.Paths.Select(p => p.ToLowerInvariant())];
         }
@@ -193,13 +198,14 @@ internal static class Formats
         // A main part may have any name, but its folder is the same in every file seen so far.
         foreach (var (folder, format) in (ReadOnlySpan<(string, DocumentFormat)>)[("word/", DocumentFormat.Docx), ("ppt/", DocumentFormat.Pptx), ("xl/", DocumentFormat.Xlsx)])
             if (names.Any(n => n.StartsWith(folder, StringComparison.Ordinal))) return (format, null);
-        return (null, null);
+        return (SignedReader.IsContainer(names) ? DocumentFormat.Signed : null, null);
 
         static (DocumentFormat?, string?) Damaged(ReadOnlySpan<byte> d) =>
             d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100 ? (DocumentFormat.Odt, null)
             : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.spreadsheet"u8) is >= 0 and < 100 ? (DocumentFormat.Ods, null)
             : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.presentation"u8) is >= 0 and < 100 ? (DocumentFormat.Odp, null)
             : d.IndexOf("mimetypeapplication/epub+zip"u8) is >= 0 and < 100 ? (DocumentFormat.Epub, null)
+            : d.IndexOf("mimetypeapplication/vnd.etsi.asic-"u8) is >= 0 and < 100 ? (DocumentFormat.Signed, null)
             : d.IndexOf("word/"u8) >= 0 ? (DocumentFormat.Docx, null)
             : d.IndexOf("ppt/"u8) >= 0 ? (DocumentFormat.Pptx, null)
             : d.IndexOf("xl/"u8) >= 0 ? (DocumentFormat.Xlsx, null)

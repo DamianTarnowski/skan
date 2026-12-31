@@ -1,5 +1,6 @@
 using System.Text;
 using System.Xml;
+using Skan.Envelopes;
 using Skan.Reading;
 
 namespace Skan.Web;
@@ -62,12 +63,23 @@ internal static class XmlTree
     /// <summary>How deep elements may lie: what writes the tree calls itself for every level.</summary>
     private const int MostDepth = 200;
 
-    private const string Signatures = "http://www.w3.org/2000/09/xmldsig#", Schemas = "http://www.w3.org/2001/XMLSchema-instance";
+    private const string Schemas = "http://www.w3.org/2001/XMLSchema-instance";
 
-    /// <summary>The outermost element, or null when there is none.</summary>
-    public static XmlNode? Read(ReadOnlyMemory<byte> data, ReadContext context)
+    /// <summary>An electronic signature that is being gone through. What it says of itself is no part of the text, but the thing that was signed may lie inside of it, in an element Object.</summary>
+    private sealed class Signature(int depth)
     {
-        XmlNode? root = null, open = null;
+        public int Depth { get; } = depth;
+        public int Object { get; set; } = -1; // how deep the object lies that is open
+        public int Content { get; set; } = -1; // the same of an element in it that was signed
+        public StringBuilder Text { get; } = new(); // of the object itself
+    }
+
+    /// <summary>The outermost element, or null when there is none, and what the signatures in the file say. A signature around the text gives way to what is in it.</summary>
+    public static XmlNode? Read(ReadOnlyMemory<byte> data, ReadContext context, out List<SignatureClaim> claims)
+    {
+        XmlNode? root = null, open = null, around = null;
+        var signatures = new XmlSignatures(context);
+        var signed = new Stack<Signature>();
         var text = new StringBuilder(); // of the open element, since the last one in it began or ended
         try
         {
@@ -78,10 +90,28 @@ internal static class XmlTree
                 context.Work();
                 source.Step();
                 if (!xml.Read()) break;
+                if (xml.Depth > XmlSource.MostDepth)
+                {
+                    context.Warn(WarningKind.LeftOut, $"The rest of the file was left out, because something in it is nested deeper than {XmlSource.MostDepth} levels.");
+                    break;
+                }
                 if (xml.Depth > skipped) continue;
                 var isOver = xml.Depth == skipped && xml.NodeType == XmlNodeType.EndElement;
                 skipped = int.MaxValue;
                 if (isOver) continue;
+                if (signed.TryPeek(out var signature) && signature.Content < 0 && !Holds(signature, xml, context))
+                {
+                    signatures.Take(xml);
+                    if (xml.NodeType != XmlNodeType.EndElement) continue;
+                    if (xml.Depth == signature.Object)
+                    {
+                        signature.Object = -1;
+                        if (signature.Text.ToString() is var own && !string.IsNullOrWhiteSpace(own)) open!.Add(new("Object", open) { Text = own });
+                        signature.Text.Clear();
+                    }
+                    else if (xml.Depth == signature.Depth) signed.Pop();
+                    continue;
+                }
                 switch (xml.NodeType)
                 {
                     case XmlNodeType.Element:
@@ -93,6 +123,14 @@ internal static class XmlTree
                         }
                         context.Held(96);
                         var isEmpty = xml.IsEmptyElement;
+                        if (XmlSignatures.IsSignature(xml))
+                        {
+                            signatures.Take(xml);
+                            if (!isEmpty) signed.Push(new(xml.Depth));
+                            if (root is null) root = open = around = new(xml.LocalName, null);
+                            break;
+                        }
+                        if (signature is { Content: < 0 } && !isEmpty) signature.Content = xml.Depth;
                         var node = new XmlNode(xml.LocalName, open) { Attributes = Attributes(xml, context) };
                         open?.Add(node);
                         root ??= node;
@@ -101,6 +139,7 @@ internal static class XmlTree
                     case XmlNodeType.EndElement when open is not null:
                         open.Take(text, true);
                         open = open.Parent;
+                        if (signature?.Content == xml.Depth) signature.Content = -1;
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace when open is not null:
                         var value = xml.Value;
@@ -115,14 +154,34 @@ internal static class XmlTree
             context.Warn(WarningKind.Damaged, "The file is not valid XML; what comes after the damaged place is missing.");
         }
         for (; open is not null; open = open.Parent) open.Take(text, true);
-        return root;
+        claims = signatures.Claims().ConvertAll(c => c.Claim);
+        if (around is null) return root;
+        if (around.IsLeaf) context.Warn(WarningKind.LeftOut, "The file holds only an electronic signature. What was signed is another file.");
+        return around.First is { Next: null } only ? only : around.IsLeaf ? null : around;
+    }
+
+    /// <summary>Whether the reader stands at something that was signed and lies in the signature. Goes into the objects of the signature, and takes the text that stands in them as it is.</summary>
+    private static bool Holds(Signature signature, XmlReader xml, ReadContext context)
+    {
+        if (signature.Object < 0)
+        {
+            if (xml.NodeType == XmlNodeType.Element && xml.Depth == signature.Depth + 1 && xml.LocalName == "Object" && xml.NamespaceURI == XmlSignatures.Space && !xml.IsEmptyElement) signature.Object = xml.Depth;
+            return false;
+        }
+        if (xml.Depth != signature.Object + 1) return false;
+        if (xml.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+        {
+            var value = xml.Value;
+            context.Held(value.Length * 2L);
+            signature.Text.Append(value);
+        }
+        return xml.NodeType == XmlNodeType.Element && (xml.NamespaceURI != XmlSignatures.Space || XmlSignatures.IsSignature(xml)) && !xml.NamespaceURI.StartsWith("http://uri.etsi.org/", StringComparison.Ordinal);
     }
 
     /// <summary>Whether the element is one that is left out, with a warning.</summary>
     private static bool Leaves(XmlReader xml, ReadContext context)
     {
         if (xml.Depth >= MostDepth) context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
-        else if (xml.LocalName == "Signature" && xml.NamespaceURI == Signatures) context.Warn(WarningKind.LeftOut, "The file has an electronic signature. It is not shown, and it was not checked.");
         else return false;
         return true;
     }
