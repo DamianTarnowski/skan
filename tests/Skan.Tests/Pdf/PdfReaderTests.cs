@@ -608,6 +608,8 @@ public class PdfReaderTests
         Assert.Equal((2, 4), (table.RowCount, table.ColumnCount));
         Assert.Equal(["Code", "Net price 2026", "Net price 2024", "Net price 2025", "KLT", "42.50 PLN", "63.00 EUR", "71.20 USD"], table.Cells.Select(c => c.Text));
         Assert.Single(Strict.Read(OnePage(Row(730, "Subtotal", "Discount", "Tax", "Total") + Row(710, "$100.00", "-$10.00", "$18.00", "$108.00"))).Blocks.OfType<Table>());
+        // The second line of the titles.
+        Assert.Empty(Strict.Read(OnePage(Row(730, "ROSIER %", "CPSS %", "FAST %", "LAPSS %") + Row(718, "(95%CI)", "(95%CI)", "(95%CI)", "(95%CI)"))).Blocks.OfType<Table>());
         // Names under names say nothing about titles and values.
         Assert.Empty(Strict.Read(OnePage(Row(730, "Anna Kowal", "Jan Nowak", "Ewa Lis", "Piotr Zima") + Row(710, "chair", "member", "member", "secretary"))).Blocks.OfType<Table>());
     }
