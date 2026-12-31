@@ -75,6 +75,66 @@ internal sealed class TableFinder(ReadContext context)
         return tables;
     }
 
+    /// <summary>Tables written with bars: "Code | Price | Year". Rows that follow each other have the same number of them.</summary>
+    public List<PlacedTable> Barred(List<LayoutWord> words)
+    {
+        var output = new List<PlacedTable>();
+        var used = new HashSet<LayoutWord>(ReferenceEqualityComparer.Instance);
+        if (TableModel.IsBlind || words.Count(IsBar) is < 4 or > MostRules) return output;
+        var rows = LineBuilder.Rows(words, context);
+        for (int from = 0, to; from < rows.Count; from = to)
+        {
+            to = from + 1;
+            var bars = rows[from].Count(IsBar);
+            if (bars < 2) continue;
+            var found = new List<List<LayoutWord>> { rows[from] };
+            var drawn = new List<LayoutWord>(); // "-----+-----"
+            for (; to < rows.Count && rows[to][0].Base - rows[to - 1][0].Base < 3 * rows[to][0].Size; to++)
+                if (rows[to].TrueForAll(w => w.Text.Length > 1 && w.Text.AsSpan().IndexOfAnyExcept("-=_+|:") < 0)) drawn.AddRange(rows[to]);
+                else if (rows[to].Count(IsBar) == bars) found.Add(rows[to]);
+                else break;
+            if (found.Count < 2) continue;
+            // Bars around the whole row part nothing.
+            var before = found.TrueForAll(r => IsBar(r[0])) ? 1 : 0;
+            var columns = bars + 1 - before - (found.TrueForAll(r => IsBar(r[^1])) ? 1 : 0);
+            if (columns < 3 || columns > MostLanes || Cut(found, before, columns) is not { } cells) continue;
+            var box = found[0][0].Bounds;
+            foreach (var row in found) foreach (var word in row) box = box.Union(word.Bounds);
+            if (Finished(cells, found.Count, columns, box, 0) is not { } table) continue;
+            output.Add(table);
+            foreach (var row in found) used.UnionWith(row);
+            used.UnionWith(drawn);
+        }
+        if (used.Count > 0) words.RemoveAll(used.Contains);
+        return output;
+
+        static bool IsBar(LayoutWord word) => word.Angle == 0 && word.Text is "|" or "│" or "┃" or "¦";
+
+        static List<GridCell>? Cut(List<List<LayoutWord>> rows, int before, int columns)
+        {
+            var cells = new List<GridCell>();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                double top = row.Min(w => w.Top), bottom = row.Max(w => w.Bottom);
+                var at = before;
+                for (var c = 0; c < columns; c++, at++)
+                {
+                    var start = at;
+                    while (at < row.Count && !IsBar(row[at])) at++;
+                    var inside = row.GetRange(start, at - start);
+                    // A wide gap is that between two columns of a page, and a sign alone is mathematics.
+                    for (var k = 1; k < inside.Count; k++) if (inside[k].Left - inside[k - 1].Right > 4 * inside[k].Size) return null;
+                    if (i == 0 && !inside.Exists(w => w.Text.Any(char.IsLetterOrDigit))) return null;
+                    if (inside.Exists(w => w.Text is "=" or "<" or ">" or "≤" or "≥")) return null;
+                    double left = start > 0 ? row[start - 1].Right : row[0].Left, right = at < row.Count ? row[at].Left : row[^1].Right;
+                    cells.Add(new(i, c, 1, 1, inside, new(left, top, right, bottom)));
+                }
+            }
+            return cells;
+        }
+    }
+
     /// <summary>Lines made of painted points.</summary>
     private List<Rule> Dotted(PageDrawing page, Frame frame, List<LayoutWord> words)
     {

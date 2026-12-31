@@ -61,6 +61,8 @@ internal sealed class PageDrawing(double width, double height, List<Glyph>? glyp
     public List<Rule> Rules { get; } = [];
     /// <summary>Painted points, so small that only many of them in a row are a line.</summary>
     public List<Rule> Dots { get; } = [];
+    /// <summary>Small figures that are neither lines nor boxes, such as a letter that is drawn and not written.</summary>
+    public List<Bounds> Figures { get; } = [];
     public List<Fill> Fills { get; } = [];
     public List<DrawnPicture> Pictures { get; } = [];
     public List<ContentMark> Marks { get; } = [];

@@ -27,6 +27,7 @@ internal static class PdfReader
             if (!context.Options.Wants(number)) continue;
             var drawing = reader.Read(pages[number - 1], number);
             var isRecognised = HiddenGlyphs.Mark(drawing, context);
+            var signs = DrawnSigns.Place(drawing, context);
             var frame = Frame.Of(drawing);
             var words = WordBuilder.Words(drawing, frame.Turn, (in g) => context.KeepHidden || g.Hidden is null);
             context.Work(words.Count);
@@ -41,6 +42,7 @@ internal static class PdfReader
             if (content == PageContent.Scan) context.Warn(WarningKind.NeedsOcr, "The page is a picture without text. It has to be recognised first.", number);
             else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
+            if (signs > 0) context.Warn(WarningKind.UnreadableText, "Some signs between the letters of the page are drawn and not written, so nobody can tell what they are without looking; U+FFFD stands in their place.", number);
             var tagged = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[number - 1].Object, m.Number) : null);
             parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words, tags.HasTables ? tagged : null), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged, Lines = NoteLines(drawing, frame, context) });
         }

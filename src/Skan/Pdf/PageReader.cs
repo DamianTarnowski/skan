@@ -709,6 +709,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         // What covers the text under it. A pattern may have holes.
         var over = _s is { Opacity: >= 0.9, IsBlended: false } && _s.FillSpace != Space.Other ? Cover.Paint : Cover.None;
         var isDark = _s.Seen is Unknown or < 0xFEFEFE;
+        if (_path.Count is >= 3 and < 600 && (fill && isDark || stroke && _s.Stroke is Unknown or < 0xFEFEFE)) Figure();
         (Bounds Box, double Area, bool HasCurve)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
         for (var i = 0; i < _path.Count;)
         {
@@ -762,6 +763,21 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         }
         Settle();
         EndPath();
+
+        // A figure of the size of a letter that is no box.
+        void Figure()
+        {
+            double x0 = double.MaxValue, y0 = x0, x1 = double.MinValue, y1 = x1;
+            var isBox = true;
+            for (var i = 0; i < _path.Count; i++)
+            {
+                var (x, y, isMove, isCurve) = _path[i];
+                (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
+                if (x1 - x0 > 40 || y1 - y0 > 40) return;
+                isBox &= !isCurve && (isMove || i == 0 || Math.Abs(x - _path[i - 1].X) < 0.05 || Math.Abs(y - _path[i - 1].Y) < 0.05);
+            }
+            if (!isBox && x1 - x0 > 0.4 && y1 - y0 > 1 && _page.Figures.Count < MostFills && Common(new(x0, y0, x1, y1), _s.Clip) is { Width: > 0, Height: > 0 }) _page.Figures.Add(new(x0, y0, x1, y1));
+        }
 
         void Settle()
         {
