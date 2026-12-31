@@ -84,6 +84,14 @@ internal sealed class XmlPart : IDisposable
         return (a, b, c);
     }
 
+    /// <summary>As many attributes as there are names, for elements that would otherwise be asked for each on its own.</summary>
+    public void Many(ReadOnlySpan<string> names, Span<string?> values)
+    {
+        for (var more = _xml.MoveToFirstAttribute(); more; more = _xml.MoveToNextAttribute())
+            if (names.IndexOf(_xml.LocalName) is >= 0 and var at) values[at] = _xml.Value;
+        _xml.MoveToElement();
+    }
+
     public int? Int(string name) => int.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     /// <summary>A place or a size, which may be longer than an int: what is far outside of a slide must not fall back to its corner.</summary>

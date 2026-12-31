@@ -35,9 +35,9 @@ public class FormatTests
     [Fact]
     public void An_office_file_with_a_password_is_told_from_one_that_is_not_read()
     {
-        byte[] Compound(string name) => [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[512], .. Encoding.Unicode.GetBytes(name)];
+        byte[] Compound(string name) => [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, .. new byte[512], .. Encoding.Unicode.GetBytes(name + "\0")];
         Assert.Equal(ReadRejection.Password, Assert.IsType<ReadResult.Rejected>(Document.Read(Compound("EncryptedPackage"))).Reason);
-        Assert.Equal(ReadRejection.Unsupported, Assert.IsType<ReadResult.Rejected>(Document.Read(Compound("Workbook"))).Reason);
+        Assert.Equal(ReadRejection.Unsupported, Assert.IsType<ReadResult.Rejected>(Document.Read(Compound("PowerPoint Document"))).Reason);
     }
 
     [Theory]

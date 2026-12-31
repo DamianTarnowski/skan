@@ -48,6 +48,7 @@ internal sealed class TableFinder(ReadContext context)
             if (isRow || f.Width > 40 && f.Height < 80) bands.AddRange(new Rule(f.Left, f.Top, f.Right, f.Top), new Rule(f.Left, f.Bottom, f.Right, f.Bottom));
             sides.AddRange(new Rule(f.Left, f.Top, f.Left, f.Bottom), new Rule(f.Right, f.Top, f.Right, f.Bottom));
         }
+        if (across.Count is >= 6 and <= MostRules) Apart(across, words, tables);
         if (across.Count + down.Count <= MostRules)
         {
             var seams = Seams(across, down, words);
@@ -253,6 +254,99 @@ internal sealed class TableFinder(ReadContext context)
             foreach (var x in shared) if (!between.Exists(w => w.Left < x - 2 && w.Right > x + 2) && (between.Exists(w => w.Right <= x + 2) && between.Exists(w => w.Left >= x - 2) || !down.Exists(v => Math.Abs(v.X0 - x) < 2 && v.Y1 > above.Whole.Y0 - 200 && v.Y0 < below.Whole.Y0 + 200))) output.Add(new(x, above.Whole.Y0, x, below.Whole.Y0));
         }
         return output;
+    }
+
+    /// <summary>
+    /// Lines under each cell with white between them: the white stands at the same places line after line, and that is where the columns end. A line under some of the cells only leaves the others open downwards.
+    /// </summary>
+    private void Apart(List<Rule> across, List<LayoutWord> words, List<PlacedTable> tables)
+    {
+        var levels = new List<List<Rule>>();
+        foreach (var r in across.OrderBy(r => Math.Round(r.Y0)).ThenBy(r => r.X0))
+            if (levels.Count > 0 && Math.Abs(levels[^1][0].Y0 - r.Y0) < 1.5)
+            {
+                if (r.X0 - levels[^1][^1].X1 < 3.5) levels[^1][^1] = levels[^1][^1] with { X1 = Math.Max(levels[^1][^1].X1, r.X1) };
+                else levels[^1].Add(r);
+            }
+            else levels.Add([r]);
+        for (int from = 0, to; from < levels.Count; from = to)
+        {
+            to = from + 1;
+            if (levels[from].Count < 2) continue;
+            // As long as the lines share their gaps, or are whole lines from one end to the other.
+            var gaps = new List<(double End, double Start, int Times)>();
+            double left = levels[from][0].X0, right = levels[from][^1].X1;
+            var last = from;
+            Count(levels[from]);
+            for (; to < levels.Count && to - last <= 2 && gaps.Count < 100; to++)
+            {
+                var level = levels[to];
+                context.Work(level.Count + 1);
+                if (level[0].X0 < left - 60 || level[^1].X1 > right + 60) continue;
+                if (!Count(level) && !level.Exists(r => Math.Abs(r.X0 - left) < 4 && Math.Abs(r.X1 - right) < 4)) continue;
+                (left, right, last) = (Math.Min(left, level[0].X0), Math.Max(right, level[^1].X1), to);
+            }
+            to = last + 1;
+            var part = levels.GetRange(from, to - from).FindAll(l => l[0].X0 > left - 4 && l[^1].X1 < right + 4);
+            var walls = gaps.Where(g => g.Times >= 3).Select(g => (g.End + g.Start) / 2).Order().ToList();
+            for (var i = walls.Count - 1; i > 0; i--) if (walls[i] - walls[i - 1] < 8) walls.RemoveAt(i);
+            if (part.Count < 4 || walls.Count == 0 || part.Count(l => l.Count > 1) * 2 < part.Count) continue;
+            if (Spread(part, walls, left, right, words) is { } table) tables.Add(table);
+
+            bool Count(List<Rule> level)
+            {
+                var isShared = false;
+                for (var i = 1; i < level.Count; i++)
+                {
+                    double end = level[i - 1].X1, start = level[i].X0;
+                    if (start - end > 25) continue;
+                    context.Work(gaps.Count / 4 + 1);
+                    var known = gaps.FindIndex(g => Math.Abs(g.End - end) < 2 && Math.Abs(g.Start - start) < 2);
+                    if (known >= 0) gaps[known] = gaps[known] with { Times = gaps[known].Times + 1 };
+                    else gaps.Add((end, start, 1));
+                    isShared |= known >= 0;
+                }
+                return isShared;
+            }
+        }
+    }
+
+    /// <summary>Makes a grid of such lines: they are drawn on to the middle of the white, and lines down stand there.</summary>
+    private PlacedTable? Spread(List<List<Rule>> levels, List<double> walls, double left, double right, List<LayoutWord> words)
+    {
+        double first = levels[0][0].Y0, bottom = levels[^1][0].Y0;
+        var near = words.FindAll(w => w.Angle == 0 && w.Bottom > first - 100 && w.Top < bottom);
+        context.Work((long)words.Count + near.Count * walls.Count);
+        // The headings stand over the first line.
+        var top = first;
+        var size = near.Count > 0 ? near.Max(w => w.Top > first ? w.Size : 0) : 0;
+        foreach (var row in LineBuilder.Rows(near.FindAll(w => w.Middle > left && w.Middle < right && w.Bottom < first + 3), context).AsEnumerable().Reverse())
+        {
+            if (top - row.Max(w => w.Bottom) > 1.2 * row[0].Size || row[0].Size > 1.3 * size || Structure.IsCaption(string.Join(' ', row.Take(3).Select(w => w.Text)))) break;
+            top = row.Min(w => w.Top) - 1;
+        }
+        var inside = near.FindAll(w => w.Middle > left && w.Middle < right && w.Bottom > top);
+        // Sums of columns are drawn this way as well, but the names of what is summed stand beside them.
+        if (inside.Count < 4 || near.Count(w => w.Top > top && w.Right < left && w.Right > left - 200) * 10 > inside.Count) return null;
+        if (inside.Count(w => walls.Exists(x => w.Left < x - 2 && w.Right > x + 2)) * 10 > inside.Count) return null;
+        List<double> xs = [left, .. walls, right], ys = [.. Snapped([top, .. levels.Select(l => l[0].Y0)])];
+        if (ys.Count < 4 || (long)ys.Count * xs.Count > MostCells) return null;
+        var level = new List<Rule> { new(left, ys[0], right, ys[0]), new(left, ys[^1], right, ys[^1]) };
+        foreach (var r in levels.SelectMany(l => l)) level.Add(r with { X0 = xs.MinBy(x => Math.Abs(x - r.X0)), X1 = xs.MinBy(x => Math.Abs(x - r.X1)) });
+        var upright = new List<Rule> { new(left, ys[0], left, ys[^1]), new(right, ys[0], right, ys[^1]) };
+        context.Work((long)level.Count * walls.Count * 2);
+        for (var i = 1; i < ys.Count; i++)
+        {
+            var under = level.FindAll(r => Math.Abs(r.Y0 - ys[i]) < Near);
+            var here = inside.FindAll(w => w.Top + w.Bottom > 2 * ys[i - 1] && w.Top + w.Bottom < 2 * ys[i]);
+            context.Work(level.Count / 4 + inside.Count / 4 + (long)here.Count * walls.Count / 4);
+            // A line from one column into the next is that under a cell over both of them.
+            foreach (var x in walls)
+                if (!under.Exists(r => r.X0 < x - 5 && r.X1 > x + 5 && r.X1 - r.X0 < 0.95 * (right - left)) && !here.Exists(w => w.Left < x - 2 && w.Right > x + 2)) upright.Add(new(x, ys[i - 1], x, ys[i]));
+        }
+        // Where the words stand in more columns than that, or in many more rows, the lines part only groups of them.
+        if (Grid(LineBuilder.Rows(inside, context), ys.GetRange(1, ys.Count - 2), true) is { } seen && (seen.Columns > xs.Count - 1 || seen.Rows > 2 * ys.Count)) return null;
+        return Cells(level, upright, xs, ys, words, 0.2);
     }
 
     private sealed class Nearly : IComparer<double>

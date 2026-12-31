@@ -8,7 +8,7 @@ internal sealed class XlsxStyles
     /// <summary>A style of cells: its number format, its letters, and the colour of the cell.</summary>
     public sealed record Style(NumberFormat Format, Look Look);
 
-    private static readonly Style Plain = new(NumberFormat.Plain, default);
+    public static readonly Style Plain = new(NumberFormat.Plain, default);
 
     private readonly List<Style> _styles = [];
 

@@ -5,7 +5,7 @@ namespace Skan.Office;
 /// <summary>Formulas that a sheet writes once for many cells.</summary>
 internal static class XlsxFormula
 {
-    private const int LastColumn = 16_384, LastRow = 1_048_576;
+    private const int LastColumn = SheetCells.LastColumn, LastRow = SheetCells.LastRow;
 
     /// <summary>The formula as it stands for a cell so many rows and columns away: every address without a dollar moves along.</summary>
     public static string Move(string formula, int rows, int columns)
@@ -40,7 +40,7 @@ internal static class XlsxFormula
                     var number = side.Fixed ? side.Number : side.Number + (letters ? columns : rows);
                     if (number < 1 || number > (letters ? LastColumn : LastRow)) { to.Append("#REF!"); return; }
                     to.Append(side.Fixed ? "$" : "");
-                    if (letters) to.Append(XlsxReader.Letters(number)); else to.Append(number);
+                    if (letters) to.Append(SheetCells.Letters(number)); else to.Append(number);
                 }
             }
             else if (Address(formula, i, out var fixedColumn, out var column, out var fixedRow, out var row, out var length))
@@ -48,7 +48,7 @@ internal static class XlsxFormula
                 if (!fixedColumn) column += columns;
                 if (!fixedRow) row += rows;
                 if (column is < 1 or > LastColumn || row is < 1 or > LastRow) to.Append("#REF!");
-                else to.Append(fixedColumn ? "$" : "").Append(XlsxReader.Letters(column)).Append(fixedRow ? "$" : "").Append(row);
+                else to.Append(fixedColumn ? "$" : "").Append(SheetCells.Letters(column)).Append(fixedRow ? "$" : "").Append(row);
                 i += length;
             }
             else if (IsWord(c)) while (i < formula.Length && IsWord(formula[i])) to.Append(formula[i++]);

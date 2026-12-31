@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Skan.Mail;
 using Skan.Office;
 
 namespace Skan.Reading;
@@ -15,7 +16,9 @@ internal static class Formats
     {
         var d = data.Span;
         if (d.StartsWith("PK"u8) && d.Length > 2 && d[2] < 9) return Zip(data); // a text may begin with these letters too
-        if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(d);
+        if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(data);
+        // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
+        if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
         if (IsPdf(d)) return (DocumentFormat.Pdf, null);
         if (d.StartsWith("{\\rtf"u8)) return (null, "RTF is not read; save it as .docx.");
         var extension = Path.GetExtension(fileName ?? "").ToLowerInvariant();
@@ -72,7 +75,9 @@ internal static class Formats
             if (package.Has("mimetype") && package.Start("mimetype") is { } kind)
             {
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.text"u8)) return (DocumentFormat.Odt, null);
-                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only text (.odt) is read; save it as .xlsx or .pptx.");
+                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.spreadsheet"u8)) return (DocumentFormat.Ods, null);
+                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.presentation"u8)) return (DocumentFormat.Odp, null);
+                if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument."u8)) return (null, "Of the OpenDocument files only texts, spreadsheets and presentations are read; save it as .odt or .pdf.");
                 if (kind.AsSpan().StartsWith("application/epub"u8)) return (null, "EPUB is not read.");
             }
             names = [.. package.Paths.Select(p => p.ToLowerInvariant())];
@@ -93,24 +98,38 @@ internal static class Formats
 
         static (DocumentFormat?, string?) Damaged(ReadOnlySpan<byte> d) =>
             d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.text"u8) is >= 0 and < 100 ? (DocumentFormat.Odt, null)
+            : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.spreadsheet"u8) is >= 0 and < 100 ? (DocumentFormat.Ods, null)
+            : d.IndexOf("mimetypeapplication/vnd.oasis.opendocument.presentation"u8) is >= 0 and < 100 ? (DocumentFormat.Odp, null)
             : d.IndexOf("word/"u8) >= 0 ? (DocumentFormat.Docx, null)
             : d.IndexOf("ppt/"u8) >= 0 ? (DocumentFormat.Pptx, null)
             : d.IndexOf("xl/"u8) >= 0 ? (DocumentFormat.Xlsx, null)
             : (null, null);
     }
 
-    private static (DocumentFormat?, string?) Compound(ReadOnlySpan<byte> d)
+    private static (DocumentFormat?, string?) Compound(ReadOnlyMemory<byte> data)
     {
-        // Names lie at even places, two bytes a letter, and may be written in large or small letters ([MS-CFB] 2.6.4).
-        var names = MemoryMarshal.Cast<byte, char>(d);
-        if (Has(names, "__properties_version1.0")) return (DocumentFormat.Msg, null);
-        if (Has(names, "WordDocument")) return (DocumentFormat.Doc, null);
-        if (Has(names, "EncryptedPackage")) return (null, Encrypted);
-        if (Has(names, "PowerPoint Document")) return (null, "The old .ppt is not read; save it as .pptx."); // before "book", which is also a word on slides
-        if (Has(names, "Workbook") || Has(names, "Book")) return (null, "The old .xls is not read; save it as .xlsx.");
+        // Names lie at even places, two bytes a letter, may be written in large or small letters ([MS-CFB] 2.6.4), and are kept with a zero at their end, which tells a book from a bookmark.
+        var text = MemoryMarshal.Cast<byte, char>(data.Span);
+        bool isMail = Has(text, "__properties_version1.0"), isWord = Has(text, "WordDocument"), isExcel = Has(text, "Workbook") || Has(text, "Book"), isPowerPoint = Has(text, "PowerPoint Document");
+        if (!isMail && (isWord ? 1 : 0) + (isExcel ? 1 : 0) + (isPowerPoint ? 1 : 0) > 1)
+        {
+            // One carries another. What lies at the top is the file itself.
+            try
+            {
+                var file = new CompoundFile(data, new(new(), new(), default));
+                var names = file.Children(file.Root).Where(e => e.IsStream).Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                (isWord, isExcel, isPowerPoint) = (names.Contains("WordDocument"), names.Contains("Workbook") || names.Contains("Book"), names.Contains("PowerPoint Document"));
+            }
+            catch (ReadStopped) { } // the reader of the likeliest format says what is wrong
+        }
+        if (isMail) return (DocumentFormat.Msg, null);
+        if (isWord) return (DocumentFormat.Doc, null);
+        if (Has(text, "EncryptedPackage")) return (null, Encrypted);
+        if (isExcel) return (DocumentFormat.Xls, null);
+        if (isPowerPoint) return (null, "The old .ppt is not read; save it as .pptx.");
         return (null, null);
 
-        static bool Has(ReadOnlySpan<char> names, string name) => names.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
+        static bool Has(ReadOnlySpan<char> text, string name) => text.IndexOf(name + "\0", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     /// <summary>The start of the file as text, or null when it is not text.</summary>
