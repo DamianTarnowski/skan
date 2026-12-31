@@ -3,7 +3,8 @@
     python eng/make_tables.py <folder>
 
 The folder needs glyphlist.txt and zapfdingbats.txt from github.com/adobe-type-tools/agl-aglfn, and UniJIS-UTF16-H, UniJIS2004-UTF16-H, UniGB-UTF16-H, UniCNS-UTF16-H,
-UniKS-UTF16-H and UniAKR-UTF16-H from github.com/adobe-type-tools/cmap-resources.
+UniKS-UTF16-H and UniAKR-UTF16-H from github.com/adobe-type-tools/cmap-resources, and the metrics of the 14 standard fonts, Helvetica.afm and so on, as Adobe published them
+(they are for instance in github.com/matplotlib/matplotlib, lib/matplotlib/mpl-data/fonts/pdfcorefonts).
 """
 import re
 import struct
@@ -27,6 +28,26 @@ def names():
                 name, codes = line.split(";")
                 lines.append(name + " " + "".join(chr(int(code, 16)) for code in codes.split()))
     return pack("\n".join(lines).encode("utf-8"))
+
+
+def widths():
+    """How wide the letters of the standard fonts are: by letter for Helvetica and Times, each upright, bold, slanted and both, and by code for Symbol and ZapfDingbats."""
+    letters = {}
+    for line in (SOURCE / "glyphlist.txt").read_text("ascii").splitlines():
+        if line and line[0] != "#":
+            name, codes = line.split(";")
+            if len(codes) == 4:
+                letters[name] = int(codes, 16)
+    def metrics(file):
+        return re.findall(r"^C\s+(-?\d+)\s*;\s*WX\s+(\d+)\s*;\s*N\s+(\S+)", (SOURCE / (file + ".afm")).read_text("latin-1"), re.M)
+    # The slanted Helvetica is as wide as the upright one.
+    fonts = [{letters[name]: int(width) for _, width, name in metrics(file) if name in letters} for file in ("Helvetica", "Helvetica-Bold", "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic")]
+    chars = sorted(set.intersection(*(set(font) for font in fonts)))
+    data = struct.pack("<H", len(chars)) + b"".join(struct.pack("<7H", char, *(font[char] for font in fonts)) for char in chars)
+    for file in ("Symbol", "ZapfDingbats"):
+        by_code = {int(code): int(width) for code, width, _ in metrics(file)}
+        data += struct.pack("<256H", *(by_code.get(code, 0) for code in range(256)))
+    return data
 
 
 def rank(code):
@@ -60,6 +81,7 @@ def cids(*files):
 
 TARGET.mkdir(exist_ok=True)
 (TARGET / "glyphs.bin").write_bytes(names())
+(TARGET / "widths.bin").write_bytes(widths())
 for name, files in {"japan1": ["UniJIS-UTF16-H", "UniJIS2004-UTF16-H"], "gb1": ["UniGB-UTF16-H"], "cns1": ["UniCNS-UTF16-H"], "korea1": ["UniKS-UTF16-H"], "kr": ["UniAKR-UTF16-H"]}.items():
     data, count = cids(*files)
     (TARGET / f"{name}.bin").write_bytes(data)

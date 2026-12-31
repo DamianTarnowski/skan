@@ -42,7 +42,7 @@ internal static class PdfReader
             else if (content == PageContent.Unreadable) context.Warn(WarningKind.UnreadableText, "The page has text, but its fonts do not say which letters they draw.", number);
             else if (drawing.Unreadable > 0) context.Warn(WarningKind.UnreadableText, "Some letters of the page could not be read, because their fonts do not say what they draw.", number);
             var tagged = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[number - 1].Object, m.Number) : null);
-            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged });
+            parts.Add(new(number, drawing.Width, drawing.Height, frame, layout.Read(drawing, frame, words, tags.HasTables ? tagged : null), pictures.Pictures(drawing, number, m => tagged[m]?.Alternative)) { Marks = drawing.Marks, Tags = tagged });
         }
         return new()
         {

@@ -68,6 +68,7 @@ internal static class PdfFilters
     /// </summary>
     private static bool IsCut(ReadOnlyMemory<byte> data, ReadOnlySpan<byte> unpacked, ReadContext context)
     {
+        if (data.Length <= 2) return false; // nothing was packed
         const int Modulus = 65521, Safe = 5552; // so many bytes can be added up before the sums have to be cut
         uint a = 1, b = 0;
         for (var rest = unpacked; !rest.IsEmpty; rest = rest[Math.Min(Safe, rest.Length)..])

@@ -16,7 +16,7 @@ string Value(string name, string otherwise) => Array.IndexOf(args, name) is >= 0
 var (mode, input, output) = (args[0], args[1], args[2]);
 Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
-Directory.CreateDirectory(output);
+if (mode is not ("glyphs" or "tagged")) Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 if (mode == "ai")
 {
@@ -32,6 +32,57 @@ if (mode == "lines")
     var frame = Skan.Pdf.Layout.Frame.Of(drawing);
     foreach (var line in Skan.Pdf.Layout.LineBuilder.Lines(Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, _ => true), context).OrderBy(l => l.Base))
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));
+    return;
+}
+if (mode == "glyphs")
+{
+    // glyphs <file> <page>
+    var context = new ReadContext(new(), new(), default);
+    var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(input), context);
+    foreach (var g in new Skan.Pdf.PageReader(file, context).Read(file.Pages()[int.Parse(output, CultureInfo.InvariantCulture) - 1], 1).Glyphs) Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{g.Text}\t{g.X0:F2}\t{g.X1:F2}\t{g.Y0:F2}\t{g.Size:F2}\t{g.Angle}\t{g.Hidden}\t{g.Font?.Name}"));
+    return;
+}
+if (mode == "tagged")
+{
+    // Tables that the tags of a file describe are a measure for those that are found by looking at the page: how many of their cells come out with the same text in the same row and column.
+    foreach (var path in files)
+    {
+        try
+        {
+            var context = new ReadContext(new(), new(), default);
+            var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(path), context);
+            var tags = new Skan.Pdf.PdfTags(file, context);
+            if (!tags.HasTables) continue;
+            var reader = new Skan.Pdf.PageReader(file, context);
+            var layout = new Skan.Pdf.Layout.PageLayout(context);
+            var pages = file.Pages();
+            int described = 0, taken = 0, cells = 0, same = 0;
+            for (var i = 0; i < pages.Count; i++)
+            {
+                var drawing = reader.Read(pages[i], i + 1);
+                Skan.Pdf.Layout.HiddenGlyphs.Mark(drawing, context);
+                var frame = Skan.Pdf.Layout.Frame.Of(drawing);
+                List<Skan.Pdf.Layout.LayoutWord> Words() => Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, g => g.Hidden is null);
+                var marks = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[i].Object, m.Number) : null);
+                var here = Words().Where(w => w.Mark >= 0).Select(w => marks[w.Mark]?.Cell?.Table).OfType<Skan.Pdf.TagTable>().Distinct().Count();
+                if (here == 0) continue;
+                described += here;
+                var good = new Skan.Pdf.Layout.TableFinder(context).Tagged(drawing, frame, marks, Words());
+                taken += good.Count;
+                var found = layout.Read(drawing, frame, Words(), null).Where(r => r.Table is not null).Select(r => r.Table!).ToList();
+                foreach (var table in good)
+                {
+                    var mine = new HashSet<(int, int, string)>(found.Where(f => f.Bounds.Top < table.Bounds.Bottom && f.Bounds.Bottom > table.Bounds.Top).SelectMany(f => f.Cells).Where(c => c.Text.Length > 0).Select(c => (c.Row, c.Column, c.Text)));
+                    var full = table.Cells.Where(c => c.Text.Length > 0).ToList();
+                    var hits = full.Count(c => mine.Contains((c.Row, c.Column, c.Text)));
+                    (cells, same) = (cells + full.Count, same + hits);
+                    if (args.Contains("--each")) Console.WriteLine($"  page {i + 1}: {table.Rows}x{table.Columns}, {full.Count} cells, {hits} the same; found: {string.Join(", ", found.Select(f => $"{f.Rows}x{f.Columns}"))}");
+                }
+            }
+            Console.WriteLine($"{described}\t{taken}\t{cells}\t{same}\t{Path.GetRelativePath(File.Exists(input) ? Path.GetDirectoryName(input)! : input, path)}");
+        }
+        catch (Exception e) when (e is ReadStopped) { Console.WriteLine($"-\t-\t-\t-\t{path}: {e.Message}"); }
+    }
     return;
 }
 if (mode == "profile")
@@ -98,6 +149,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "words" when document.Pages.Count > 0 => string.Concat(document.Pages.SelectMany(p => p.Words).Select(w => w.Text + "\n")),
                 "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
+                "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
                 _ => document.ToText(),
             };
             detail = string.Join(' ', document.Warnings.Select(w => w.Kind).Distinct());

@@ -26,6 +26,23 @@ public class HostilePdfTests(ITestOutputHelper log)
         return builder.Build(brokenTable: true);
     }
 
+    /// <summary>A page with tables that tags describe.</summary>
+    private static byte[] Tagged(int tables, int cells, int columns, string attributes, Func<int, (double X, double Y)> place) => With(b =>
+    {
+        var page = b.Page("BT /F1 1 Tf " + Repeat(tables * cells, i => $"/TD <</MCID {i}>> BDC 1 0 0 1 {place(i).X:0.0} {place(i).Y:0.0} Tm (a) Tj EMC ".Replace(',', '.')) + "ET");
+        var root = b.Add("");
+        var mark = 0;
+        var all = new System.Text.StringBuilder();
+        for (var t = 0; t < tables; t++)
+        {
+            all.Append("<</S/Table/K[");
+            for (var c = 0; c < cells; c += columns) all.Append("<</S/TR/K[").Append(string.Concat(Enumerable.Range(0, Math.Min(columns, cells - c)).Select(_ => $"<</S/TD{attributes}/K {mark++}>>"))).Append("]>>");
+            all.Append("]>>");
+        }
+        b.Set(root, $"<</Type/StructTreeRoot/K<</S/Document/Pg {page} 0 R/K[{all}]>>>>");
+        b.Catalogue = $"/StructTreeRoot {root} 0 R/MarkInfo<</Marked true>>";
+    });
+
     private static byte[] ManyPages(int count, Func<int, string> content) => With(b =>
     {
         for (var p = 0; p < count; p++) b.Page(content(p));
@@ -172,6 +189,10 @@ public class HostilePdfTests(ITestOutputHelper log)
             b.Page(Repeat(5_000, i => $"q 12 0 0 12 {i % 45 * 13} {i / 45 * 7} cm /Im Do Q ") + "BT /F1 1 Tf " + Repeat(30_000, i => $"1 0 0 1 {i % 7 * 80 + 10} {840 - i / 7 * 0.19:0.00} Tm (Words.) Tj ".Replace(',', '.')) + "ET");
         }),
         ["a paragraph over two thousand pages"] = () => ManyPages(2_000, p => Lines(72, 770, 12, [.. Enumerable.Range(0, 58).Select(i => $"and {string.Join(' ', Enumerable.Range(0, 12).Select(k => Convert.ToString(97_561L * (p * 58 + i) * (k + 3) % 99_991, 8).Replace('0', 'a').Replace('1', 'b').Replace('2', 'c').Replace('3', 'd').Replace('4', 'e').Replace('5', 'f').Replace('6', 'g').Replace('7', 'h')))}")])),
+        ["ten thousand tagged tables on a page"] = () => Tagged(10_000, 4, 2, "", i => (20 + i % 200 * 2.8, 830 - i / 200 * 4)),
+        ["a tagged table of a hundred thousand cells"] = () => Tagged(1, 100_000, 100, "", i => (20 + i % 100 * 5.6, 830 - i / 100 * 0.8)),
+        ["tagged cells over a thousand rows and columns"] = () => Tagged(1, 60_000, 3, "/A<</RowSpan 10000/ColSpan 1000>>", i => (20 + i % 100 * 5.6, 830 - i / 100 * 0.8)),
+        ["lines in pieces around small tables"] = () => OnePage(Repeat(5_900, i => $"{20 + i % 10 * 50} {830 - i / 10 * 1.3:0.0} m {70 + i % 10 * 50} {830 - i / 10 * 1.3:0.0} l S ".Replace(',', '.')) + "BT /F1 1 Tf " + Repeat(60_000, i => $"1 0 0 1 {21 + i % 100 * 5:0.0} {829.2 - i / 100 * 1.3:0.0} Tm (a) Tj ".Replace(',', '.')) + "ET"),
         ["a table over two thousand pages"] = () => ManyPages(2_000, p => Repeat(41, i => $"72 {770 - i * 18} m 500 {770 - i * 18} l S ") + Repeat(4, i => $"{72 + i * 142.6:0.0} 50 m {72 + i * 142.6:0.0} 770 l S ".Replace(',', '.')) + Repeat(40, i => At(80, 757 - i * 18, $"cell {p}") + At(222, 757 - i * 18, $"{i}") + At(365, 757 - i * 18, "x"))),
     };
 

@@ -43,7 +43,7 @@ internal static class GlyphNames
         return table;
     }
 
-    private static byte[] Resource(string name)
+    public static byte[] Resource(string name)
     {
         using var stream = typeof(GlyphNames).Assembly.GetManifestResourceStream(name)!;
         var bytes = new byte[stream.Length];
