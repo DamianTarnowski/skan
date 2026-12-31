@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Skan.Tool.Mcp;
 
@@ -6,6 +7,7 @@ namespace Skan.Tool.Mcp;
 internal sealed class Library(Folders folders)
 {
     private const int MostKept = 3, DeepestAttachment = 5;
+    private const string CannotOpen = "The file cannot be opened. It may be in use, or this program may have no right to read it.";
     private const long LargestKept = 32 * 1024 * 1024;
 
     private readonly record struct Key(string Path, long Length, DateTime Changed, string? Password, string? Attachment);
@@ -26,29 +28,74 @@ internal sealed class Library(Folders folders)
             var file = new FileInfo(real);
             var key = new Key(real, file.Length, file.LastWriteTimeUtc, password, attachment);
             if (Known(key) is { } known) return (known, null);
-            var options = new ReadOptions { Password = password };
-            var result = await Document.ReadFileAsync(real, options, null, cancel).ConfigureAwait(false);
-            var steps = attachment?.Split('/') ?? [];
-            if (steps.Length > DeepestAttachment) return (null, $"Attachments are followed at most {DeepestAttachment} deep.");
-            foreach (var step in steps)
-            {
-                if (result is not ReadResult.Done { Document: var outer }) break;
-                if (!int.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1 || number > outer.Attachments.Count)
-                    return (null, $"There is no such attachment. The document has {outer.Attachments.Count}; list_attachments gives their numbers.");
-                result = outer.Attachments[number - 1].Read(options, null, cancel);
-            }
-            if (result is not ReadResult.Done { Document: var document })
-            {
-                var rejected = (ReadResult.Rejected)result;
-                return (null, rejected.Reason == ReadRejection.Password ? $"{rejected.Message} Ask the user for the password and pass it as \"password\"." : rejected.Message);
-            }
+            var (source, wrong) = await OpenAsync(real, attachment, password, cancel).ConfigureAwait(false);
+            if (source is null) return (null, wrong);
+            var result = await source(new() { Password = password }).ConfigureAwait(false);
+            if (result is not ReadResult.Done { Document: var document }) return (null, Refusal(result));
             if (file.Length <= LargestKept) Keep(key, document);
             return (document, null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return (null, "The file cannot be opened. It may be in use, or this program may have no right to read it.");
+            return (null, CannotOpen);
         }
+    }
+
+    /// <summary>
+    /// Reads some pages with the bytes of their pictures, one page at a time, so that no more is unpacked than the caller goes on to ask for. These are not kept: a scanned book is large.
+    /// </summary>
+    public async IAsyncEnumerable<(int Page, Document? Document, string? Problem)> PicturesAsync(string path, string? attachment, string? password, IEnumerable<int> pages, [EnumeratorCancellation] CancellationToken cancel)
+    {
+        Source? source = null;
+        foreach (var page in pages)
+        {
+            Document? document = null;
+            string? problem;
+            try
+            {
+                if (folders.Find(path, out problem) is { } real)
+                {
+                    if (source is null) (source, problem) = await OpenAsync(real, attachment, password, cancel).ConfigureAwait(false);
+                    if (source is not null)
+                    {
+                        var result = await source(new() { Password = password, FirstPage = page, LastPage = page, PictureData = true, Words = false }).ConfigureAwait(false);
+                        document = (result as ReadResult.Done)?.Document;
+                        if (document is null) problem = Refusal(result);
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                problem = CannotOpen;
+            }
+            yield return (page, document, problem);
+        }
+    }
+
+    /// <summary>Reads the document as often as it is asked, each time in another way.</summary>
+    private delegate Task<ReadResult> Source(ReadOptions options);
+
+    private static async Task<(Source? Source, string? Problem)> OpenAsync(string real, string? attachment, string? password, CancellationToken cancel)
+    {
+        Source source = options => Document.ReadFileAsync(real, options, null, cancel);
+        var steps = attachment?.Split('/') ?? [];
+        if (steps.Length > DeepestAttachment) return (null, $"Attachments are followed at most {DeepestAttachment} deep.");
+        foreach (var step in steps)
+        {
+            var result = await source(new() { Password = password }).ConfigureAwait(false);
+            if (result is not ReadResult.Done { Document: var outer }) return (null, Refusal(result));
+            if (!int.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1 || number > outer.Attachments.Count)
+                return (null, $"There is no such attachment. The document has {outer.Attachments.Count}; list_attachments gives their numbers.");
+            var inside = outer.Attachments[number - 1];
+            source = options => Task.FromResult(inside.Read(options, null, cancel));
+        }
+        return (source, null);
+    }
+
+    private static string Refusal(ReadResult result)
+    {
+        var rejected = (ReadResult.Rejected)result;
+        return rejected.Reason == ReadRejection.Password ? $"{rejected.Message} Ask the user for the password and pass it as \"password\"." : rejected.Message;
     }
 
     private Document? Known(Key key)

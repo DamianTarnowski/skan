@@ -53,7 +53,7 @@ internal static class Readers
             var file = new PdfFile(pdf, context);
             var all = file.Pages();
             if (all.Count == 0) return new PagesResult.Rejected(ReadRejection.Damaged, "The PDF has no pages that can be read.");
-            if (pages.Max() > all.Count) return new PagesResult.Rejected(ReadRejection.Unsupported, $"The PDF has {all.Count} pages, and a page after the last one was chosen.");
+            if (pages.Max() > all.Count) return new PagesResult.Rejected(ReadRejection.NoSuchPage, $"The PDF has {all.Count} pages, and a page after the last one was chosen.");
             return new PagesResult.Done(new PageTaker(file, context).Take(all, pages));
         }
         catch (ReadStopped stop)

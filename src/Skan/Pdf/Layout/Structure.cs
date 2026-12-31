@@ -223,11 +223,11 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var lines = region.Lines;
         if (lines.Count == 0) return;
         context.Work(lines.Count * 8L);
-        double right = lines.Max(l => l.Right), left = lines.Min(l => l.Left);
+        var right = lines.Max(l => l.Right);
         var steps = lines.Zip(lines.Skip(1), (a, b) => b.Base - a.Base).Where(s => s > 0).Order().ToList();
         var step = Math.Min(steps.Count > 0 ? steps[steps.Count / 2] : _body * 1.2, _body * 2);
         var part = new List<LayoutLine>();
-        double before = 100, last = double.NaN;
+        double before = 100, last = double.NaN, first = double.MaxValue; // first: how far the paragraph reaches to the left
         void Flush()
         {
             if (part.Count == 0) return;
@@ -243,15 +243,16 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         }
         foreach (var line in lines)
         {
-            if (part.Count > 0 && Breaks(part, line, page, step, left, right)) Flush();
-            if (part.Count == 0) before = double.IsNaN(last) ? 100 : (line.Base - last) / Math.Max(1, line.Size);
+            if (part.Count > 0 && Breaks(part, first, line, page, step, right)) Flush();
+            if (part.Count == 0) (before, first) = (double.IsNaN(last) ? 100 : (line.Base - last) / Math.Max(1, line.Size), double.MaxValue);
             part.Add(line);
+            first = Math.Min(first, line.Left);
         }
         Flush();
         if (output.Count > 0 && output[^1] is Draft end) end.EndsColumn = true;
     }
 
-    private bool Breaks(List<LayoutLine> part, LayoutLine line, PageParts page, double step, double left, double right)
+    private bool Breaks(List<LayoutLine> part, double first, LayoutLine line, PageParts page, double step, double right)
     {
         var p = part[^1];
         var gap = line.Base - p.Base;
@@ -264,7 +265,6 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var isShort = p.Right < right - 3 * _body;
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
-        var first = part.Min(l => l.Left);
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.
         if (part.Count > 1 && line.Left > first + 0.8 * _body && line.Left < p.Left + 4 * _body && p.Left < line.Left - 0.8 * _body && Lists.Mark(part[0].Text, out _) == 0) return true;
         return p.Right < right - (right - first) * 0.25 && ".:!?".Contains(p.Text[^1]);
@@ -306,6 +306,10 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             else if (titles.Count > 0 && draft.Size >= 0.95 * _body && draft.Lines.Count <= 4 && titles.TryGetValue(PdfCatalogue.Letters(draft.Text), out var depth)) draft.Level = Math.Min(depth, 6);
             if (draft.Level > 0) known.Add((draft.Size, draft.Level));
         }
+        var least = new double[7]; // the smallest letters of each level
+        Array.Fill(least, double.MaxValue);
+        foreach (var (size, depth) in known) least[Math.Clamp(depth, 1, 6)] = Math.Min(least[Math.Clamp(depth, 1, 6)], size);
+        var deepest = known.Count == 0 ? 0 : Math.Min(6, known.Max(k => k.Level) + 1);
         var level = 0;
         foreach (var style in styles.OrderByDescending(s => s.Key.Size).ThenByDescending(s => s.Key.Bold))
         {
@@ -313,7 +317,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             foreach (var draft in style.Value.Where(d => d.Level == 0))
             {
                 if (known.Count == 0) draft.Level = Math.Min(level, 6);
-                else draft.Level = Math.Clamp(known.Where(k => k.Size <= draft.Size + 0.3).Select(k => k.Level).DefaultIfEmpty(known.Max(k => k.Level) + 1).Min(), 1, 6);
+                else draft.Level = Array.FindIndex(least, s => s <= draft.Size + 0.3) is > 0 and var found ? found : deepest;
             }
         }
         Footnotes(drafts);
@@ -392,6 +396,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                 if (draft.Text.LastIndexOf(' ') == name.Length && i + 1 < order.Count && order[i + 1] is Draft { Level: > 0 } title && title.Page == draft.Page && title.Lines[0].Base - draft.Lines[^1].Base is > 0 and var gap && gap < 3 * title.Size && !Lists.IsPart(title.Text) && Math.Abs(title.Size - draft.Size) < 0.5 * draft.Size)
                 {
                     order[i] = draft = new Draft([.. draft.Lines, .. title.Lines], draft.Page, draft.Frame) { Size = title.Size, IsBold = title.IsBold, GapBefore = draft.GapBefore, Level = Math.Min(draft.Level, title.Level), Text = draft.Text + " " + title.Text };
+                    context.Work(1 + (order.Count - i) / 64);
                     order.RemoveAt(i + 1);
                 }
                 levels[name] = Math.Min(levels.GetValueOrDefault(name, 6), draft.Level);
@@ -402,54 +407,83 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
 
     private void Join(List<object> order)
     {
-        Draft? open = null;
+        // Whatever grows over hundreds of pages is put together once, at the end.
+        var output = new List<object>(order.Count);
+        var open = new List<Draft>(); // the parts of the last paragraph, which stands at this place
         var at = -1;
-        for (var i = 0; i < order.Count; i++)
+        foreach (var item in order)
         {
             context.Work();
-            if (order[i] is Table table)
+            switch (item)
             {
-                if (JoinTable(order, i, table)) i--;
-                open = null;
-                continue;
+                case Table table:
+                    Close();
+                    if (!JoinTable(output, table)) output.Add(new LongTable(table));
+                    continue;
+                case Draft { Role: BlockRole.Body } draft: // a footer or a picture may stand between the two halves
+                    if (open.Count > 0 && open[^1].EndsColumn && open[0].Level == 0 && draft.Level == 0 && draft.Mark == 0 && GoesOn(open[^1], draft, open.Count > 1))
+                    {
+                        open.Add(draft);
+                        continue;
+                    }
+                    Close();
+                    open.Add(draft);
+                    at = output.Count;
+                    break;
             }
-            if (order[i] is not Draft draft || draft.Role != BlockRole.Body) continue; // a footer or a picture may stand between the two halves
-            if (open is { EndsColumn: true } && open.Level == 0 && draft.Level == 0 && draft.Mark == 0 && GoesOn(open, draft))
+            output.Add(item);
+        }
+        Close();
+        order.Clear();
+        foreach (var item in output) order.Add(item is LongTable table ? table.Done() : item);
+
+        void Close()
+        {
+            if (open.Count > 1)
             {
+                var (first, lines) = (open[0], open.SelectMany(d => d.Lines).ToList());
                 var text = new TextMaker(_words);
-                foreach (var line in open.Lines.Concat(draft.Lines)) text.Add(line);
-                var joined = new Draft([.. open.Lines, .. draft.Lines], open.Page, open.Frame) { Role = open.Role, Tag = open.Tag, Size = open.Size, IsBold = open.IsBold, GapBefore = open.GapBefore, EndsColumn = draft.EndsColumn, Mark = open.Mark, IsBullet = open.IsBullet };
+                foreach (var line in lines) text.Add(line);
+                var joined = new Draft(lines, first.Page, first.Frame) { Role = first.Role, Tag = first.Tag, Size = first.Size, IsBold = first.IsBold, GapBefore = first.GapBefore, EndsColumn = open[^1].EndsColumn, Mark = first.Mark, IsBullet = first.IsBullet, FirstLines = first.Lines.Count };
                 (joined.Text, joined.Spans) = text.Done();
-                joined.FirstLines = open.FirstLines > 0 ? open.FirstLines : open.Lines.Count;
-                order[at] = open = joined;
-                order.RemoveAt(i--);
-                continue;
+                output[at] = joined;
             }
-            (open, at) = (draft, i);
+            open.Clear();
         }
     }
 
-    private static bool GoesOn(Draft a, Draft b) =>
-        Math.Abs(a.Size - b.Size) < 0.6 && a.Text.Length > 40 && a.Text[^1] is not ('.' or '!' or '?' or ':' or ';') && (char.IsLower(b.Text[0]) || a.Text[^1] is '-' or '\u00AD' or ',' && char.IsLetterOrDigit(b.Text[0]));
+    private static bool GoesOn(Draft a, Draft b, bool isLong) =>
+        Math.Abs(a.Size - b.Size) < 0.6 && (isLong || a.Text.Length > 40) && a.Text[^1] is not ('.' or '!' or '?' or ':' or ';') && (char.IsLower(b.Text[0]) || a.Text[^1] is '-' or '\u00AD' or ',' && char.IsLetterOrDigit(b.Text[0]));
 
-    /// <summary>A table that goes on at the top of the next page is one table.</summary>
-    private static bool JoinTable(List<object> order, int i, Table table)
+    /// <summary>A table, and what of it is on the pages after its first.</summary>
+    private sealed class LongTable(Table first)
     {
-        var k = i - 1;
-        while (k >= 0 && order[k] is Draft { Role: not BlockRole.Body } or Picture) k--;
-        if (k < 0 || order[k] is not Table before || before.ColumnCount != table.ColumnCount || (before.LastPage ?? before.Page) != table.Page - 1) return false;
-        if (before.Bounds is not { } a || table.Bounds is not { } b || Math.Abs(a.Left - b.Left) > 6 || Math.Abs(a.Right - b.Right) > 6) return false;
-        var header = before.Cells.Where(c => c.Row == 0).Select(c => c.Text);
-        var isRepeated = header.SequenceEqual(table.Cells.Where(c => c.Row == 0).Select(c => c.Text));
-        var skip = isRepeated ? Math.Max(1, before.HeaderRows) : 0;
-        if (skip > 0 && table.Cells.Any(c => c.Row < skip && c.Row + c.RowSpan > skip)) skip = 0;
-        order[k] = before with
+        private readonly List<TableCell> _more = [];
+        private readonly List<string> _header = [.. first.Cells.Where(c => c.Row == 0).Select(c => c.Text)];
+        private int _rows = first.RowCount;
+        private int? _lastPage = first.LastPage;
+
+        /// <summary>Takes a table that goes on at the top of the next page, which is one with this one, and says whether it does.</summary>
+        public bool Add(Table table)
         {
-            RowCount = before.RowCount + table.RowCount - skip, LastPage = table.Page,
-            Cells = [.. before.Cells, .. table.Cells.Where(c => c.Row >= skip).Select(c => c with { Row = c.Row + before.RowCount - skip, Page = table.Page })],
-        };
-        order.RemoveAt(i);
-        return true;
+            if (first.ColumnCount != table.ColumnCount || (_lastPage ?? first.Page) != table.Page - 1) return false;
+            if (first.Bounds is not { } a || table.Bounds is not { } b || Math.Abs(a.Left - b.Left) > 6 || Math.Abs(a.Right - b.Right) > 6) return false;
+            var isRepeated = _header.SequenceEqual(table.Cells.Where(c => c.Row == 0).Select(c => c.Text));
+            var skip = isRepeated ? Math.Max(1, first.HeaderRows) : 0;
+            if (skip > 0 && table.Cells.Any(c => c.Row < skip && c.Row + c.RowSpan > skip)) skip = 0;
+            foreach (var cell in table.Cells) if (cell.Row >= skip) _more.Add(cell with { Row = cell.Row + _rows - skip, Page = table.Page });
+            (_rows, _lastPage) = (_rows + table.RowCount - skip, table.Page);
+            return true;
+        }
+
+        public Table Done() => _more.Count == 0 && _rows == first.RowCount ? first : first with { RowCount = _rows, LastPage = _lastPage, Cells = [.. first.Cells, .. _more] };
+    }
+
+    private bool JoinTable(List<object> output, Table table)
+    {
+        var k = output.Count - 1;
+        for (; k >= 0 && output[k] is Draft { Role: not BlockRole.Body } or Picture; k--) context.Work();
+        return k >= 0 && output[k] is LongTable before && before.Add(table);
     }
 
     // ---- output ----

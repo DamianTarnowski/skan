@@ -25,7 +25,7 @@ internal static class PdfReader
         for (var number = 1; number <= pages.Count; number++)
         {
             if (!context.Options.Wants(number)) continue;
-            var drawing = reader.Read(pages[number - 1]);
+            var drawing = reader.Read(pages[number - 1], number);
             var isRecognised = HiddenGlyphs.Mark(drawing, context);
             var frame = Frame.Of(drawing);
             var words = WordBuilder.Words(drawing, frame.Turn, g => context.KeepHidden || g.Hidden is null);
@@ -62,7 +62,7 @@ internal static class PdfReader
     private static PageContent ContentOf(PageDrawing page, List<LayoutWord> words, bool isRecognised)
     {
         var letters = words.Sum(w => w.Text.Length);
-        var covered = page.Pictures.Count == 0 ? 0 : page.Pictures.Max(p => Math.Max(0, Math.Min(page.Width, p.Bounds.Right) - Math.Max(0, p.Bounds.Left)) * Math.Max(0, Math.Min(page.Height, p.Bounds.Bottom) - Math.Max(0, p.Bounds.Top))) / Math.Max(1, page.Width * page.Height);
+        var covered = page.PictureShare();
         if (page.Unreadable > 20 && page.Unreadable > letters) return PageContent.Unreadable;
         if (isRecognised && covered > 0.5) return PageContent.ScanWithText;
         if (covered > 0.6 && letters < 60) return PageContent.Scan;
@@ -71,6 +71,7 @@ internal static class PdfReader
 
     private static void Hide(PageDrawing page, int number, ReadContext context)
     {
+        foreach (var (reason, text) in page.Unseen) context.Hide(text.ToString(), reason, number);
         foreach (var reason in page.Glyphs.Where(g => g.Hidden is not null).Select(g => g.Hidden!.Value).Distinct().Order().ToList())
         {
             var words = WordBuilder.Words(page, 0, g => g.Hidden == reason);

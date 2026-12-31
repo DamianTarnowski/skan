@@ -51,13 +51,13 @@ internal static class LineBuilder
     /// <summary>
     /// White lanes between columns that stand closer together than <see cref="Apart"/>. In one row such a gap may be that of justified text, but not at the same place in many rows.
     /// </summary>
-    private static List<(double X, int First, int Last)> NarrowLanes(List<List<LayoutWord>> rows, ReadContext context)
+    private static Lanes NarrowLanes(List<List<LayoutWord>> rows, ReadContext context)
     {
         const int Enough = 7;
-        const double Bin = 2;
-        var lanes = new List<(double X, int First, int Last)>();
-        if (rows.Count < Enough) return lanes;
+        const double Bin = Lanes.Width;
+        if (rows.Count < Enough) return new(0, []);
         double left = rows.Min(r => r[0].Left), right = rows.Max(r => r[^1].Right);
+        var lanes = new List<(int Bin, int First, int Last)>();
         var bins = (int)Math.Min(2_000, (right - left) / Bin);
         context.Work((long)bins * rows.Count / 4 + 1);
         var at = new int[rows.Count]; // the word that each row has reached
@@ -81,11 +81,29 @@ internal static class LineBuilder
                     last = r;
                     continue;
                 }
-                if (count >= Enough) lanes.Add((x, first, last));
+                if (count >= Enough) lanes.Add((bin, first, last));
                 count = 0;
             }
         }
-        return lanes;
+        lanes.Sort((a, b) => a.First.CompareTo(b.First));
+        return new(left, lanes);
+    }
+
+    /// <summary>White lanes, asked for row after row from the top.</summary>
+    private sealed class Lanes(double left, List<(int Bin, int First, int Last)> lanes)
+    {
+        public const double Width = 2;
+
+        private readonly int[] _ends = lanes.Count == 0 ? [] : new int[lanes.Max(l => l.Bin) + 1]; // the row after the last of the lane that is open at each place
+        private int _next;
+
+        /// <summary>Whether one of them runs between two places of a row.</summary>
+        public bool Part(int row, double from, double to)
+        {
+            for (; _next < lanes.Count && lanes[_next].First <= row; _next++) _ends[lanes[_next].Bin] = lanes[_next].Last + 1;
+            for (var bin = Math.Max(1, (int)((from - left) / Width)); bin < _ends.Length && left + bin * Width < to; bin++) if (_ends[bin] > row && left + bin * Width > from) return true;
+            return false;
+        }
     }
 
     /// <summary>Puts the large first letter of a chapter, which is as high as several lines, back in front of its word.</summary>
@@ -121,7 +139,7 @@ internal static class LineBuilder
             LayoutLine? line = null;
             foreach (var word in rows[r])
             {
-                if (line is not null && !(line.Words.Count == 1 && Lists.IsMark(line.Words)) && lanes.Exists(l => r >= l.First && r <= l.Last && l.X > line.Right && l.X < word.Left)) line = null;
+                if (line is not null && !(line.Words.Count == 1 && Lists.IsMark(line.Words)) && lanes.Part(r, line.Right, word.Left)) line = null;
                 // The text of an item of a list may stand far from its mark.
                 if (line is null || word.Left - line.Right > (line.Words.Count == 1 && Lists.IsMark(line.Words) ? 4 : Apart) * Math.Max(word.Size, line.Size)) lines.Add(line = new());
                 line.Add(word);

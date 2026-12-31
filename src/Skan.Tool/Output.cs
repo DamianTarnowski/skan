@@ -47,6 +47,14 @@ internal sealed class Output : IDisposable
         _stream.Flush();
     }
 
+    /// <summary>Bytes that are no text, to the standard output.</summary>
+    public void Write(ReadOnlySpan<byte> bytes)
+    {
+        _stream ??= Console.OpenStandardOutput();
+        _stream.Write(bytes);
+        _stream.Flush();
+    }
+
     /// <summary>A line for the person, on the standard error.</summary>
     public void Say(string message)
     {

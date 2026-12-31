@@ -50,22 +50,70 @@ internal static class PdfFilters
     private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, ReadContext context)
     {
         // Two bytes of header, but some files leave them out, and some have a stray line break in front.
-        var result = Inflate(data, 2, context);
-        if (result.IsEmpty && data.Length > 4) result = Inflate(data, 0, context);
-        if (result.IsEmpty && data.Length > 4 && data.Span[0] is 10 or 13) result = Inflate(data, data.Span[1] is 10 ? 4 : 3, context);
+        var result = Inflate(data, 2, context, out var isBroken);
+        if (!result.IsEmpty || data.Length <= 4)
+        {
+            if (isBroken || IsCut(data, result.Span, context)) context.Warn(WarningKind.Damaged, "Something packed in the file is damaged, and what comes after the damage could not be read.");
+            return result;
+        }
+        result = Inflate(data, 0, context, out _);
+        if (result.IsEmpty && data.Span[0] is 10 or 13) result = Inflate(data, data.Span[1] is 10 ? 4 : 3, context, out _);
+        if (result.IsEmpty && isBroken) context.Warn(WarningKind.Damaged, "Something packed in the file is damaged and could not be read.");
         return result;
     }
 
-    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, int skip, ReadContext context)
+    /// <summary>
+    /// Whether the packed bytes end before their contents do, about which .NET says nothing. The checksum at the end settles it for nearly all. Where it is missing, more bytes are put behind:
+    /// they change nothing after a proper end.
+    /// </summary>
+    private static bool IsCut(ReadOnlyMemory<byte> data, ReadOnlySpan<byte> unpacked, ReadContext context)
     {
-        if (data.Length <= skip) return default;
-        var output = new Growing(Math.Max(1024, (int)Math.Min(data.Length * 4L, 1 << 20)), context);
-        using var deflate = new DeflateStream(new ReadOnlyMemoryStream(data[skip..]), CompressionMode.Decompress);
+        const int Modulus = 65521, Safe = 5552; // so many bytes can be added up before the sums have to be cut
+        uint a = 1, b = 0;
+        for (var rest = unpacked; !rest.IsEmpty; rest = rest[Math.Min(Safe, rest.Length)..])
+        {
+            foreach (var one in rest[..Math.Min(Safe, rest.Length)]) b += a += one;
+            (a, b) = (a % Modulus, b % Modulus);
+        }
+        if (data.Span[Math.Max(2, data.Length - 16)..].IndexOf([(byte)(b >> 8), (byte)b, (byte)(a >> 8), (byte)a]) >= 0) return false;
+        context.Unpacked(unpacked.Length);
+        var more = new byte[data.Length + 1022];
+        data.Span[2..].CopyTo(more);
+        more.AsSpan(data.Length - 2).Fill(0x55);
+        using var deflate = new DeflateStream(new MemoryStream(more), CompressionMode.Decompress);
         try
         {
-            while (deflate.Read(output.Free()) is > 0 and var read) output.Advance(read);
+            var passed = new byte[Math.Min(1 << 16, unpacked.Length + 1)];
+            long length = 0;
+            while (length <= unpacked.Length && deflate.Read(passed) is > 0 and var read) length += read;
+            return length > unpacked.Length;
         }
-        catch (InvalidDataException) { } // the part before the damage stays
+        catch (InvalidDataException) { return true; }
+    }
+
+    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, int skip, ReadContext context, out bool isBroken)
+    {
+        isBroken = false;
+        if (data.Length <= skip) return default;
+        var output = new Growing(Math.Max(1024, (int)Math.Min(data.Length * 4L, 1 << 20)), context);
+        using (var deflate = new DeflateStream(new ReadOnlyMemoryStream(data[skip..]), CompressionMode.Decompress))
+        {
+            try
+            {
+                while (deflate.Read(output.Free()) is > 0 and var read) output.Advance(read);
+                return output.Result;
+            }
+            catch (InvalidDataException) { isBroken = true; }
+        }
+        // The part before the damage stays. What the last call had unpacked before it failed is lost, so that part is gone over again in small steps.
+        using var again = new DeflateStream(new ReadOnlyMemoryStream(data[skip..]), CompressionMode.Decompress);
+        try
+        {
+            var passed = new byte[4096];
+            for (var left = output.Length; left > 0;) if (again.Read(passed, 0, Math.Min(left, passed.Length)) is > 0 and var read) left -= read; else return output.Result;
+            while (again.Read(output.Free(16)) is > 0 and var read) output.Advance(read);
+        }
+        catch (InvalidDataException) { }
         return output.Result;
     }
 

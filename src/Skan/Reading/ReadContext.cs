@@ -15,7 +15,7 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
     private const int MostWarnings = 1_000, MostHidden = 10_000;
 
     private HashSet<(WarningKind, string, int?)> _said = [];
-    private long _work = limits.MaxWork, _unpacked = limits.MaxUnpackedBytes, _look = 1 << 16;
+    private long _work = limits.MaxWork, _unpacked = limits.MaxUnpackedBytes, _held = limits.MaxUnpackedBytes, _look = 1 << 16;
     private int _characters = limits.MaxCharacters;
 
     public ReadOptions Options { get; } = options;
@@ -45,6 +45,13 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
         _unpacked -= bytes;
         if (_unpacked < 0) throw new ReadStopped(ReadRejection.TooLarge, $"The document takes more than {Limits.MaxUnpackedBytes} bytes when unpacked.");
         cancellation.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Counts, roughly, the memory of what is made out of the file and kept until the end: objects, tables of widths, maps. A few bytes in a file can stand for a large object.</summary>
+    public void Held(long bytes)
+    {
+        _held -= bytes;
+        if (_held < 0) throw new ReadStopped(ReadRejection.TooLarge, $"What the document is made of takes more than {Limits.MaxUnpackedBytes} bytes.");
     }
 
     /// <summary>Counts characters of the text, also those that are only a copy of others (a shared string used by many cells).</summary>

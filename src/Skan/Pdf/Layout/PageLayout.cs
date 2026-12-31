@@ -98,16 +98,28 @@ internal sealed class PageLayout(ReadContext context)
         if (items.Count == 0) return;
         var lines = items.Select(i => i.Line!).OrderBy(l => l.Base).ThenBy(l => l.Left).ToList();
         // Pieces of one row that stand far apart but in no column are read together.
-        for (var i = 1; i < lines.Count; i++)
+        var rows = new List<LayoutLine>(lines.Count);
+        for (int from = 0, end; from < lines.Count; from = end)
         {
-            if (Math.Abs(lines[i].Base - lines[i - 1].Base) >= 0.35 * _body) continue;
-            var gap = Math.Max(lines[i].Left - lines[i - 1].Right, lines[i - 1].Left - lines[i].Right);
-            var joined = new LayoutLine { IsSpread = lines[i].IsSpread || lines[i - 1].IsSpread || gap > 2.5 * _body }; // nearer than that are the number of a note and its text
-            foreach (var word in lines[i - 1].Words.Concat(lines[i].Words).OrderBy(w => w.Left)) joined.Add(word);
-            lines[i - 1] = joined.Finish();
-            lines.RemoveAt(i--);
+            var (row, isSpread) = (lines[from], false);
+            var (left, right, level) = (row.Left, row.Right, row);
+            for (end = from + 1; end < lines.Count && Math.Abs(lines[end].Base - level.Base) < 0.35 * _body; end++)
+            {
+                var next = lines[end];
+                isSpread |= Math.Max(next.Left - right, left - next.Right) > 2.5 * _body; // nearer than that are the number of a note and its text
+                (left, right) = (Math.Min(left, next.Left), Math.Max(right, next.Right));
+                if (next.Size > level.Size) level = next; // the largest letters say where the row stands
+            }
+            if (end > from + 1)
+            {
+                var pieces = lines.GetRange(from, end - from);
+                row = new LayoutLine { IsSpread = isSpread || pieces.Exists(p => p.IsSpread) };
+                foreach (var word in pieces.SelectMany(p => p.Words).OrderBy(w => w.Left)) row.Add(word);
+                row.Finish();
+            }
+            rows.Add(row);
         }
-        output.Add(new() { Lines = lines, Bounds = Around(items) });
+        output.Add(new() { Lines = rows, Bounds = Around(items) });
     }
 
     private static Bounds Around(IEnumerable<Item> items) => items.Select(i => i.Box).Aggregate((a, b) => a.Union(b));

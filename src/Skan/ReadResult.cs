@@ -46,6 +46,8 @@ public enum ReadRejection
     TooLarge,
     /// <summary>The right signature, but the contents cannot be read.</summary>
     Damaged,
+    /// <summary>A page was chosen that the document does not have.</summary>
+    NoSuchPage,
 }
 
 /// <summary>

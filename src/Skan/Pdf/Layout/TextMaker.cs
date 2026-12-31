@@ -5,6 +5,8 @@ namespace Skan.Pdf.Layout;
 /// <summary>Writes lines into one text, with what is bold or a link kept as spans, and puts words that a line end broke back together.</summary>
 internal sealed class TextMaker(IReadOnlySet<string>? words = null)
 {
+    private const int LongestWord = 64;
+
     private readonly StringBuilder _text = new();
     private readonly List<TextSpan> _spans = [];
     private (int Start, TextStyle Style, string? Link) _open;
@@ -49,7 +51,7 @@ internal sealed class TextMaker(IReadOnlySet<string>? words = null)
         if (words is not null)
         {
             var from = _text.Length - 1;
-            while (from > 0 && !char.IsWhiteSpace(_text[from - 1])) from--;
+            while (from > 0 && _text.Length - from < LongestWord && !char.IsWhiteSpace(_text[from - 1])) from--;
             var first = _text.ToString(from, _text.Length - from);
             var end = next.Length;
             while (end > 0 && !char.IsLetterOrDigit(next[end - 1])) end--;

@@ -45,11 +45,15 @@ internal sealed class ContentLexer(ReadContext context)
     public int Next()
     {
         (Count, _used) = (0, 0);
-        var depth = 0;
+        int depth = 0, begin = _position;
         while (true)
         {
             while (_position < _end && PdfLexer.IsSpace(_data[_position])) _position++;
-            if (_position >= _end) return 0;
+            if (_position >= _end)
+            {
+                context.Work((_position - begin) / 32);
+                return 0;
+            }
             var b = _data[_position];
             switch (b)
             {
@@ -103,7 +107,7 @@ internal sealed class ContentLexer(ReadContext context)
                         Add(new(OperandKind.Other));
                         break;
                     }
-                    context.Work();
+                    context.Work(1 + (_position - begin) / 32); // spaces and comments take time as well
                     var op = 0;
                     for (var i = 0; i < word.Length && i < 4; i++) op |= word[i] << (8 * i);
                     return word.Length <= 3 ? op : -1;
@@ -182,5 +186,5 @@ internal static class Op
         BeginMark = 'B' | 'M' << 8 | 'C' << 16, BeginMarkWith = 'B' | 'D' << 8 | 'C' << 16, EndMark = 'E' | 'M' << 8 | 'C' << 16,
         PathMove = 'm', PathLine = 'l', PathCurve = 'c', PathCurveV = 'v', PathCurveY = 'y', PathClose = 'h', PathRectangle = 'r' | 'e' << 8,
         Stroke = 'S', CloseStroke = 's', Fill = 'f', FillOld = 'F', FillEvenOdd = 'f' | '*' << 8, FillStroke = 'B', FillStrokeEvenOdd = 'B' | '*' << 8,
-        CloseFillStroke = 'b', CloseFillStrokeEvenOdd = 'b' | '*' << 8, PathEnd = 'n';
+        CloseFillStroke = 'b', CloseFillStrokeEvenOdd = 'b' | '*' << 8, PathEnd = 'n', Clip = 'W', ClipEvenOdd = 'W' | '*' << 8;
 }

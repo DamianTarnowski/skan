@@ -23,6 +23,7 @@ internal static class PdfFunction
         {
             case 2:
                 double[] from = Numbers(dict["C0"]) ?? [0], to = Numbers(dict["C1"]) ?? [1];
+                context.Work(from.Length);
                 var power = Math.Pow(x, file.NumberOf(dict["N"], 1));
                 return [.. from.Zip(to, (a, b) => a + power * (b - a))];
             case 3:
@@ -37,16 +38,17 @@ internal static class PdfFunction
                 if (bits is not (8 or 16)) return null;
                 var data = file.Data(stream).Span;
                 var count = range.Length / 2;
+                context.Work(count);
                 var place = domain[1] > domain[0] ? (x - domain[0]) / (domain[1] - domain[0]) * (size - 1) : 0;
                 var first = (int)place;
                 var output = new double[count];
                 for (var k = 0; k < count; k++)
                 {
-                    double a = Sample(data, first * count + k), b = Sample(data, Math.Min(first + 1, (int)size - 1) * count + k);
+                    double a = Sample(data, (long)first * count + k), b = Sample(data, Math.Min(first + 1L, (int)size - 1) * count + k);
                     output[k] = range[2 * k] + (a + (b - a) * (place - first)) * (range[2 * k + 1] - range[2 * k]);
                 }
                 return output;
-                double Sample(ReadOnlySpan<byte> d, int index) => bits == 8 ? index < d.Length ? d[index] / 255.0 : 0 : 2 * index + 1 < d.Length ? (d[2 * index] << 8 | d[2 * index + 1]) / 65535.0 : 0;
+                double Sample(ReadOnlySpan<byte> d, long index) => bits == 8 ? index < d.Length ? d[(int)index] / 255.0 : 0 : 2 * index + 1 < d.Length ? (d[(int)(2 * index)] << 8 | d[(int)(2 * index) + 1]) / 65535.0 : 0;
             default:
                 return null;
         }

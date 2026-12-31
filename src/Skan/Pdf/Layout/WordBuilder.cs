@@ -78,7 +78,7 @@ internal static class WordBuilder
         for (var i = 0; i < row.Length; i++)
         {
             if (IsSpace(glyphs[row[i].Index].Text)) spaces++;
-            else if (i > 0 && !IsSpace(glyphs[row[i - 1].Index].Text) && (row[i].Left - row[i - 1].Right) / glyphs[row[i].Index].Size is > -0.3 and < 1.5 and var gap) gaps.Add(gap);
+            else if (i > 0 && !IsSpace(glyphs[row[i - 1].Index].Text) && !AreLeaders(glyphs[row[i - 1].Index], glyphs[row[i].Index]) && (row[i].Left - row[i - 1].Right) / glyphs[row[i].Index].Size is > -0.3 and < 1.5 and var gap) gaps.Add(gap);
         }
         // Letters set apart evenly ("w y r o k") are one word: then the usual gap is the measure. When it is wider still, they stand alone on purpose.
         gaps.Sort();
@@ -97,7 +97,7 @@ internal static class WordBuilder
             else if (i > from)
             {
                 var gap = (row[i].Left - row[i - 1].Right) / Math.Max(0.1, Math.Min(g.Size, glyphs[row[i - 1].Index].Size));
-                if (gap <= limit && gap >= -1.5 && !Differs(glyphs[row[i - 1].Index], g)) continue;
+                if (gap <= (AreLeaders(glyphs[row[i - 1].Index], g) ? 1 : limit) && gap >= -1.5 && !Differs(glyphs[row[i - 1].Index], g)) continue;
                 Add(glyphs, row[from..i], angle, words);
                 from = i;
             }
@@ -107,6 +107,9 @@ internal static class WordBuilder
 
     /// <summary>A small raised figure that touches a word is a word of its own, so that it can be told from the digits of the text.</summary>
     private static bool Differs(in Glyph a, in Glyph b) => Math.Min(a.Size, b.Size) < 0.8 * Math.Max(a.Size, b.Size) && Math.Abs(a.Y0 - b.Y0) + Math.Abs(a.X0 - b.X0) > 0 && (IsDigits(a.Text) || IsDigits(b.Text));
+
+    /// <summary>Two of the dots that lead the eye to the number of a page; how far they stand apart says nothing about letters.</summary>
+    private static bool AreLeaders(in Glyph a, in Glyph b) => a.Text is "." or "·" && a.Text == b.Text;
 
     private static bool IsDigits(string text) => text.Length > 0 && char.IsAsciiDigit(text[0]);
 

@@ -16,6 +16,21 @@ public class HostilePdfTests(ITestOutputHelper log)
         return to.ToString();
     }
 
+    /// <summary>Objects in packed streams that are all looked for, because the table of the file is wrong and the attachments name them.</summary>
+    private static byte[] Packed(int count, string value)
+    {
+        var builder = new PdfBuilder();
+        builder.Page(At(72, 700, "end"));
+        for (var i = 0; i < count; i++) builder.Flate("/Type/ObjStm/N 1/First 6", Bytes($"{900 + i} 0 " + value));
+        builder.Catalogue = $"/Names<</EmbeddedFiles<</Names[{Repeat(count, i => $"(a){900 + i} 0 R")}]>>>>";
+        return builder.Build(brokenTable: true);
+    }
+
+    private static byte[] ManyPages(int count, Func<int, string> content) => With(b =>
+    {
+        for (var p = 0; p < count; p++) b.Page(content(p));
+    });
+
     private static readonly Dictionary<string, Func<byte[]>> Files = new()
     {
         ["forms that draw each other twice"] = () => With(b =>
@@ -107,6 +122,57 @@ public class HostilePdfTests(ITestOutputHelper log)
         ["words that turn a little each time"] = () => OnePage("BT /F1 5 Tf " + Repeat(50_000, i => $"{Math.Cos(i):0.0000} {Math.Sin(i):0.0000} {-Math.Sin(i):0.0000} {Math.Cos(i):0.0000} {i % 590} {i % 839} Tm (ab) Tj ".Replace(',', '.')) + "ET"),
         ["an inline picture that never ends"] = () => OnePage(Repeat(50_000, _ => "BI /W 9 /H 9 ID ") + "EI " + At(72, 700, "end")),
         ["arrays in arrays"] = () => OnePage(new string('[', 1_000_000) + " " + At(72, 700, "end")),
+        ["ten million empty names in one object"] = () => Packed(1, "[" + new string('/', 10_000_000) + "]"),
+        ["thirty packed objects of three million numbers"] = () => Packed(30, "[" + Repeat(3_000_000, _ => "1 ") + "]"),
+        ["dictionaries in packed objects"] = () => Packed(20, "[" + Repeat(500_000, _ => "<</A()>>") + "]"),
+        ["spaces and comments without end"] = () => OnePage(new string(' ', 50_000_000) + Repeat(100_000, _ => "%\n") + At(72, 700, "end")),
+        ["a string in hexadecimal that never ends"] = () => OnePage(At(72, 700, "end") + Repeat(2_000, _ => "<" + new string(' ', 20_000))),
+        ["streams whose length is a lie"] = () => [.. Bytes("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"), .. Bytes(Repeat(60_000, i => $"{i + 3} 0 obj<</Length 9999999>>stream\nx\n")), .. Bytes("trailer<</Root 1 0 R>>")],
+        ["lists of pages in lists of pages"] = () => With(b =>
+        {
+            b.Page(At(72, 700, "end"));
+            var lists = Enumerable.Range(0, 60).Select(_ => b.Add("")).ToArray();
+            for (var i = 0; i < lists.Length; i++) b.Set(lists[i], $"<</Type/Pages/Kids[{Repeat(3_000, k => $"{(i + 1 < lists.Length ? lists[i + 1] : 2)} 0 R ")}]>>");
+            b.Catalogue = $"/Pages {lists[0]} 0 R";
+        }),
+        ["files attached a thousand times"] = () => With(b =>
+        {
+            b.Page(At(72, 700, "end"));
+            var streams = Enumerable.Range(0, 300).Select(i => b.Stream($"/Type/EmbeddedFile/N {i}", new byte[1 << 18])).ToArray();
+            b.Catalogue = $"/Names<</EmbeddedFiles<</Names[{string.Concat(streams.Select(s => $"(a)<</F(a)/EF<</F {s} 0 R>>>>"))}]>>>>";
+        }),
+        ["functions of functions"] = () => With(b =>
+        {
+            var functions = Enumerable.Range(0, 30).Select(_ => b.Add("")).ToArray();
+            for (var i = 0; i < functions.Length; i++)
+            {
+                var next = $"{functions[Math.Min(i + 1, functions.Length - 1)]} 0 R ";
+                b.Set(functions[i], i + 1 < functions.Length ? $"<</FunctionType 3/Domain[0 1]/Functions[{next}{next}]/Bounds[0.5]/Encode[0 1 0 1]>>" : "<</FunctionType 2/Domain[0 1]/N 1/C0[0]/C1[1]>>");
+            }
+            b.PageResources = $"/ColorSpace<</C[/Separation/X/DeviceGray {functions[0]} 0 R]>>";
+            b.Page("/C cs " + Repeat(Many, i => $"0.{i % 1000:000} sc ") + At(72, 700, "end"));
+        }),
+        ["ranges in ranges"] = () => With(b =>
+        {
+            var map = b.Flate("", Bytes("begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange " + Repeat(200, k => "100 beginbfrange " + Repeat(100, i => $"<{k * 100 + i:X4}> <{65535 - k * 100 - i:X4}> <0041> ") + "endbfrange ") + "endcmap"));
+            var font = b.Add($"<</Type/Font/Subtype/Type0/BaseFont/X/Encoding/Identity-H/ToUnicode {map} 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/X>>]>>");
+            b.PageResources = $"/Font<</F9 {font} 0 R>>";
+            b.Page("BT /F9 1 Tf 72 700 Td <" + Repeat(60_000, i => $"{i:X4}") + "> Tj ET");
+        }),
+        ["one row of a hundred thousand pieces"] = () => OnePage("BT /F1 1.2 Tf " + Repeat(100_000, i => $"1 0 0 1 {i * 7919L % 100_000 * 0.0059:0.0000} 700 Tm (i) Tj ".Replace(',', '.')) + "ET"),
+        ["lanes on lanes"] = () => OnePage("BT /F1 2 Tf " + Repeat(120_000, i => $"1 0 0 1 {i % 100 * 5.9 + i / 1000 % 3:0.0} {i / 100 * 0.7:0.0} Tm (a) Tj ".Replace(',', '.')) + "ET"),
+        ["one word of a million letters over many lines"] = () => OnePage("BT /F1 3 Tf " + Repeat(8_000, i => $"1 0 0 1 10 {840 - i * 0.1:0.0} Tm ({new string('x', 120)}-) Tj ".Replace(',', '.')) + "ET"),
+        ["headings of every size"] = () => With(b =>
+        {
+            for (var p = 0; p < 50; p++) b.Page(Lines(72, 100, 1, "A line of ordinary text that is set in the size of the text.", "And one more of them.") + Repeat(200, i => At(20 + i % 4 * 140, 830 - i / 4 * 14, $"Heading {i}", 6 + (p * 200 + i) % 3000 / 500.0, "F2")));
+        }),
+        ["pictures among paragraphs"] = () => With(b =>
+        {
+            b.PageResources = $"/XObject<</Im {b.Flate("/Type/XObject/Subtype/Image/Width 40/Height 40/BitsPerComponent 8/ColorSpace/DeviceGray", new byte[1600])} 0 R>>";
+            b.Page(Repeat(5_000, i => $"q 12 0 0 12 {i % 45 * 13} {i / 45 * 7} cm /Im Do Q ") + "BT /F1 1 Tf " + Repeat(30_000, i => $"1 0 0 1 {i % 7 * 80 + 10} {840 - i / 7 * 0.19:0.00} Tm (Words.) Tj ".Replace(',', '.')) + "ET");
+        }),
+        ["a paragraph over two thousand pages"] = () => ManyPages(2_000, p => Lines(72, 770, 12, [.. Enumerable.Range(0, 58).Select(i => $"and {string.Join(' ', Enumerable.Range(0, 12).Select(k => Convert.ToString(97_561L * (p * 58 + i) * (k + 3) % 99_991, 8).Replace('0', 'a').Replace('1', 'b').Replace('2', 'c').Replace('3', 'd').Replace('4', 'e').Replace('5', 'f').Replace('6', 'g').Replace('7', 'h')))}")])),
+        ["a table over two thousand pages"] = () => ManyPages(2_000, p => Repeat(41, i => $"72 {770 - i * 18} m 500 {770 - i * 18} l S ") + Repeat(4, i => $"{72 + i * 142.6:0.0} 50 m {72 + i * 142.6:0.0} 770 l S ".Replace(',', '.')) + Repeat(40, i => At(80, 757 - i * 18, $"cell {p}") + At(222, 757 - i * 18, $"{i}") + At(365, 757 - i * 18, "x"))),
     };
 
     public static TheoryData<string> Names => [.. Files.Keys];

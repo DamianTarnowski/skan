@@ -41,7 +41,7 @@
 | `blocks` | array | The text in reading order, see below. |
 | `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`; `words`: each `[text, left, top, right, bottom]`. |
 | `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
-| `hidden` | array | Text people would not see: `text`, `reason` (`invisible`, `sameColour`, `tooSmall`, `outsidePage`, `marked`), `page`, `bounds`. |
+| `hidden` | array | Text people would not see: `text`, `reason` (`invisible`, `sameColour`, `tooSmall`, `outsidePage`, `marked`, `covered`, `clipped`, `notDrawn`), `page`, `bounds`. |
 | `warnings` | array | `kind` (`needsOcr`, `unreadableText`, `damaged`, `leftOut`, `hiddenText`), `message`, `page`. |
 
 ## Blocks

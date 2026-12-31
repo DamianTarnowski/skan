@@ -77,16 +77,17 @@ public sealed record ReadLimits
     public int MaxPages { get; init; } = 5_000;
 
     /// <summary>Most bytes that everything packed in the file may take when unpacked. This is what stops a "bomb": a small file
-    /// that unpacks to gigabytes. They are never in memory together; one part alone may take a quarter of it.</summary>
+    /// that unpacks to gigabytes. They are never in memory together; one part alone may take a quarter of it.
+    /// The objects a file is made of, which are kept while it is read, may take as much again.</summary>
     public long MaxUnpackedBytes { get; init; } = 512L * 1024 * 1024;
 
     /// <summary>Most characters of the text.</summary>
     public int MaxCharacters { get; init; } = 20_000_000;
 
     /// <summary>
-    /// Most steps of work, such as an operator on a page, a glyph or a cell. An ordinary page takes a few thousand. Counted and not timed, so the same file always ends the same way.
+    /// Most steps of work, such as an operator on a page, a glyph or a cell. A full page takes about 40,000. Counted and not timed, so the same file always ends the same way.
     /// </summary>
-    public long MaxWork { get; init; } = 100_000_000;
+    public long MaxWork { get; init; } = 250_000_000;
 
     /// <summary>Accepted formats.</summary>
     public IReadOnlySet<DocumentFormat> Formats { get; init; } = All;

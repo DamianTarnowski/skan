@@ -28,7 +28,7 @@ if (mode == "lines")
     // The lines of one page as the layout sees them, before columns are looked for.
     var context = new ReadContext(new(), new(), default);
     var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(input), context);
-    var drawing = new Skan.Pdf.PageReader(file, context).Read(file.Pages()[int.Parse(Value("--page", "1"), CultureInfo.InvariantCulture) - 1]);
+    var drawing = new Skan.Pdf.PageReader(file, context).Read(file.Pages()[int.Parse(Value("--page", "1"), CultureInfo.InvariantCulture) - 1], 1);
     var frame = Skan.Pdf.Layout.Frame.Of(drawing);
     foreach (var line in Skan.Pdf.Layout.LineBuilder.Lines(Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, _ => true), context).OrderBy(l => l.Base))
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));

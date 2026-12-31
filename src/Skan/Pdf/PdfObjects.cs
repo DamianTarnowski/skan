@@ -81,12 +81,13 @@ internal static class PdfText
     /// <summary>Takes out the mark of a language, which stands between two escape characters.</summary>
     private static string WithoutLanguage(string text)
     {
-        while (text.IndexOf('\u001B') is >= 0 and var from)
+        if (!text.Contains('\u001B')) return text;
+        var kept = new StringBuilder(text.Length);
+        for (var at = 0; at < text.Length; at++)
         {
-            var to = text.IndexOf('\u001B', from + 1);
-            if (to < 0 || to - from > 8) return text.Replace("\u001B", "");
-            text = text.Remove(from, to - from + 1);
+            if (text[at] != '\u001B') kept.Append(text[at]);
+            else if (text.AsSpan(at + 1, Math.Min(8, text.Length - at - 1)).IndexOf('\u001B') is >= 0 and var length) at += length + 1;
         }
-        return text;
+        return kept.ToString();
     }
 }

@@ -12,6 +12,8 @@
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/DamianTarnowski/skan</PackageProjectUrl>
     <PackageTags>pdf;docx;xlsx;pptx;eml;msg;text-extraction;markdown;rag;ai;mcp;nativeaot</PackageTags>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/DamianTarnowski/skan</RepositoryUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <!-- Release binaries hold no folder names of the machine that built them. The mapping comes from Git, so a copy without .git is built without it. -->

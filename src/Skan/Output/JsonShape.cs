@@ -35,7 +35,7 @@ internal static class JsonShape
 
     public static readonly (HiddenReason Value, string Name)[] Reasons =
     [
-        (HiddenReason.Invisible, "invisible"), (HiddenReason.SameColour, "sameColour"), (HiddenReason.TooSmall, "tooSmall"), (HiddenReason.OutsidePage, "outsidePage"), (HiddenReason.Marked, "marked"),
+        (HiddenReason.Invisible, "invisible"), (HiddenReason.SameColour, "sameColour"), (HiddenReason.TooSmall, "tooSmall"), (HiddenReason.OutsidePage, "outsidePage"), (HiddenReason.Marked, "marked"), (HiddenReason.Covered, "covered"), (HiddenReason.Clipped, "clipped"), (HiddenReason.NotDrawn, "notDrawn"),
     ];
 
     public static readonly (WarningKind Value, string Name)[] Warnings =
