@@ -11,6 +11,15 @@ public sealed record Chunk(int Index, string Text)
     public IReadOnlyList<string> Headings { get; init; } = [];
 
     /// <summary>
+    /// How the provision is cited that its new text starts with, such as "art. 39 ust. 6", also when "Art. 39" itself stands in a chunk before; null when there are no provisions in it. It is the largest
+    /// one that lies in the chunk whole, or the smallest one that the chunk starts in the middle of. See <see cref="Document.Provisions"/>.
+    /// </summary>
+    public string? Address { get; init; }
+
+    /// <summary>The same for the end of its text. Equal to <see cref="Address"/> when the chunk is one provision or a part of one.</summary>
+    public string? LastAddress { get; init; }
+
+    /// <summary>
     /// What its new text belongs to. In a mail this tells what the sender wrote (<see cref="BlockRole.Body"/>) from what is <see cref="BlockRole.Quoted"/> or <see cref="BlockRole.Forwarded"/> and from
     /// the <see cref="BlockRole.Signature"/>: these never share a chunk. Other parts, such as footnotes, may stand in one chunk with the text, and then it is <see cref="BlockRole.Body"/>.
     /// </summary>
@@ -23,7 +32,7 @@ public sealed record Chunk(int Index, string Text)
     public int Tokens { get; init; }
 
     /// <summary>
-    /// How many characters at the start of <see cref="Text"/> are repeated from elsewhere: the headings above and the <see cref="ChunkOptions.Overlap"/>. What follows is new,
+    /// How many characters at the start of <see cref="Text"/> are repeated from elsewhere: the address, the headings above and the <see cref="ChunkOptions.Overlap"/>. What follows is new,
     /// except for the header of a table that goes on.
     /// </summary>
     public int Repeated { get; init; }
@@ -73,7 +82,19 @@ public sealed record ChunkOptions
     public bool IncludeHeadings { get; init; } = true;
 
     /// <summary>
-    /// Counts the tokens of a text; give the tokenizer of your model here. It is called about once for each block and twice for each chunk, always for short texts except in a very long block.
+    /// Whether to cut a law or a contract between its provisions: an article or a section that fits in a chunk is not torn, and of a longer one no paragraph or point that fits. Such a chunk may
+    /// stay shorter than <see cref="MinTokens"/>. Makes no difference in a document without <see cref="Document.Provisions"/>.
+    /// </summary>
+    public bool KeepProvisions { get; init; } = true;
+
+    /// <summary>
+    /// Whether <see cref="Chunk.Text"/> starts with a line that says which provisions follow: "art. 39 ust. 6 – art. 40". A model that has to say where it knows something from
+    /// cannot tell it otherwise from a chunk that starts in the middle of an article.
+    /// </summary>
+    public bool IncludeAddress { get; init; }
+
+    /// <summary>
+    /// Counts the tokens of a text; give the tokenizer of your model here. It is called about once for each block (twice in a law or a contract) and twice for each chunk, always for short texts except in a very long block.
     /// The default is <see cref="EstimateTokens"/>.
     /// </summary>
     public Func<string, int> CountTokens { get; init; } = EstimateTokens;

@@ -61,6 +61,14 @@ public sealed partial record Document
     }
 
     /// <summary>
+    /// The units by which a law or a contract is cited, as a tree: articles, sections, paragraphs, points and letters, in chapters and annexes, each with its address such as
+    /// "art. 7 ust. 2 pkt 3" or "Section 4.2(b)", its place, and its text. It is told from the numbers the text starts with, in every format, and knows Polish, English and German acts and contracts.
+    /// Empty when the document is not built that way: a list or the numbered headings of a paper are no provisions.
+    /// <para>The first call goes through the document; the tree is then kept together with it.</para>
+    /// </summary>
+    public ProvisionTree Provisions() => ProvisionTree.Of(this);
+
+    /// <summary>
     /// Cuts the document into parts for search and for a model that cannot take all of it (RAG). The cuts follow the structure: a heading stays with the text under it, a table is cut
     /// between rows with its header repeated, a list is not torn without need, a long paragraph is cut between sentences and a long sentence between words.
     /// What the sender of a mail wrote, what is quoted or forwarded in it and the signature never share a chunk; <see cref="Chunk.Role"/> tells them apart.
