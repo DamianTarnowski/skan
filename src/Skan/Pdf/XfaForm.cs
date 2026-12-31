@@ -91,7 +91,11 @@ internal static class XfaForm
                 switch (reader.NodeType)
                 {
                     case XmlNodeType.Element:
-                        if (names.Count > 200) return;
+                        if (names.Count > 200)
+                        {
+                            context.Warn(WarningKind.LeftOut, "Parts of the form that lie too deep in other parts were left out.");
+                            return;
+                        }
                         var isField = reader.LocalName == "field";
                         if (isField) fields.Push(reader.GetAttribute("name"));
                         var isShown = reader.GetAttribute("presence") is null or "visible";

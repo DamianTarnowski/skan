@@ -8,8 +8,9 @@ namespace Skan.Output;
 internal static class Inline
 {
     private const string Raised = "⁰¹²³⁴⁵⁶⁷⁸⁹", Lowered = "₀₁₂₃₄₅₆₇₈₉";
+    private const string RaisedLetters = "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖqʳˢᵗᵘᵛʷˣʸᶻ"; // there is no raised q
 
-    /// <summary>The text as it stands, with digits that are raised or lowered written as such.</summary>
+    /// <summary>The text as it stands, with digits that are raised or lowered written as such, and so are the letters after them: art. 479³⁰ᵃ is not art. 47930a.</summary>
     public static void Plain(StringBuilder to, string text, IReadOnlyList<TextSpan> spans)
     {
         var at = 0;
@@ -18,7 +19,11 @@ internal static class Inline
             if (!Fits(span, at, text)) continue;
             to.Append(text, at, span.Start - at);
             var part = text.AsSpan(span.Start, span.Length);
-            if (!Digits(to, part, span.Style)) to.Append(part);
+            if (!Digits(to, part, span.Style))
+            {
+                if (span.Style.HasFlag(TextStyle.Superscript) && char.IsAsciiDigit(part[0])) foreach (var c in part) to.Append(char.IsAsciiDigit(c) ? Raised[c - '0'] : char.IsAsciiLetterLower(c) ? RaisedLetters[c - 'a'] : c);
+                else to.Append(part);
+            }
             at = span.Start + span.Length;
         }
         to.Append(text, at, text.Length - at);

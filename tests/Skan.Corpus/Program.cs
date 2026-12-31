@@ -30,7 +30,7 @@ if (mode == "lines")
     var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(input), context);
     var drawing = new Skan.Pdf.PageReader(file, context).Read(file.Pages()[int.Parse(Value("--page", "1"), CultureInfo.InvariantCulture) - 1], 1);
     var frame = Skan.Pdf.Layout.Frame.Of(drawing);
-    foreach (var line in Skan.Pdf.Layout.LineBuilder.Lines(Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, _ => true), context).OrderBy(l => l.Base))
+    foreach (var line in Skan.Pdf.Layout.LineBuilder.Lines(Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, (in _) => true), context).OrderBy(l => l.Base))
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));
     return;
 }
@@ -62,7 +62,7 @@ if (mode == "tagged")
                 var drawing = reader.Read(pages[i], i + 1);
                 Skan.Pdf.Layout.HiddenGlyphs.Mark(drawing, context);
                 var frame = Skan.Pdf.Layout.Frame.Of(drawing);
-                List<Skan.Pdf.Layout.LayoutWord> Words() => Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, g => g.Hidden is null);
+                List<Skan.Pdf.Layout.LayoutWord> Words() => Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, (in g) => g.Hidden is null);
                 var marks = drawing.Marks.ConvertAll(m => m.Number >= 0 ? tags.Find(pages[i].Object, m.Number) : null);
                 var here = Words().Where(w => w.Mark >= 0).Select(w => marks[w.Mark]?.Cell?.Table).OfType<Skan.Pdf.TagTable>().Distinct().Count();
                 if (here == 0) continue;

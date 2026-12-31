@@ -61,13 +61,16 @@ internal static class WordBuilder
             ref readonly var g = ref glyphs[indexes[i]];
             double from = g.X0 * cos + g.Y0 * sin, to = g.X1 * cos + g.Y1 * sin;
             run[i] = new(indexes[i], Math.Min(from, to), Math.Max(from, to), g.Y0 * cos - g.X0 * sin);
+            // A space that is set small and raised by mistake still parts the words of the line in which it was typed.
+            if (i > 0 && IsSpace(g.Text) && run[i - 1] is var typed && typed.Base != run[i].Base && Math.Abs(run[i].Left - typed.Right) < 0.3 * g.Size && glyphs[typed.Index].Size is var size && Math.Abs(run[i].Base - typed.Base) < 0.6 * size)
+                run[i] = run[i] with { Base = typed.Base };
         }
         Sort(run, ByLine);
         for (var i = 0; i < run.Length;)
         {
             var end = i;
-            var size = glyphs[run[i].Index].Size;
-            while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(size, glyphs[run[end].Index].Size))) end++;
+            var height = glyphs[run[i].Index].Size;
+            while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(height, glyphs[run[end].Index].Size))) end++;
             Sort(run.AsSpan(i, end - i), AlongLine);
             Split(glyphs, run.AsSpan(i, end - i), angle, words);
             i = end;

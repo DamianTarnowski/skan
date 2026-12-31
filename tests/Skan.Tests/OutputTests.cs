@@ -13,6 +13,16 @@ public class OutputTests
     }
 
     [Fact]
+    public void Letters_after_a_raised_digit_are_raised_in_plain_text()
+    {
+        var text = new Paragraph("art. 47930a and the 1st") { Spans = [new(8, 3, TextStyle.Superscript), new(21, 2, TextStyle.Superscript)] };
+        var document = new Document { Format = DocumentFormat.Text, Blocks = [text] };
+        Assert.Equal("art. 479³⁰ᵃ and the 1st\n", document.ToText());
+        Assert.Equal("art. 479<sup>30a</sup> and the 1<sup>st</sup>\n", document.ToMarkdown());
+        Assert.Equal(QuoteMatchKind.Exact, document.Locate("art. 479³⁰ᵃ and")[0].Kind);
+    }
+
+    [Fact]
     public void Text_cannot_become_a_tag_a_heading_or_a_column()
     {
         Assert.Equal("\\# not a heading\n", Markdown(new Paragraph("# not a heading")));

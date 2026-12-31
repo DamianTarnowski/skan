@@ -540,6 +540,33 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void An_article_starts_a_paragraph_after_a_remark_and_a_title_but_not_inside_a_sentence()
+    {
+        var document = Strict.Read(OnePage(Lines(72, 740, 12,
+            "Art. 1. The office keeps the list of all carers of the town, and it does so under the rules that art. 12",
+            "§ 3. names, for as long as the carers work there and for the ten years that come after the last of them.",
+            "Art. 2. (repealed)", "Art. 126[2]. (repealed)", "Art. 30011. The number was put in later.",
+            "The help of a lawyer", "Art. 4. The court gives a lawyer to those who cannot pay for one, when they ask for it.")));
+        Assert.Equal(["Art. 1. T", "Art. 2. (", "Art. 126[", "Art. 3001", "The help ", "Art. 4. T"], document.Blocks.OfType<TextBlock>().Select(p => p.Text[..9]));
+    }
+
+    [Theory, InlineData(103), InlineData(104)]
+    public void The_number_of_a_note_may_stand_high_and_apart(int height)
+    {
+        var document = Strict.Read(OnePage(Lines(51, 700, 12, Prose) + At(51, height, "8)", 6) + At(65, 100, "Added by art. 1 of the act.", 9) + At(51, height - 11, "10)", 6) + At(65, 89, "As worded by art. 2 of the act.", 9)));
+        Assert.Equal(["8) Added by art. 1 of the act.", "10) As worded by art. 2 of the act."], document.Blocks.Where(b => b.Role == BlockRole.Footnote).Select(b => ((TextBlock)b).Text));
+    }
+
+    [Fact]
+    public void A_space_set_small_and_raised_parts_words()
+    {
+        // As Word writes it when the raised number of an article was typed with the space behind it. The gap alone is too narrow for a file that draws its spaces.
+        double at = 72 + Width("the court of the town and the", 10), next = at + 1.8;
+        var document = Strict.Read(OnePage(At(72, 700, "the court of the town and the") + At(at, 703.5, " ", 6.5) + At(next, 700, "mayor may ask for it")));
+        Assert.Contains("and the mayor may", document.ToText());
+    }
+
+    [Fact]
     public void The_number_of_a_note_and_its_lines_stay_together()
     {
         var note = At(51, 103, "1)", 6) + At(65, 100, "The minister leads the branch of finance under the rules of the prime minister of the day, and the", 9) + At(65, 89, "journal has more about it.", 9);

@@ -35,7 +35,7 @@ internal static class LineBuilder
             {
                 // The line may be the one below (a raised word comes before it) or the one above.
                 var word = row[k];
-                var home = i + 1 < rows.Count && Touches(rows[i + 1], word) ? rows[i + 1] : i > 0 && Touches(rows[i - 1], word) ? rows[i - 1] : null;
+                var home = i + 1 < rows.Count && (Touches(rows[i + 1], word) || row.Count == 1 && Leads(rows[i + 1], word)) ? rows[i + 1] : i > 0 && Touches(rows[i - 1], word) ? rows[i - 1] : null;
                 if (home is null) continue;
                 home.Add(word);
                 row.RemoveAt(k);
@@ -44,6 +44,15 @@ internal static class LineBuilder
         rows.RemoveAll(r => r.Count == 0);
         foreach (var row in rows) row.Sort((a, b) => a.Left.CompareTo(b.Left));
         return rows;
+
+        // The number of a note, small and raised, with some white before the text of the note.
+        static bool Leads(List<LayoutWord> row, LayoutWord small)
+        {
+            if (small.Text.Length > 4 || small.Text.AsSpan().ContainsAnyExcept("0123456789)*")) return false;
+            var first = row[0];
+            foreach (var word in row) if (word.Left < first.Left) first = word;
+            return small.Size < 0.85 * first.Size && small.Base > first.Base - 0.75 * first.Size && small.Base < first.Base && first.Left - small.Right is > 0 and var gap && gap < 2 * first.Size;
+        }
 
         bool Touches(List<LayoutWord> row, LayoutWord small)
         {

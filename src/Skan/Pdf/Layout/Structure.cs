@@ -267,13 +267,21 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         if (gap > Math.Max(step, isLarge ? 1.1 * line.Size : 0) * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
-        if (Lists.Mark(line.Text, out _) > 0 || ".;:\u201D\"".Contains(p.Text[^1]) && Lists.IsArticle(line.Text)) return true;
         var isShort = p.Right < right - 3 * _body;
+        if (Lists.Mark(line.Text, out _) > 0 || Lists.IsArticle(line.Text) && (isShort || Ends(p) || line.Words[0].IsBold && !p.Words[^1].IsBold)) return true;
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.
         if (part.Count > 1 && line.Left > first + 0.8 * _body && line.Left < p.Left + 4 * _body && p.Left < line.Left - 0.8 * _body && Lists.Mark(part[0].Text, out _) == 0) return true;
         return p.Right < right - (right - first) * 0.25 && ".:!?".Contains(p.Text[^1]);
+    }
+
+    /// <summary>Whether a sentence or a remark such as "(repealed)" ends with a line. The number of a note may stand behind it.</summary>
+    private static bool Ends(LayoutLine line)
+    {
+        var last = line.Words.Count - 1;
+        while (last > 0 && line.Words[last].Script == TextStyle.Superscript) last--;
+        return ".;:\u201D\")]".Contains(line.Words[last].Text[^1]);
     }
 
     // ---- headings ----

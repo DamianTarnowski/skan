@@ -61,7 +61,7 @@ internal sealed class McpServer(Tools tools, Folders folders, Action<string> log
             tasks[task] = 0;
             _ = task.ContinueWith(t => { tasks.TryRemove(t, out _); _waiting.Release(); }, TaskScheduler.Default);
         }
-        await Task.WhenAny(Task.WhenAll(tasks.Keys), Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+        await Task.WhenAny(Task.WhenAll(tasks.Keys), Task.Delay(TimeSpan.FromSeconds(60))).ConfigureAwait(false);
         foreach (var left in _running.Values) left.Cancel();
     }
 

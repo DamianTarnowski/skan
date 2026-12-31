@@ -29,15 +29,15 @@ internal static class Lists
         return text[at + 1] == ' ' ? at + 1 : 0;
     }
 
-    /// <summary>"Art. 12. ", "§ 3a. ": an article of an act or a contract starts here.</summary>
+    /// <summary>"Art. 12. ", "§ 3a. ", "Art. 126[2]. ": an article of an act or a contract starts here. A number put in later may be raised and have many digits: 300¹¹.</summary>
     public static bool IsArticle(string text)
     {
         var at = text.StartsWith("Art. ", StringComparison.Ordinal) ? 5 : text.StartsWith("§ ", StringComparison.Ordinal) ? 2 : 0;
         if (at == 0) return false;
         var from = at;
-        while (at < text.Length && at - from < 4 && char.IsAsciiDigit(text[at])) at++;
+        while (at < text.Length && at - from < 8 && char.IsAsciiDigit(text[at])) at++;
         if (at == from) return false;
-        while (at < text.Length && at - from < 7 && char.IsAsciiLetterLower(text[at])) at++;
+        while (at < text.Length && at - from < 14 && (char.IsAsciiLetterLower(text[at]) || char.IsAsciiDigit(text[at]) || text[at] is '[' or ']')) at++;
         return at + 1 < text.Length && text[at] == '.' && text[at + 1] == ' ';
     }
 
