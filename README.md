@@ -1,1 +1,60 @@
 # Skan
+
+[![NuGet](https://img.shields.io/nuget/vpre/Skan)](https://www.nuget.org/packages/Skan) [![Downloads](https://img.shields.io/nuget/dt/Skan)](https://www.nuget.org/packages/Skan) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/skan/blob/main/LICENSE)
+
+Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
+
+```
+dotnet add package Skan --prerelease
+```
+
+```csharp
+using Skan;
+
+switch (await Document.ReadFileAsync("contract.pdf"))
+{
+    case ReadResult.Done { Document: var contract }:
+        Console.WriteLine(contract.ToMarkdown());                             // headings, lists, tables, notes
+
+        foreach (var table in contract.Blocks.OfType<Table>())                // tables cell by cell
+            Console.WriteLine($"page {table.Page}: {table.RowCount} rows, first {table[0, 0]?.Text}");
+
+        foreach (var chunk in contract.Chunks(new() { MaxTokens = 512 }))     // pieces for a search index
+            Console.WriteLine($"{string.Join(" > ", chunk.Headings)}, page {chunk.Page}: {chunk.Tokens} tokens");
+
+        foreach (var match in contract.Locate("within fourteen days"))        // does it really say so, and where
+            Console.WriteLine($"page {match.Page}, {match.Areas[0].Bounds}");
+        break;
+
+    case ReadResult.Rejected { Reason: var reason, Message: var message }:    // Password: The PDF is encrypted...
+        Console.WriteLine($"{reason}: {message}");
+        break;
+}
+```
+
+- **A bad file is an answer, not an exception.** Damaged, encrypted, a bomb of four gigabytes, a table inside a table a hundred thousand times over: you get a document with warnings or a refusal that says why, within limits of memory and work that you set.
+- **Everything has its place.** Paragraphs, tables and words know their page and rectangle, so an answer of a model can be checked against the document and shown on it.
+- **What people do not see stays apart.** White on white, letters of one point, text outside the page: it goes to `Document.Hidden` and not into the prompt.
+- **Nothing underneath.** Plain C#: no packages, no native libraries, no `unsafe`, no models to download. It works with trimming and NativeAOT, and the same file gives the same answer on every machine.
+
+## What it reads
+
+| | |
+|---|---|
+| PDF | the order of reading in columns, headings, lists, tables with and without lines, notes, page headers and footers, links, filled forms (also XFA), pictures, attached files such as the XML of an electronic invoice, bookmarks, tags; encrypted files with their password |
+| Word (`.docx`, `.doc`), OpenDocument (`.odt`) | headings, numbering as Word shows it, tables with merged cells, notes, comments, text boxes, equations; changes as they would be accepted |
+| Excel (`.xlsx`) | cells as Excel shows them, with number, formula and address; several tables in one sheet |
+| PowerPoint (`.pptx`) | slides in order of reading, tables, charts as tables, speaker notes |
+| Mail (`.eml`, `.msg`) | who, when, the text, attachments, mails inside mails, `winmail.dat` |
+| HTML, CSV, Markdown, text | structure where there is one; the character set is recognised |
+
+It does not recognise letters in pictures. A page that is only a scan says so (`page.NeedsOcr`) and gives its picture, and `PdfPages.Take` puts chosen pages into a small PDF of their own for a model that can see. The old `.xls` and `.ppt`, `.xlsb` and `.rtf` are turned away with a sentence that says what to do.
+
+## For AI
+
+- `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
+- `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so what is not found was made up.
+- `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
+- **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.
+- **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
+- [skills/skan](https://github.com/DamianTarnowski/skan/blob/main/skills/skan/SKILL.md) teaches a coding agent how to use the library.
