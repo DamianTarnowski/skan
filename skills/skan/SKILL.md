@@ -1,6 +1,6 @@
 ---
 name: skan
-description: Read PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV and mail files in .NET with the Skan library, or from the command line with the skan tool. Use when code has to get text, tables or structure out of documents, prepare them for a language model or a search index, check that a quotation really stands in a document and where, or detect text hidden from people.
+description: Read PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail files in .NET with the Skan library, or from the command line with the skan tool. Use when code has to get text, tables or structure out of documents, prepare them for a language model or a search index, check that a quotation really stands in a document and where, or detect text hidden from people.
 license: Apache-2.0
 ---
 

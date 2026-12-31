@@ -1,0 +1,145 @@
+using System.Text;
+using System.Xml;
+using Skan.Reading;
+
+namespace Skan.Web;
+
+/// <summary>An element of an XML file with what is in it, or, without a name, a piece of text between elements. Light, because a ledger has millions of them.</summary>
+internal sealed class XmlNode(string name, XmlNode? parent)
+{
+    private XmlNode? _last;
+
+    /// <summary>Its name without the prefix.</summary>
+    public string Name { get; } = name;
+    public XmlNode? Parent { get; } = parent;
+    public XmlNode? First { get; private set; }
+    public XmlNode? Next { get; private set; }
+    public XmlNode? Previous { get; private set; }
+
+    /// <summary>The text of an element that holds nothing else.</summary>
+    public string Text { get; set; } = "";
+
+    /// <summary>Whether words stand between its elements, as in a paragraph with a word in bold.</summary>
+    public bool IsMixed { get; private set; }
+
+    /// <summary>Whether there is a space or a line end between it and what comes next.</summary>
+    public bool HasSpace { get; private set; }
+
+    public (string Name, string Value)[] Attributes { get; init; } = [];
+
+    public bool IsLeaf => First is null;
+
+    public void Add(XmlNode child)
+    {
+        if (_last is null) First = child; else (_last.Next, child.Previous) = (child, _last);
+        _last = child;
+    }
+
+    /// <summary>Takes the text that was read since the last element in it began or ended.</summary>
+    public void Take(StringBuilder text, bool isEnd)
+    {
+        if (text.Length == 0) return;
+        if (isEnd && _last is null) Text = text.ToString();
+        else if (!Blank(text))
+        {
+            IsMixed = true;
+            Add(new("", this) { Text = text.ToString() });
+        }
+        else _last?.HasSpace = true;
+        text.Clear();
+    }
+
+    private static bool Blank(StringBuilder text)
+    {
+        foreach (var piece in text.GetChunks()) if (!piece.Span.IsWhiteSpace()) return false;
+        return true;
+    }
+}
+
+/// <summary>Reads an XML file into <see cref="XmlNode"/>s. Nothing is fetched from outside, and entities that a file defines itself are not filled in.</summary>
+internal static class XmlTree
+{
+    /// <summary>How deep elements may lie: what writes the tree calls itself for every level.</summary>
+    private const int MostDepth = 200;
+
+    private const string Signatures = "http://www.w3.org/2000/09/xmldsig#", Schemas = "http://www.w3.org/2001/XMLSchema-instance";
+
+    /// <summary>The outermost element, or null when there is none.</summary>
+    public static XmlNode? Read(ReadOnlyMemory<byte> data, ReadContext context)
+    {
+        XmlNode? root = null, open = null;
+        var text = new StringBuilder(); // of the open element, since the last one in it began or ended
+        try
+        {
+            using var xml = XmlSource.Open(new Pdf.ReadOnlyMemoryStream(data), context, DtdProcessing.Ignore, true, out var source);
+            var skipped = int.MaxValue; // the depth of an element that is gone over
+            while (true)
+            {
+                context.Work();
+                source.Step();
+                if (!xml.Read()) break;
+                if (xml.Depth > skipped) continue;
+                var isOver = xml.Depth == skipped && xml.NodeType == XmlNodeType.EndElement;
+                skipped = int.MaxValue;
+                if (isOver) continue;
+                switch (xml.NodeType)
+                {
+                    case XmlNodeType.Element:
+                        open?.Take(text, false);
+                        if (Leaves(xml, context))
+                        {
+                            if (!xml.IsEmptyElement) skipped = xml.Depth;
+                            break;
+                        }
+                        context.Held(96);
+                        var isEmpty = xml.IsEmptyElement;
+                        var node = new XmlNode(xml.LocalName, open) { Attributes = Attributes(xml, context) };
+                        open?.Add(node);
+                        root ??= node;
+                        if (!isEmpty) open = node;
+                        break;
+                    case XmlNodeType.EndElement when open is not null:
+                        open.Take(text, true);
+                        open = open.Parent;
+                        break;
+                    case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace when open is not null:
+                        var value = xml.Value;
+                        context.Held(value.Length * 2L);
+                        text.Append(value);
+                        break;
+                }
+            }
+        }
+        catch (Exception e) when (e is XmlException or InvalidDataException)
+        {
+            context.Warn(WarningKind.Damaged, "The file is not valid XML; what comes after the damaged place is missing.");
+        }
+        for (; open is not null; open = open.Parent) open.Take(text, true);
+        return root;
+    }
+
+    /// <summary>Whether the element is one that is left out, with a warning.</summary>
+    private static bool Leaves(XmlReader xml, ReadContext context)
+    {
+        if (xml.Depth >= MostDepth) context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
+        else if (xml.LocalName == "Signature" && xml.NamespaceURI == Signatures) context.Warn(WarningKind.LeftOut, "The file has an electronic signature. It is not shown, and it was not checked.");
+        else return false;
+        return true;
+    }
+
+    private static (string, string)[] Attributes(XmlReader xml, ReadContext context)
+    {
+        if (!xml.HasAttributes) return [];
+        var all = new List<(string, string)>();
+        for (var more = xml.MoveToFirstAttribute(); more; more = xml.MoveToNextAttribute())
+        {
+            context.Work();
+            // Where the schema lies and which prefixes are used says nothing about what the file is about.
+            if (xml.Prefix == "xmlns" || xml.Name == "xmlns" || xml.NamespaceURI == Schemas || xml.Value.AsSpan().IsWhiteSpace()) continue;
+            context.Held(48 + xml.Value.Length * 2L);
+            all.Add((xml.LocalName, xml.Value));
+        }
+        xml.MoveToElement();
+        return [.. all];
+    }
+}

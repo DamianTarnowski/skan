@@ -81,6 +81,7 @@ internal static class Readers
         DocumentFormat.Csv => CsvReader.Read(Formats.WithoutEnd(data), context),
         DocumentFormat.Eml => EmlReader.Read(data, context),
         DocumentFormat.Msg => MsgReader.Read(data, context),
+        DocumentFormat.Xml => XmlFileReader.Read(data, context),
         _ => TextReader.Read(Formats.WithoutEnd(data), context),
     };
 }
