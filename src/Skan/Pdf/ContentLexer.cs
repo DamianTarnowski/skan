@@ -10,20 +10,26 @@ internal readonly record struct Operand(OperandKind Kind, double Number = 0, int
 
 /// <summary>
 /// Reads what a page draws: operands, then an operator. A page has tens of thousands of them, so unlike <see cref="PdfLexer"/> this makes no object for each: the operands of one
-/// operator are overwritten by those of the next.
+/// operator are overwritten by those of the next. The lexer itself is used again too, because a page may draw a small form a hundred thousand times.
 /// </summary>
-internal sealed class ContentLexer(ArraySegment<byte> content, ReadContext context)
+internal sealed class ContentLexer(ReadContext context)
 {
     private const int MostOperands = 1 << 16;
 
-    private readonly byte[] _data = content.Array ?? [];
-    private readonly int _end = content.Offset + content.Count;
+    private byte[] _data = [];
     private readonly List<byte> _text = [];
     private byte[] _bytes = new byte[256];
     private Operand[] _operands = new Operand[64];
-    private int _position = content.Offset, _used;
+    private int _position, _end, _used;
 
     public int Count { get; private set; }
+
+    /// <summary>Goes to the start of what a page or a form draws.</summary>
+    public void Start(ArraySegment<byte> content)
+    {
+        (_data, _position, _end) = (content.Array ?? [], content.Offset, content.Offset + content.Count);
+        (Count, _used) = (0, 0);
+    }
 
     public ReadOnlySpan<Operand> Operands => _operands.AsSpan(0, Count);
 
