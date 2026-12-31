@@ -14,6 +14,11 @@ internal sealed class PdfTags
 {
     private const int MostElements = 2_000_000, Deepest = 200;
     private static readonly Tag Other = new(TagKind.Other, 0, null);
+    private static readonly HashSet<string> Standard =
+    [
+        "P", "H", "H1", "H2", "H3", "H4", "H5", "H6", "L", "LI", "Lbl", "LBody", "Table", "TR", "TH", "TD", "THead", "TBody", "TFoot", "Span", "Quote", "Note", "Reference", "BibEntry", "Code", "Link", "Annot", "Figure", "Formula",
+        "Form", "Document", "Part", "Art", "Sect", "Div", "BlockQuote", "Caption", "TOC", "TOCI", "Index", "NonStruct", "Private",
+    ];
 
     private readonly Dictionary<(int Page, int Mark), Tag> _tags = [];
 
@@ -60,7 +65,8 @@ internal sealed class PdfTags
     private static Tag TagOf(PdfFile file, Dict element, Dict? roles, Tag above)
     {
         var name = file.NameOf(element["S"]) ?? "";
-        for (var i = 0; i < 8 && roles?[name] is { } other && file.NameOf(other) is { } next && next != name; i++) name = next;
+        // A name of the standard means what it means there, whatever the file maps it to.
+        for (var i = 0; i < 8 && !Standard.Contains(name) && roles?[name] is { } other && file.NameOf(other) is { } next && next != name; i++) name = next;
         switch (name)
         {
             case ['H', >= '1' and <= '9' and var digit]:

@@ -218,6 +218,69 @@ public class PdfReaderTests
         Assert.Equal([1, 2], document.Blocks.OfType<Heading>().Select(h => h.Level));
     }
 
+    private static byte[] Tagged(string roles, string name, params string[] texts) => With(b =>
+    {
+        var content = string.Concat(texts.Select((t, i) => $"/{name} <</MCID {i}>> BDC " + Lines(72, 780 - i * 60, 12, t.Split('|')) + "EMC "));
+        var page = b.Page(content);
+        var root = b.Add("");
+        b.Set(root, $"<</Type/StructTreeRoot/RoleMap<<{roles}>>/K[{string.Concat(texts.Select((_, i) => $"<</S/{name}/Pg {page} 0 R/K {i}>>"))}]>>");
+        b.Catalogue = $"/StructTreeRoot {root} 0 R/MarkInfo<</Marked true>>";
+    });
+
+    [Fact]
+    public void Tags_that_call_every_paragraph_a_heading_are_not_believed()
+    {
+        var prose = string.Join('|', Prose);
+        Assert.Empty(Strict.Read(Tagged("", "H4", prose, prose, prose, prose, prose, prose)).Blocks.OfType<Heading>());
+    }
+
+    [Fact]
+    public void A_standard_tag_means_what_it_means_whatever_the_file_maps_it_to() =>
+        Assert.Empty(Strict.Read(Tagged("/P/H1", "P", "The first text", "The second text")).Blocks.OfType<Heading>());
+
+    [Fact]
+    public void Text_in_a_size_of_its_own_is_no_heading_when_whole_paragraphs_are_set_in_it()
+    {
+        var small = string.Concat(Enumerable.Range(0, 30).Select(i => At(72, 400 - i * 9, "Small print of a form that goes on and on over the whole of the page and is most of what stands on it", 6)));
+        var document = Strict.Read(OnePage(At(72, 790, "On the return", 14, "F2") + Lines(72, 760, 12, Prose) + Lines(72, 700, 12, Prose) + Lines(72, 640, 12, Prose) + Lines(72, 580, 12, Prose) + At(72, 530, "The minister") + small));
+        Assert.Equal(["On the return"], document.Blocks.OfType<Heading>().Select(h => h.Text));
+    }
+
+    [Fact]
+    public void Chapters_have_one_level_and_their_titles_belong_to_them()
+    {
+        var document = Strict.Read(OnePage(At(250, 780, "Chapter 1") + At(240, 760, "General rules", 10, "F2") + Lines(72, 730, 12, Prose) + At(250, 640, "Chapter 2") + At(240, 620, "Loans", 10, "F2") + Lines(72, 590, 12, Prose) + At(250, 500, "Chapter 3 Last rules") + Lines(72, 470, 12, Prose)));
+        var headings = document.Blocks.OfType<Heading>().ToList();
+        Assert.Equal(["Chapter 1 General rules", "Chapter 2 Loans", "Chapter 3 Last rules"], headings.Select(h => h.Text));
+        Assert.Single(headings.Select(h => h.Level).Distinct());
+    }
+
+    [Fact]
+    public void Large_letters_under_the_text_of_every_page_do_not_cut_it_in_two()
+    {
+        var document = Strict.Read(With(b => { for (var i = 0; i < 4; i++) b.Page(At(20, 500, "www.example.org", 65) + Lines(72, 700, 12, Prose) + Lines(72, 540, 12, Prose)); }));
+        Assert.DoesNotContain("example", document.ToMarkdown());
+        Assert.Equal(4, document.Blocks.Count(b => b is Paragraph { Text: "www.example.org", Role: BlockRole.PageHeader or BlockRole.PageFooter }));
+    }
+
+    [Fact]
+    public void The_mark_says_how_deep_an_item_lies()
+    {
+        // In laws "a)" and a quoted "1)" are set in as the writer pleases.
+        var document = Strict.Read(OnePage(
+            At(72, 780, "1) in paragraph 5:") + At(90, 764, "a) in section 3 point 3 is left out,") + At(90, 748, "b) after section 3 there comes:") + At(100, 732, "1) the first point of the text that is put in;") + At(100, 716, "2) the second point of it,") +
+            At(90, 700, "c) section 4 is left out;") + At(72, 684, "2) in paragraph 6 the words are changed;") + At(72, 668, "3) in paragraph 7 as well.")));
+        Assert.Equal([("1)", 0), ("a)", 1), ("b)", 1), ("1)", 2), ("2)", 2), ("c)", 1), ("2)", 0), ("3)", 0)], document.Blocks.OfType<ListItem>().Select(i => (i.Marker!, i.Level)));
+    }
+
+    [Fact]
+    public void The_number_of_a_note_and_its_lines_stay_together()
+    {
+        var note = At(51, 103, "1)", 6) + At(65, 100, "The minister leads the branch of finance under the rules of the prime minister of the day, and the", 9) + At(65, 89, "journal has more about it.", 9);
+        var document = Strict.Read(OnePage(Lines(51, 700, 12, Prose) + note));
+        Assert.Equal("1) The minister leads the branch of finance under the rules of the prime minister of the day, and the journal has more about it.", Assert.Single(document.Blocks, b => b.Role == BlockRole.Footnote) is Paragraph p ? p.Text : null);
+    }
+
     // ---- hidden text ----
 
     [Theory]

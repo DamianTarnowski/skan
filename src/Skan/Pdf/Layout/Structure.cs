@@ -42,11 +42,13 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     private double _body = 10;
     private bool _bodyIsBold;
     private HashSet<string>? _words;
+    private readonly HashSet<int> _contents = []; // pages with a list of what is in the document
 
     public List<Block> Blocks(List<PageParts> pages)
     {
         Measure(pages);
         MarkRepeated(pages);
+        if (isTagged) DropBadTags(pages);
         var order = new List<object>(); // Draft, Block
         foreach (var page in pages)
         {
@@ -60,6 +62,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         }
         Headings(order.OfType<Draft>().ToList());
         Join(order);
+        Parts(order);
         return Finished(order);
     }
 
@@ -114,6 +117,78 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             var isRepeated = pages.Count >= 3 && count >= Math.Max(3, Math.Min(pages.Count / 4, 8)) && shape.Length > 0;
             var isNumber = IsPageNumber(line.Text) && (line.Bottom < page.Height * 0.09 || line.Top > page.Height * 0.9);
             if (isRepeated || isNumber || line.Size <= 1.15 * _body && IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
+        }
+        Watermarks(pages);
+    }
+
+    /// <summary>Huge or slanted letters at the same place of most pages lie under the text and would cut it in two.</summary>
+    private void Watermarks(List<PageParts> pages)
+    {
+        if (pages.Count < 3) return;
+        var seen = new Dictionary<(string, int, int), HashSet<int>>();
+        for (var turn = 0; turn < 2; turn++)
+            foreach (var page in pages)
+                foreach (var region in page.Regions)
+                    foreach (var line in region.Lines)
+                    {
+                        if (line.Size < 2.5 * _body && line.Angle is 0 or 90 or 270 || line.Text.Length > 100 || line.Role != BlockRole.Body) continue;
+                        context.Work(line.Text.Length / 8 + 1);
+                        var key = (line.Text, (int)Math.Round(line.Base / 6), (int)Math.Round(line.Left / 6));
+                        if (turn == 0)
+                        {
+                            if (!seen.TryGetValue(key, out var on)) seen[key] = on = [];
+                            on.Add(page.Number);
+                        }
+                        else if (seen[key].Count >= Math.Max(3, pages.Count / 2)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
+                    }
+    }
+
+    /// <summary>
+    /// Many files are tagged by a program that takes the look of a paragraph for its meaning, and call whole pages headings. A level in which many texts cannot be headings says nothing, and its
+    /// texts are judged by how they look.
+    /// </summary>
+    private void DropBadTags(List<PageParts> pages)
+    {
+        var levels = new (int All, int Bad, int Plain)[7];
+        long all = 0, tagged = 0;
+        void Count(int level, StringBuilder text, double size, bool isBold)
+        {
+            if (level < 0 || text.Length == 0) return;
+            levels[level].All++;
+            tagged += text.Length;
+            if (size <= 1.05 * _body && !isBold) levels[level].Plain++;
+            if (text.Length > 200 || text[^1] is ',' or ';' or ':' || text[^1] == '.' && text.Length > 60 && size < 1.3 * _body || char.IsLower(text[0]) && text.Length > 40) levels[level].Bad++;
+        }
+        foreach (var page in pages)
+            foreach (var region in page.Regions)
+            {
+                var (open, size, isBold) = (-1, 0.0, false);
+                var text = new StringBuilder();
+                foreach (var line in region.Lines)
+                {
+                    context.Work(line.Text.Length / 8 + 1);
+                    all += line.Text.Length;
+                    var level = TagOf(line, page) is { Kind: TagKind.Heading } tag ? tag.Level : -1;
+                    // The mark of a list or a wide gap would start another text, but here it is enough to know that much of it is no heading.
+                    if (level != open || Lists.Mark(line.Text, out _) > 0)
+                    {
+                        Count(open, text, size, isBold);
+                        text.Clear();
+                        open = level;
+                    }
+                    if (level >= 0) text.Append(text.Length > 0 ? " " : "").Append(line.Text);
+                    (size, isBold) = (line.Size, line.IsBold && !_bodyIsBold);
+                }
+                Count(open, text, size, isBold);
+            }
+        var isAllBad = tagged > 0.4 * all && all > 1_000;
+        // A few that cannot be headings are enough when most of the others look like the text around them.
+        bool IsBad((int All, int Bad, int Plain) level) => isAllBad || level.Bad * 4 > level.All || level.Bad >= 2 && level.Bad * 10 > level.All && level.Plain * 2 > level.All;
+        foreach (var page in pages)
+        {
+            context.Work(page.Tags.Count / 4 + 1);
+            for (var i = 0; i < page.Tags.Count; i++)
+                if (page.Tags[i] is { Kind: TagKind.Heading, Level: var level } && IsBad(levels[level])) page.Tags[i] = null;
         }
     }
 
@@ -197,13 +272,25 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
 
     private void Headings(List<Draft> drafts)
     {
+        foreach (var draft in drafts) if (draft.Text.Length < 24 && draft.Text.Trim(' ', ':', '.').ToLowerInvariant() is "contents" or "table of contents" or "spis treści" or "inhalt" or "inhaltsverzeichnis" or "table des matières" or "sommaire" or "índice" or "indice") _contents.Add(draft.Page);
         var styles = new Dictionary<(double Size, bool Bold), List<Draft>>();
-        for (var i = 0; i < drafts.Count; i++)
+        // The commonest size is not always that of the text: a form has more small print than text. Where most of what is set in a style are whole paragraphs, it is no style of headings.
+        var prose = new Dictionary<(double Size, bool Bold), (long All, long Long)>();
+        foreach (var draft in drafts)
         {
-            var draft = drafts[i];
+            if (draft.Role != BlockRole.Body || draft.Text.Length == 0) continue;
             context.Work(draft.Text.Length / 8 + 1);
-            if (!MayBeHeading(draft, i + 1 < drafts.Count ? drafts[i + 1] : null)) continue;
+            var letters = draft.Text.Count(char.IsLetter); // a form is full of dotted lines
+            var isLong = draft.Text.Length > LongestHeading || draft.Lines.Count > 4 || draft.Text.Length > 40 && draft.Text[^1] is '.' or ';' or ',';
+            var (all, whole) = prose.GetValueOrDefault((Rounded(draft.Size), draft.IsBold));
+            prose[(Rounded(draft.Size), draft.IsBold)] = (all + letters, whole + (isLong ? letters : 0));
+        }
+        foreach (var draft in drafts)
+        {
+            context.Work(draft.Text.Length / 8 + 1);
+            if (!MayBeHeading(draft)) continue;
             var key = (Rounded(draft.Size), draft.IsBold);
+            if (prose[key] is { Long: > 400 } much && much.Long * 2 > much.All && !Lists.IsPart(draft.Text)) continue;
             if (!styles.TryGetValue(key, out var list)) styles[key] = list = [];
             list.Add(draft);
         }
@@ -261,7 +348,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         return draft.Lines[0].Words[0].Script == TextStyle.Superscript || draft.Spans.Count > 0 && draft.Spans[0] is { Start: 0 } span && span.Style.HasFlag(TextStyle.Superscript) || digits < text.Length && text[digits] == ' ' && digits + 1 < text.Length && !char.IsAsciiDigit(text[digits + 1]);
     }
 
-    private bool MayBeHeading(Draft draft, Draft? next)
+    private bool MayBeHeading(Draft draft)
     {
         if (draft.Role != BlockRole.Body || draft.Lines[0].Angle != 0 || draft.IsBullet) return false;
         var text = draft.Text;
@@ -269,6 +356,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var letters = 0;
         foreach (var c in text) if (char.IsLetter(c)) letters++;
         if (letters < 2 || letters * 3 < text.Length) return false;
+        if (Lists.IsPart(text) && text[^1] is not (',' or ';' or '.' or ':') && !_contents.Contains(draft.Page)) return true;
         if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && (draft.Mark == 0 || draft.Lines.Count > 1)) return false;
         if (IsCaption(text)) return false;
         if (draft.Size > 1.15 * _body) return true;
@@ -281,6 +369,30 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var space = text.IndexOf(' ');
         if (space is < 3 or > 11 || space + 1 >= text.Length || !char.IsAsciiDigit(text[space + 1])) return false;
         return text.AsSpan(0, space).TrimEnd('.').ToString().ToLowerInvariant() is "figure" or "fig" or "table" or "tab" or "chart" or "exhibit" or "rysunek" or "rys" or "tabela" or "wykres" or "abbildung" or "abb" or "tabelle" or "figura" or "tabla" or "tableau";
+    }
+
+    /// <summary>"Chapter 2" and the title under it are one heading, and all chapters are of one level, though one title is set in bold and another is not.</summary>
+    private void Parts(List<object> order)
+    {
+        var levels = new Dictionary<string, int>();
+        for (var turn = 0; turn < 2; turn++)
+            for (var i = 0; i < order.Count; i++)
+            {
+                if (order[i] is not Draft { Level: > 0 } draft || !Lists.IsPart(draft.Text)) continue;
+                context.Work(draft.Text.Length / 8 + 1);
+                var name = draft.Text[..draft.Text.IndexOf(' ')].ToLowerInvariant();
+                if (turn == 1)
+                {
+                    draft.Level = levels[name];
+                    continue;
+                }
+                if (draft.Text.LastIndexOf(' ') == name.Length && i + 1 < order.Count && order[i + 1] is Draft { Level: > 0 } title && title.Page == draft.Page && title.Lines[0].Base - draft.Lines[^1].Base is > 0 and var gap && gap < 3 * title.Size && !Lists.IsPart(title.Text) && Math.Abs(title.Size - draft.Size) < 0.5 * draft.Size)
+                {
+                    order[i] = draft = new Draft([.. draft.Lines, .. title.Lines], draft.Page, draft.Frame) { Size = title.Size, IsBold = title.IsBold, GapBefore = draft.GapBefore, Level = Math.Min(draft.Level, title.Level), Text = draft.Text + " " + title.Text };
+                    order.RemoveAt(i + 1);
+                }
+                levels[name] = Math.Min(levels.GetValueOrDefault(name, 6), draft.Level);
+            }
     }
 
     // ---- joining over columns and pages ----
@@ -359,7 +471,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     private List<Block> Finished(List<object> order)
     {
         var output = new List<Block>(order.Count);
-        var margins = new List<double>(); // of the lists that are open, for how deep an item is
+        var lists = new ListLevels();
         foreach (var item in order)
         {
             if (item is Block block)
@@ -379,18 +491,16 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             }
             else if (draft.Mark > 0 && draft.Role == BlockRole.Body)
             {
-                var left = draft.Left;
-                while (margins.Count > 0 && margins[^1] > left + 3) margins.RemoveAt(margins.Count - 1);
-                if (margins.Count == 0 || margins[^1] < left - 3) margins.Add(left);
+                var level = lists.Next(draft.Text.AsSpan(0, draft.Mark), draft.IsBullet, draft.Left, draft.Text[^1] == ':');
                 var start = draft.Mark;
                 while (start < draft.Text.Length && draft.Text[start] == ' ') start++;
-                made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = Math.Min(margins.Count - 1, 8), Spans = Shifted(draft.Spans, start) };
+                made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = level, Spans = Shifted(draft.Spans, start) };
             }
             else
             {
                 made = new Paragraph(draft.Text) { Spans = draft.Spans };
             }
-            if (made is not ListItem) margins.Clear();
+            if (made is not ListItem && draft.Role == BlockRole.Body) lists.Interrupt(draft.Level > 0);
             var lines = draft.FirstLines > 0 ? draft.Lines.Take(draft.FirstLines) : draft.Lines;
             output.Add(made with { Page = draft.Page, Role = draft.Role, Bounds = draft.Frame.Out(lines.Select(l => l.Bounds).Aggregate((a, b) => a.Union(b))) });
         }
