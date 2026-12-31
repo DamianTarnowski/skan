@@ -42,9 +42,26 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
                 else picture = picture with { ContentType = made.Type, Data = made.Data };
             }
             output.Add(picture);
+            if (context.Options.PictureData && Letters(drawn, width, height) is { } letters)
+            {
+                var made = Make(letters);
+                if (made.Data is null) context.Warn(WarningKind.LeftOut, "The stencil of a picture is kept in a way that Skan does not unpack. The picture is given without it.", number);
+                else output.Add(picture with { PixelWidth = made.Width, PixelHeight = made.Height, ContentType = made.Type, Data = made.Data });
+            }
         }
         output.RemoveAll(p => p.Bounds is { } b && (b.Width < Smallest || b.Height < Smallest));
         return output;
+    }
+
+    /// <summary>
+    /// The stencil through which a picture is painted (8.9.6.3), when it is much finer than the picture. Programs that pack scans in layers put the colours of the ink
+    /// in a coarse picture and the letters in the stencil, so the picture alone would be a page without its text.
+    /// </summary>
+    private DrawnPicture? Letters(in DrawnPicture drawn, int width, int height)
+    {
+        if (file.Get(drawn.Dict["Mask"]) is not PdfStream stencil || file.Get(stencil.Dict["ImageMask"]) is not true) return null;
+        long own = (long)width * height, finer = (long)file.IntOf(stencil.Dict["Width"]) * file.IntOf(stencil.Dict["Height"]);
+        return finer / 4 >= own ? drawn with { Stream = stencil, Dict = stencil.Dict } : null;
     }
 
     private Made Make(in DrawnPicture drawn)
@@ -79,7 +96,7 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
         if (space is null) return none;
         var decode = file.Get(dict["Decode"] ?? dict["D"]) is List<object?> { Count: < 100 } list && list.Count >= 2 * space.Count ? file.NumbersOf(list, 2 * space.Count) : null;
         var stride = ((long)width * space.Count * bits + 7) / 8;
-        if (stride * height > context.LargestPart || (long)width * height * 4 > context.LargestPart) return none;
+        if (stride * height > context.LargestPart) return none;
         var rows = data;
         if (rows.Length < stride * height) // cut off: what is missing stays black
         {
@@ -91,6 +108,8 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
         }
         context.Work((long)width * height / 16 + 1);
         var alpha = Transparency(dict, width, height);
+        var staysPacked = space.Count == 1 && bits <= 8 && alpha is null; // a plan of a building, one bit for a pixel, may be very large and still small in memory
+        if (!staysPacked && (long)width * height * 4 > context.LargestPart) return none;
         if (space.Count == 1 && bits <= 8)
         {
             // One value for each pixel: the picture stays as it is, and only the meaning of the values is written down.
@@ -145,12 +164,14 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
             EndOfLine = Is("EndOfLine"), EncodedByteAlign = Is("EncodedByteAlign"), EndOfBlock = Is("EndOfBlock", true), BlackIs1 = Is("BlackIs1"),
         };
         if (CcittFax.Decode(data, options, context) is not { } rows) return null;
-        var size = (width + 7) / 8 * (long)height;
-        if (rows.Length >= size || size > context.LargestPart) return rows;
+        int own = (options.Columns + 7) / 8, stride = (width + 7) / 8;
+        var size = stride * (long)height;
+        if (own == stride && rows.Length >= size || size > context.LargestPart) return rows;
         context.Unpacked(size);
         var whole = new byte[size];
-        rows.CopyTo(whole, 0);
-        if (!options.BlackIs1) whole.AsSpan(rows.Length).Fill(255);
+        if (!options.BlackIs1) whole.AsSpan().Fill(255);
+        // Rows of another width than the picture says are cut or filled up one by one, otherwise each would begin where the last has not ended.
+        for (int y = 0; y < height && (y + 1L) * own <= rows.Length; y++) rows.AsSpan(y * own, Math.Min(own, stride)).CopyTo(whole.AsSpan(y * stride));
         return whole;
     }
 

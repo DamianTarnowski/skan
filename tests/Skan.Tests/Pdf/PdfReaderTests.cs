@@ -418,6 +418,69 @@ public class PdfReaderTests
         else Assert.InRange(right, 80 * 200 * 3 / 4, 80 * 200 - 1); // the upper half is right, the rest is white
     }
 
+    [Theory]
+    [InlineData(120, false)]
+    [InlineData(120, true)]
+    [InlineData(260, false)]
+    [InlineData(260, true)]
+    public void A_fax_of_another_width_than_the_picture_is_not_slanted(int width, bool blackIs1)
+    {
+        var drawing = Drawing.Make(200, 80, 6);
+        var document = Strict.Read(With(b =>
+        {
+            var picture = b.Stream($"/Type/XObject/Subtype/Image/Width {width}/Height 80/BitsPerComponent 1/ColorSpace/DeviceGray{(blackIs1 ? "/Decode[1 0]" : "")}/Filter/CCITTFaxDecode"
+                + $"/DecodeParms<</K -1/Columns 200/BlackIs1 {(blackIs1 ? "true" : "false")}>>", FaxWriter.Group4(drawing));
+            b.PageResources = $"/XObject<</Im {picture} 0 R>>";
+            b.Page("q 595 0 0 238 0 0 cm /Im Do Q");
+        }), new() { PictureData = true });
+        var pixels = PngPixels.Read(Assert.Single(document.Blocks.OfType<Picture>()).Data.ToArray());
+        Assert.All(Enumerable.Range(0, 80 * width), i => Assert.Equal(drawing[i % width, i / width] ? 0 : 255, pixels[3 * i]));
+    }
+
+    [Theory]
+    [InlineData(20, 2)] // colours of the ink, and the letters ten times as fine
+    [InlineData(150, 1)] // a picture that is cut out along an edge
+    public void Letters_of_a_scan_in_layers_are_given_too(int width, int expected)
+    {
+        var drawing = Drawing.Make(200, 80, 7);
+        var document = Strict.Read(With(b =>
+        {
+            var letters = b.Stream("/Type/XObject/Subtype/Image/Width 200/Height 80/ImageMask true/BitsPerComponent 1/Filter/JBIG2Decode",
+                [.. new Jbig2Writer().Page(200, 80).ToArray(), .. new Jbig2Writer().Segment(1, 38, Jbig2Writer.Direct(drawing)).ToArray()]);
+            var picture = b.Stream($"/Type/XObject/Subtype/Image/Width {width}/Height 40/BitsPerComponent 8/ColorSpace/DeviceGray/Mask {letters} 0 R", new byte[width * 40]);
+            b.PageResources = $"/XObject<</Im {picture} 0 R>>";
+            b.Page("q 595 0 0 238 0 0 cm /Im Do Q");
+        }), new() { PictureData = true });
+        var pictures = document.Blocks.OfType<Picture>().OrderBy(p => p.PixelHeight).ToList();
+        Assert.Equal(expected, pictures.Count);
+        Assert.Equal((width, 40), (pictures[0].PixelWidth, pictures[0].PixelHeight));
+        if (expected == 1) return;
+        Assert.Equal((pictures[0].Bounds, 200, 80), (pictures[1].Bounds, pictures[1].PixelWidth, pictures[1].PixelHeight));
+        var pixels = PngPixels.Read(pictures[1].Data.ToArray());
+        Assert.All(Enumerable.Range(0, 80 * 200), i => Assert.Equal(drawing[i % 200, i / 200] ? 0 : 255, pixels[3 * i]));
+    }
+
+    [Fact]
+    public void A_very_large_plan_becomes_png()
+    {
+        var document = Strict.Read(With(b =>
+        {
+            var picture = b.Stream("/Type/XObject/Subtype/Image/Width 14400/Height 9600/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 14400>>", LineAtTheLeft(9600));
+            b.PageResources = $"/XObject<</Im {picture} 0 R>>";
+            b.Page("q 595 0 0 396 0 0 cm /Im Do Q");
+        }), new() { PictureData = true });
+        var data = Assert.Single(document.Blocks.OfType<Picture>()).Data;
+        Assert.Equal("89504E470D0A1A0A0000000D49484452" + "00003840" + "00002580" + "0100", Convert.ToHexString(data.Span[..26]));
+
+        // The first pixel of each row is black: nothing white, one black, white to the end, and then always as above.
+        static byte[] LineAtTheLeft(int rows)
+        {
+            var bits = new BitWriter().Put("001").Put("00110101").Put("010").Put("1");
+            for (var y = 1; y < rows; y++) bits.Put("111");
+            return bits.Put("000000000001000000000001").ToArray();
+        }
+    }
+
     [Fact]
     public void Text_recognised_on_a_scan_is_not_hidden()
     {
