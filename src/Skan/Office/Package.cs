@@ -170,6 +170,8 @@ internal sealed class Package
             if (xml.Name != "Relationship" || xml["Id"] is not { } id || xml["Target"] is not { Length: > 0 } target) continue;
             var type = xml["Type"] ?? "";
             var external = xml["TargetMode"] == "External";
+            // The folder of the part, which is written once, stands before every target.
+            if (!external) _context.Held(2L * (folder.Length + target.Length) + 100);
             relations.TryAdd(id, new(type[(type.LastIndexOf('/') + 1)..], external ? target : Resolve(folder, target), external));
         }
         return relations;

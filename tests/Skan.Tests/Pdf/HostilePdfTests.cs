@@ -212,4 +212,20 @@ public class HostilePdfTests(ITestOutputHelper log)
         }
         _ = PdfPages.Take(data, [1], cancellationToken: TestContext.Current.CancellationToken);
     }
+
+    [Theory]
+    [InlineData("one long description and thousands of values", 1, 1_000_000, 20_000)]
+    [InlineData("a deep form with thousands of values", 150, 10, 20_000)]
+    [InlineData("deeper than anyone looks", 5_000, 10, 1_000)]
+    public void A_form_in_xml_in_which_little_stands_for_much(string what, int depth, int description, int values)
+    {
+        string open = Repeat(depth, i => $"<s{i % 50}>"), close = Repeat(depth, i => $"</s{(depth - 1 - i) % 50}>"), caption = $"<caption><value><text>{new string('d', description)}</text></value></caption>";
+        var xml = $"<xdp><template>{open}<field name=\"a\">{caption}</field>{Repeat(values, _ => "<field name=\"a\"/>")}{close}</template><datasets>{open}{Repeat(values, i => $"<a>{i}</a>")}{close}</datasets></xdp>";
+        var clock = Stopwatch.StartNew();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = Document.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", Bytes(xml))} 0 R>>"; }));
+        log.WriteLine($"{what}: {clock.ElapsedMilliseconds} ms, {(GC.GetAllocatedBytesForCurrentThread() - before) >> 20} MB, {(result is ReadResult.Rejected no ? no.Reason : "read")}");
+        if (result is ReadResult.Done { Document: var document }) Assert.InRange(document.ToText().Length, 0, description + 20 * values);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1L << 30);
+    }
 }

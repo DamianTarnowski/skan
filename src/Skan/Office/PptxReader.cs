@@ -40,8 +40,12 @@ internal sealed class PptxReader
         }
         _context.Pages(slides.Count);
         var relations = _package.Relations(_main);
+        var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var number = _context.Options.FirstPage; number <= slides.Count && _context.Options.Wants(number); number++)
-            if (relations.TryGetValue(slides[number - 1], out var slide) && !slide.External && _package.Has(slide.Target)) Slide(slide.Target, number);
+            if (relations.TryGetValue(slides[number - 1], out var slide) && !slide.External && _package.Has(slide.Target))
+                // Each place in the list has a slide of its own (ECMA-376 13.3.8), so a file cannot make a long document out of one slide.
+                if (read.Add(slide.Target)) Slide(slide.Target, number);
+                else _context.Warn(WarningKind.LeftOut, "The file lists a slide more than once; it is given only the first time.");
             else _context.Warn(WarningKind.Damaged, "A slide is missing from the file.", number);
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The slides are damaged.");
         return new() { Format = DocumentFormat.Pptx, Blocks = _blocks, Pages = _pages, PageCount = slides.Count, Info = _package.Info() };

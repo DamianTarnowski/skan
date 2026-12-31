@@ -21,7 +21,7 @@ internal sealed class XlsxStyles
         var codes = new Dictionary<int, string>();
         var fonts = new List<Look>();
         var fills = new List<int?>();
-        var formats = new Dictionary<string, NumberFormat>(StringComparer.Ordinal);
+        var formats = new Dictionary<int, NumberFormat>(); // by number: a code may be megabytes long and used by every style
         for (var at = xml.Enter(); xml.Next(at);)
             switch (xml.Name)
             {
@@ -40,8 +40,7 @@ internal sealed class XlsxStyles
                         if (xml.Name != "xf") continue;
                         context.Work(8);
                         var number = xml.Int("numFmtId") ?? 0;
-                        var format = codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number);
-                        if (!formats.TryGetValue(format, out var known)) formats[format] = known = new(format);
+                        if (!formats.TryGetValue(number, out var known)) formats[number] = known = new(codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number));
                         var look = At(fonts, xml.Int("fontId"));
                         styles._styles.Add(new(known, look with { Behind = At(fills, xml.Int("fillId")) }));
                     }
