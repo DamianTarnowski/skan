@@ -148,19 +148,35 @@ public sealed partial class ProvisionTree
     }
 
     /// <summary>
-    /// The address of what starts at a place, or ends there, for a part of the document that begins or ends with it: the largest article, paragraph or point that does, or when the place lies inside of
-    /// one, the smallest it lies in. Quoted units give the one that quotes them, and chapters give nothing.
+    /// What a stretch of the document starts with: the largest article, paragraph or point that starts there and lies in it whole; when there is none, the smallest one the stretch starts in. What is
+    /// quoted counts as the one that quotes it, and chapters do not count.
     /// </summary>
-    internal Provision? Edge(int block, int from, int to, bool last)
+    internal Provision? FirstIn((int Block, int Character) from, (int Block, int Character) to)
     {
-        var unit = Innermost(block, last ? Math.Max(from, to - 1) : from);
-        while (unit is { IsQuoted: true }) unit = unit.Parent;
-        while (unit?.Parent is { Kind: >= ProvisionKind.Article } parent && (last ? parent.LastBlock == unit.LastBlock && parent.End == unit.End && Ends(unit) : parent.FirstBlock == block && parent.Start >= from && Starts(unit))) unit = parent;
-        return unit is { Kind: >= ProvisionKind.Article or ProvisionKind.Annex } ? unit : null;
-
-        bool Ends(Provision u) => u.LastBlock == block && u.End <= to;
-        bool Starts(Provision u) => u.FirstBlock == block && u.Start >= from;
+        if (Innermost(from.Block, from.Character) is not { } inner || Cited(inner) is not { } unit) return null;
+        while (unit.Parent is { Kind: >= ProvisionKind.Article } parent && Within(parent, from, to)) unit = parent;
+        // "Art. 7. 1. …" cut before its end: what starts here is art. 7 ust. 1.
+        while (unit.FirstBlock == from.Block && unit.Start >= from.Character && !Within(unit, from, to) && unit.Inside is [{ IsQuoted: false } child, ..] && child.FirstBlock == from.Block) unit = child;
+        return unit;
     }
+
+    /// <summary>What a stretch of the document ends with, told in the same way.</summary>
+    internal Provision? LastIn((int Block, int Character) from, (int Block, int Character) to)
+    {
+        if (Innermost(to.Block, Math.Max(0, to.Character - 1)) is not { } inner || Cited(inner) is not { } unit) return null;
+        while (unit.Parent is { Kind: >= ProvisionKind.Article } parent && parent.LastBlock == unit.LastBlock && parent.End == unit.End && Within(parent, from, to)) unit = parent;
+        return unit;
+    }
+
+    private static Provision? Cited(Provision unit)
+    {
+        var cited = unit;
+        while (cited is { IsQuoted: true }) cited = cited.Parent;
+        return cited is { Kind: >= ProvisionKind.Article or ProvisionKind.Annex } ? cited : null;
+    }
+
+    private static bool Within(Provision unit, (int Block, int Character) from, (int Block, int Character) to) =>
+        (unit.FirstBlock > from.Block || unit.FirstBlock == from.Block && unit.Start >= from.Character) && (unit.LastBlock < to.Block || unit.LastBlock == to.Block && unit.End <= to.Character);
 
     // ---- Texts and places
 

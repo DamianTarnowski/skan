@@ -7,9 +7,9 @@ using Skan.Reading;
 
 // Reads every file of a folder and writes down what came out and how long it took, for the programs that compare it with the answers of others.
 //
-//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|hidden <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
+//     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|hidden|units|chunks <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
 //
-// "words" writes the words of the pages, one in a line, with hidden text left in its place, which is how other readers give it; "md" and "text" write what a user gets.
+// "words" writes the words of the pages, one in a line, with hidden text left in its place, which is how other readers give it; "md" and "text" write what a user gets. "chunks" writes a list of texts for a model (--characters 1800 or --tokens 512; --bare without addresses, --anywhere cut without regard to provisions).
 // Exceptions are not caught by the library here, so that each one is seen; --net turns that off.
 
 // One provision in a line, for a judge that knows them from elsewhere: whose it is, its address in short names, the start and the end of its text, its page, its kind and its title.
@@ -149,7 +149,18 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
     {
         var data = File.ReadAllBytes(file);
         watch.Restart();
-        if (mode == "damage")
+        if (mode == "chunks")
+        {
+            // Texts as they are given to a model, each with the address of its provisions in front: a list of strings for each document.
+            if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is not ReadResult.Done { Document: var cut }) return;
+            var length = int.Parse(Value("--characters", "0"), CultureInfo.InvariantCulture);
+            var how = new ChunkOptions { IncludeAddress = !args.Contains("--bare"), KeepProvisions = !args.Contains("--anywhere"), MaxTokens = length > 0 ? length : int.Parse(Value("--tokens", "512"), CultureInfo.InvariantCulture) };
+            if (length > 0) how = how with { CountTokens = t => t.Length, MinTokens = length / 8 };
+            var chunks = cut.Chunks(how);
+            pages = chunks.Count;
+            text = System.Text.Json.JsonSerializer.Serialize(chunks.Select(c => c.Text), new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+        else if (mode == "damage")
         {
             // Reads the file damaged in many ways; what matters is that nothing gets out of the library and that nothing takes long.
             var slowest = 0.0;
@@ -198,7 +209,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
         detail += $" {e.GetType().Name} {(e.StackTrace ?? "").Split('\n')[0].Trim()} {e.Message}";
     }
     var time = watch.Elapsed.TotalMilliseconds;
-    File.WriteAllText(Path.Combine(output, Path.GetFileNameWithoutExtension(file) + (mode == "md" ? ".md" : ".txt")), text, new UTF8Encoding(false));
+    File.WriteAllText(Path.Combine(output, Path.GetFileNameWithoutExtension(file) + (mode switch { "md" => ".md", "chunks" => ".json", _ => ".txt" })), text, new UTF8Encoding(false));
     lines.Add(string.Create(CultureInfo.InvariantCulture, $"{Path.GetFileName(file)}\t{outcome}\t{time:F1}\t{pages}\t{text.Length}\t0\t\t{detail.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ')}"));
 });
 File.WriteAllLines(Path.Combine(output, "stats-0.tsv"), lines.Order(StringComparer.Ordinal));

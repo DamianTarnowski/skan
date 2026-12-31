@@ -29,9 +29,17 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     private long _own;
     private bool _hasText, _hasEnd;
 
+    // The provisions of the document, when it has any, how many tokens the blocks before each block have, and what the address of a chunk may take.
+    private readonly ProvisionTree _provisions = document.Provisions();
+    private int _nextUnit, _addressTokens;
+
     public IReadOnlyList<Chunk> Cut()
     {
         var blocks = document.Blocks;
+        var units = options.KeepProvisions && _provisions.Count > 0;
+        var before = units ? TokensBefore() : [];
+        var keptTo = -1; // the last block of a provision that is not to be torn
+        if (options.IncludeAddress && _provisions.Count > 0) _addressTokens = Math.Min(options.MaxTokens / 3, Count("art. 100 ust. 10 pkt 10 lit. a – art. 100 ust. 10 pkt 10 lit. a\n\n"));
         _limit = Limit();
         var part = BlockRole.Body;
         Section? own = null; // of what the sender of a mail wrote, while an older one stands between
@@ -52,23 +60,83 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             {
                 var level = Math.Clamp(heading.Level, 1, 6);
                 while (_section?.Level >= level) _section = _section.Parent;
-                if (_hasText && _own >= _least) FlushAll();
+                if (i > keptTo && _hasText && _own >= _least) FlushAll();
                 _section = new(_section, level, heading, QuoteIndex.Shown(title, heading.Spans).ReplaceLineEndings(" "));
                 _limit = Limit();
+                if (units) Keep(i);
                 Pieces(group, i);
                 foreach (var piece in group) Add(piece with { IsHeading = true, KeepWithNext = true });
                 continue;
             }
+            if (units) Keep(i);
             Pieces(group, i);
-            if (blocks[i] is ListItem)
+            if (blocks[i] is ListItem && !units)
                 while (i + 1 < blocks.Count && blocks[i + 1] is ListItem && blocks[i + 1].Role == blocks[i].Role) Pieces(group, ++i);
-            else if (group.Count == 1 && blocks[i] is Paragraph { Text: var text } && text.AsSpan().TrimEnd().EndsWith(":")) group[0] = group[0] with { KeepWithNext = true };
+            else if (group.Count == 1 && blocks[i] is Paragraph or ListItem && blocks[i] is TextBlock { Text: var text } && text.AsSpan().TrimEnd().EndsWith(":")) group[0] = group[0] with { KeepWithNext = true };
             AddGroup(group, unbroken: blocks[i] is ListItem or Table or Code || group.Count == 1);
         }
         FlushAll();
         JoinLast();
         var finder = new AreaFinder(document);
         return [.. _done.Select((draft, index) => Describe(draft, index, finder))];
+
+        // Starts a new chunk before a provision that fits in one, but not in what is left of this one.
+        void Keep(int block)
+        {
+            var all = _provisions.All;
+            while (_nextUnit < all.Count && all[_nextUnit].FirstBlock < block) _nextUnit++;
+            for (; _nextUnit < all.Count && all[_nextUnit].FirstBlock == block; _nextUnit++)
+            {
+                var unit = all[_nextUnit];
+                if (unit.Kind < ProvisionKind.Article || unit.IsQuoted || block <= keptTo) continue;
+                var tokens = before[unit.LastBlock + 1] - before[block];
+                if (tokens > _limit) continue;
+                keptTo = unit.LastBlock;
+                var isMain = unit.Kind <= ProvisionKind.Clause;
+                if (!_hasEnd || Total() + tokens <= options.MaxTokens || !isMain && _own < _least) return;
+                Flush(keepTail: true);
+                if (isMain) _overlap = [];
+                return;
+            }
+        }
+    }
+
+    /// <summary>For each block the tokens of all before it. A block too long to be kept whole counts as more than any chunk.</summary>
+    private long[] TokensBefore()
+    {
+        var before = new long[document.Blocks.Count + 1];
+        for (var i = 0; i < document.Blocks.Count; i++)
+        {
+            var block = document.Blocks[i];
+            var length = block is Table table ? table.Cells.Sum(c => c.Text.Length + 3L) : Text(i).Length;
+            var isLong = length > LongestCounted || length > 100L * options.MaxTokens;
+            before[i + 1] = before[i] + (options.Markdown.LeavesOut(block) || length == 0 ? 0 : isLong ? options.MaxTokens + 1L : Count(MarkdownWriter.Write([block], options.Markdown) + "\n"));
+        }
+        return before;
+    }
+
+    // ---- The address in front of a chunk
+
+    private (Provision? First, Provision? Last) Provisions(List<ChunkPiece> pieces)
+    {
+        if (_provisions.Count == 0 || pieces.Count == 0) return default;
+        var from = (pieces[0].Block, pieces[0].Table is null && !pieces[0].IsName ? pieces[0].From : 0);
+        var to = End(pieces[^1]);
+        Provision? first = null, last = null;
+        for (var i = 0; i < pieces.Count && first is null; i++)
+            if (i == 0 || pieces[i].Block != pieces[i - 1].Block) first = _provisions.FirstIn((pieces[i].Block, i == 0 ? from.Item2 : 0), to);
+        for (var i = pieces.Count - 1; i >= 0 && last is null && first is not null; i--)
+            if (i == pieces.Count - 1 || pieces[i].Block != pieces[i + 1].Block) last = _provisions.LastIn(from, End(pieces[i]));
+        return (first, last);
+
+        static (int, int) End(ChunkPiece piece) => (piece.Block, piece.Table is null && !piece.IsName ? piece.To : 0);
+    }
+
+    private Paragraph? AddressOf(List<ChunkPiece> pieces)
+    {
+        if (!options.IncludeAddress || Provisions(pieces) is not ({ } first, var last)) return null;
+        var (from, to) = (first.Address, last?.Address);
+        return new(to is null || to == from ? from : $"{from} – {to}");
     }
 
     private int Count(string text) => Math.Max(0, options.CountTokens(text));
@@ -76,7 +144,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     // ---- Cutting blocks into pieces that fit
 
     /// <summary>How long a piece may be, so that it fits together with the headings above it.</summary>
-    private int Limit() => Math.Max(1, options.MaxTokens - Context(_section).Tokens);
+    private int Limit() => Math.Max(1, options.MaxTokens - Context(_section).Tokens - _addressTokens);
 
     private void Pieces(List<ChunkPiece> to, int index)
     {
@@ -389,7 +457,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
 
     private static long Cost(ChunkPiece piece, ChunkPiece? before) => (long)piece.Tokens + (piece.Table is { } plan && !piece.Narrow && (before is null || !piece.Continues(before)) ? plan.HeaderTokens : 0);
 
-    private long Total() => ContextOf(_now).Tokens + _overlap.Sum(p => (long)p.Tokens) + _own;
+    private long Total() => ContextOf(_now).Tokens + _addressTokens + _overlap.Sum(p => (long)p.Tokens) + _own;
 
     private void AddGroup(List<ChunkPiece> group, bool unbroken)
     {
@@ -428,11 +496,12 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var rest = new List<ChunkPiece>();
         if (keepTail) KeepTail(rest);
         var context = ContextOf(_now).Blocks;
+        var hasAddress = true;
         string text;
         int tokens;
         for (var tries = 0; ; tries++)
         {
-            text = Written(context, _overlap, _now);
+            text = Written(Under(_now), _overlap, _now);
             tokens = Count(text);
             if (tokens <= options.MaxTokens) break;
             if (_overlap.Count > 0) _overlap = [];
@@ -450,6 +519,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
                 KeepTail(rest);
             }
             else if (context.Count > 0) context = [];
+            else if (hasAddress && options.IncludeAddress) hasAddress = false;
             else if (Halves(_now[0]) is [var first, .. var others])
             {
                 rest.InsertRange(0, others);
@@ -457,10 +527,12 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             }
             else break;
         }
-        var front = Written(context, _overlap, []);
+        var front = Written(Under(_now), _overlap, []);
         _done.Add(new(_overlap, _now, text, tokens, Repeated(front, text)));
         _overlap = options.Overlap > 0 && !_now[^1].IsHeading && (rest.Count == 0 || !rest[0].IsHeading) ? Tail(_now) : [];
         Set(rest);
+
+        List<Block> Under(List<ChunkPiece> pieces) => hasAddress && AddressOf(pieces) is { } address ? [address, .. context] : context;
     }
 
     private void KeepTail(List<ChunkPiece> rest)
@@ -565,6 +637,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         if (Own(last.Pieces) >= _least || Own(last.Pieces) + (long)before.Tokens > options.MaxTokens) return;
         List<ChunkPiece> pieces = [.. before.Pieces, .. last.Pieces];
         var context = ContextOf(pieces).Blocks;
+        if (AddressOf(pieces) is { } address) context = [address, .. context];
         var text = Written(context, before.Overlap, pieces);
         var tokens = Count(text);
         if (tokens > options.MaxTokens) return;
@@ -598,8 +671,10 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             page = page is null || from < page ? from ?? page : page;
             last = last is null || to > last ? to ?? last : last;
         }
+        var (firstUnit, lastUnit) = Provisions(pieces);
         return new(index, draft.Text)
         {
+            Address = firstUnit?.Address, LastAddress = lastUnit?.Address ?? firstUnit?.Address,
             Role = role, Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
         };
     }
