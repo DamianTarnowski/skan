@@ -276,9 +276,8 @@ internal sealed class MarkdownText(string text, List<Block> to, ReadContext cont
             if (c == '`')
             {
                 var run = Fence(line[i..], '`');
-                var places = ticks[run];
-                var at = places.BinarySearch(i);
-                if (at < 0 || at + 1 == places.Count) { i += run - 1; continue; }
+                // After a backslash the rest of a run is not a run that was counted.
+                if (!ticks.TryGetValue(run, out var places) || places.BinarySearch(i) is var at && at < 0 || at + 1 == places.Count) { i += run - 1; continue; }
                 pairs[i] = places[at + 1] + run;
                 i = pairs[i] - 1;
                 continue;

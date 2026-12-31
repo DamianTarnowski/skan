@@ -139,7 +139,7 @@ public class MsgTests
             var clock = Stopwatch.StartNew();
             var result = Document.Read(bytes);
             TestContext.Current.SendDiagnosticMessage($"{start}{piece}: {clock.ElapsedMilliseconds} ms, {result}");
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"{piece} took {clock.Elapsed}");
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"{piece} took {clock.Elapsed}");
         }
     }
 

@@ -69,7 +69,7 @@ internal static class CsvReader
     private static byte Separator(ReadOnlySpan<byte> sample, bool tabs, ReadContext context)
     {
         if (tabs && sample.Contains((byte)'\t')) return (byte)'\t';
-        byte best = 0;
+        byte best = 0, ragged = 0;
         var share = 0.0;
         var seen = new Dictionary<int, int>();
         foreach (var candidate in ";\t,|"u8)
@@ -77,21 +77,23 @@ internal static class CsvReader
             seen.Clear();
             var rows = new Rows(sample, candidate);
             int fields = 0, count = 0;
-            while (count < SampleRows && rows.Next(out _, out var ends))
+            while (count < SampleRows && rows.Next(out var field, out var ends))
             {
                 context.Work();
                 fields++;
                 if (!ends) continue;
+                if (fields == 1 && field.IsEmpty) { fields = 0; continue; }
                 count++;
                 if (fields > 1) seen[fields] = seen.GetValueOrDefault(fields) + 1;
                 fields = 0;
             }
             // One semicolon in one line of a list is not a separator.
             var most = seen.Count == 0 ? 0 : seen.Values.Max();
+            if (ragged == 0 && count > 0 && seen.Values.Sum() == count) ragged = candidate;
             if (most < Math.Min(2, count) || (double)most / count <= share + 1e-9) continue;
             (best, share) = (candidate, (double)most / count);
         }
-        return best;
+        return best != 0 ? best : ragged; // rows of different lengths, but the sign is in every one
     }
 
     /// <summary>The decimal sign of the file: 0 when the sample has none that could be nothing else.</summary>

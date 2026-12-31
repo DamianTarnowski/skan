@@ -121,6 +121,9 @@ internal sealed partial class HtmlPage
 
         private bool HoldsData(List<Block> blocks, ReadContext context)
         {
+            // Tables in tables look at the same blocks again and again, so one that has a single column, as those that only frame something do, is not looked at.
+            context.Work(_cells.Count);
+            if (!_cells.Exists(c => c.Column != _cells[0].Column)) return false;
             int first = -1, firstRow = -1;
             bool columns = false, rows = false, header = false, rich = false, item = false, wordy = false;
             foreach (var cell in _cells)
