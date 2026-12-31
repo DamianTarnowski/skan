@@ -140,6 +140,7 @@ internal static class QuoteSearch
             else while (rest.Length > 1 && Bullets.Contains(rest[0]) && rest[1] == ' ') rest = rest[2..].TrimStart();
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
+            var lastClose = rest.LastIndexOf(')'); // looked for once, or a line of a million "](" would be gone through as often
             for (var i = 0; inside && i < rest.Length; i++)
             {
                 var c = rest[i];
@@ -153,7 +154,7 @@ internal static class QuoteSearch
                     if (rest[i..].StartsWith("<br")) to.Append(' ');
                     i += tag - 1;
                 }
-                else if (c == ']' && next == '(' && rest[i..].IndexOf(')') is var close and > 0) i += close;
+                else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
                 else if (c is not '[') to.Append(c);
             }
             to.Append('\n');

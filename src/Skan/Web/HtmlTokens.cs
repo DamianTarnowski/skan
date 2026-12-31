@@ -25,6 +25,9 @@ internal sealed class HtmlTokens(string html, ReadContext context)
     /// <summary>The text, or the name of the tag as it is written.</summary>
     public ReadOnlySpan<char> Span => html.AsSpan(_start, _length);
 
+    /// <summary>The whole tag from its name on, as it is written; to be asked before anything after it is read.</summary>
+    public ReadOnlySpan<char> Written => html.AsSpan(_start, _at - _start);
+
     /// <summary>Whether the tag ends with a slash, which means something only inside a drawing.</summary>
     public bool SelfClosing { get; private set; }
 
@@ -123,10 +126,10 @@ internal sealed class HtmlTokens(string html, ReadContext context)
         if (body.StartsWith(">")) { _at += 5; return; }
         if (body.StartsWith("->")) { _at += 6; return; }
         var end = _noMoreComments ? -1 : body.IndexOf("-->");
-        var other = end < 0 ? -1 : body[..end].IndexOf("--!>");
-        if (end >= 0) { _at += 4 + (other >= 0 ? other + 4 : end + 3); return; }
+        _noMoreComments = end < 0; // the usual end is not looked for again
+        var other = (end < 0 ? body : body[..end]).IndexOf("--!>");
+        if (other >= 0 || end >= 0) { _at += 4 + (other >= 0 ? other + 4 : end + 3); return; }
         // A comment without an end hides the rest of the page.
-        _noMoreComments = true;
         _at = html.Length;
         BrokenOff = !body.IsWhiteSpace();
     }

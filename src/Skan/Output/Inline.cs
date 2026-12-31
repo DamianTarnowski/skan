@@ -161,7 +161,7 @@ internal static class Inline
             else if (c == '\n')
             {
                 to.Append("  \n");
-                if (i + 1 < text.Length && text[i + 1] is '#' or '>') to.Append('\\'); // a line of a text is no heading either
+                if (i + 1 < text.Length && text[i + 1] == '#') to.Append('\\'); // a line of a text is no heading either
             }
             else if (c != '\r') to.Append(c);
         }

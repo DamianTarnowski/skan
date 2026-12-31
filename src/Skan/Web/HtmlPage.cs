@@ -92,43 +92,25 @@ internal sealed partial class HtmlPage
     }
 
     // Rules may stand after the elements they are about, so they are read first.
-    private void ReadStyles(ReadOnlySpan<char> html)
+    private void ReadStyles(string html)
     {
-        var scriptless = false;
-        if (html.IndexOf("<style", StringComparison.OrdinalIgnoreCase) < 0) return;
-        while (html.IndexOf('<') is >= 0 and var start)
+        if (!html.Contains("<style", StringComparison.OrdinalIgnoreCase)) return;
+        // By the same rules as the page itself: what stands in a comment, in an attribute, or is written by a script, is no style.
+        var tokens = new HtmlTokens(html, _context);
+        var scriptless = false; // styles for browsers without scripts
+        while (tokens.Next() is not HtmlToken.End and var token)
         {
-            _context.Work();
-            html = html[start..];
-            // What stands in a comment, or is written by a script, is no style of this page.
-            if (html.StartsWith("<!--"))
+            if (token == HtmlToken.Text) continue;
+            if (tokens.Tag == HtmlTag.Noscript) scriptless = token == HtmlToken.Open;
+            if (token != HtmlToken.Open) continue;
+            if (tokens.Tag == HtmlTag.Style)
             {
-                if (html[4..].IndexOf("-->") is not (>= 0 and var over)) return;
-                html = html[(over + 7)..];
-                continue;
+                var tag = tokens.Written;
+                var elsewhere = tag.Contains("media", StringComparison.OrdinalIgnoreCase) && !tag.Contains("screen", StringComparison.OrdinalIgnoreCase) && !tag.Contains("all", StringComparison.OrdinalIgnoreCase);
+                var css = tokens.RawText();
+                if (!elsewhere && !(scriptless && !_mail)) _sheet.Read(css, _context);
             }
-            if (html.StartsWith("<script", StringComparison.OrdinalIgnoreCase))
-            {
-                if (html.IndexOf("</script", StringComparison.OrdinalIgnoreCase) is not (>= 0 and var over)) return;
-                html = html[(over + 8)..];
-                continue;
-            }
-            // A style for browsers without scripts.
-            if (html.StartsWith("<noscript", StringComparison.OrdinalIgnoreCase)) scriptless = true;
-            else if (html.StartsWith("</noscript", StringComparison.OrdinalIgnoreCase)) scriptless = false;
-            if (!html.StartsWith("<style", StringComparison.OrdinalIgnoreCase))
-            {
-                html = html[1..];
-                continue;
-            }
-            var open = html.IndexOf('>');
-            if (open < 0) return;
-            var media = html[..open].Contains("media", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("screen", StringComparison.OrdinalIgnoreCase) && !html[..open].Contains("all", StringComparison.OrdinalIgnoreCase);
-            html = html[(open + 1)..];
-            var end = html.IndexOf("</style", StringComparison.OrdinalIgnoreCase);
-            if (end < 0) end = html.Length;
-            if (!media && !(scriptless && !_mail)) _sheet.Read(html[..end], _context);
-            html = html[end..];
+            else if (HtmlTags.Traits(tokens.Tag).HasFlag(HtmlTraits.Raw)) tokens.RawText();
         }
     }
 
@@ -350,7 +332,7 @@ internal sealed partial class HtmlPage
                 break;
             case HtmlTag.Caption:
                 Flush();
-                _grids.Peek().EndCaption(_blocks);
+                _grids.Peek().EndCaption(_blocks, _context);
                 break;
             case HtmlTag.Table:
                 Flush();

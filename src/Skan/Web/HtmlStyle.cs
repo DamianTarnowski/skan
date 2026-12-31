@@ -8,12 +8,17 @@ internal struct HtmlLook
 {
     public const int Unknown = -1, White = 0xFFFFFF;
 
+    /// <summary>Letters that let everything through.</summary>
+    public const int Clear = -2;
+
     public TextStyle Text;
     /// <summary>Colour of the letters and of what is behind them, or <see cref="Unknown"/>.</summary>
     public int Colour, Behind;
     /// <summary>Size of the letters in pixels.</summary>
     public float Size;
     public bool Invisible, KeepsSpaces, KeepsLines, NoMarks;
+    /// <summary>Whether what is behind is painted only where the letters are, as on headings of many colours; then the letters themselves are clear and still seen.</summary>
+    public bool Painted;
 
     public static HtmlLook Start(bool plainPage) => new() { Behind = plainPage ? White : Unknown, Size = 16 };
 
@@ -21,6 +26,7 @@ internal struct HtmlLook
     public readonly HiddenReason? Hidden =>
         Invisible ? HiddenReason.Marked
         : Size < 3 ? HiddenReason.TooSmall
+        : Colour == Clear && !Painted ? HiddenReason.Invisible
         : Colour >= 0 && Behind >= 0 && Near(Colour, Behind) ? HiddenReason.SameColour
         : null;
 
@@ -30,19 +36,23 @@ internal struct HtmlLook
 /// <summary>What the style of an element says about its own box. Unlike <see cref="HtmlLook"/> it hides everything inside.</summary>
 internal struct HtmlBox
 {
-    private float _left, _top, _right, _bottom, _indent, _width, _height, _mostWidth, _mostHeight;
-    private bool _placed, _moved, _clips, _none, _transparent, _clipped, _away;
+    // Each property has a place of its own, or a later one that says nothing about hiding would bring the box back.
+    private float _left, _top, _right, _bottom, _indent, _width, _height, _mostWidth, _mostHeight, _marginLeft, _marginTop;
+    private bool _placed, _moved, _clips, _none, _skipped, _transparent, _faded, _shrunk, _clipped, _cut, _shifted, _ownColour;
 
     public bool Block;
     public string? Marks;
+
+    /// <summary>Colour of the letters around the element.</summary>
+    public int Around;
 
     public static HtmlBox Start => new() { _width = float.NaN, _height = float.NaN, _mostWidth = float.NaN, _mostHeight = float.NaN };
 
     /// <summary>Why nothing in the box can be seen; null when it can.</summary>
     public readonly HiddenReason? Hidden =>
-        _none ? HiddenReason.Marked
-        : _transparent || _placed && _clipped ? HiddenReason.Invisible
-        : (_placed || _moved) && (Far(_left) || Far(_top) || Far(_right) || Far(_bottom)) || _indent <= -500 || _away ? HiddenReason.OutsidePage
+        _none || _skipped ? HiddenReason.Marked
+        : _transparent || _faded || _shrunk || _cut || _placed && _clipped ? HiddenReason.Invisible
+        : (_placed || _moved) && (Far(_left) || Far(_top) || Far(_right) || Far(_bottom)) || _indent <= -500 || _marginLeft <= -500 || _marginTop <= -500 || _shifted ? HiddenReason.OutsidePage
         : _clips && (_width <= 1 || _height <= 1 || _mostWidth <= 1 || _mostHeight <= 1) ? HiddenReason.TooSmall
         : null;
 
@@ -73,6 +83,7 @@ internal struct HtmlBox
             var cut = value[..Math.Min(value.Length, small.Length)];
             Apply(name[..length], small[..cut.ToLowerInvariant(small)], ref look, parentSize);
         }
+        if (_ownColour) look.Behind = look.Colour;
     }
 
     // The end of a declaration: a semicolon outside quotes and brackets, because addresses of pictures may hold one.
@@ -100,7 +111,7 @@ internal struct HtmlBox
                 _none = value is "none";
                 Block = value is "block" or "flex" or "grid" or "table" or "list-item";
                 break;
-            case "content-visibility": _none |= value is "hidden"; break;
+            case "content-visibility": _skipped = value is "hidden"; break;
             case "visibility": look.Invisible = value is "hidden" or "collapse" || value is "inherit" && look.Invisible; break;
             case "opacity": _transparent = Number(value, out var opacity, out _) && opacity < 0.05f; break;
             case "font-size": look.Size = Size(value, parentSize); break;
@@ -113,9 +124,15 @@ internal struct HtmlBox
                     }
                 if (value.Contains("bold", StringComparison.Ordinal)) look.Text |= TextStyle.Bold;
                 break;
-            case "color" or "-webkit-text-fill-color": look.Colour = HtmlColours.Read(value, look.Colour, look.Behind); break;
-            case "background-color": look.Behind = HtmlColours.Read(value, look.Behind, look.Behind); break;
+            case "color" or "-webkit-text-fill-color": look.Colour = HtmlColours.Read(value, Around, HtmlLook.Clear); break;
+            case "background-clip" or "-webkit-background-clip": look.Painted = value is "text"; break;
+            case "background-color":
+                _ownColour = value is "currentcolor";
+                look.Behind = HtmlColours.Read(value, look.Behind, look.Behind);
+                break;
             case "background":
+                look.Painted = value.EndsWith(" text");
+                _ownColour = FirstWord(value) is "currentcolor";
                 look.Behind = value.Contains("url(", StringComparison.Ordinal) || value.Contains("gradient", StringComparison.Ordinal) ? HtmlLook.Unknown : HtmlColours.Read(FirstWord(value), look.Behind, look.Behind);
                 break;
             case "background-image": if (value is not "none") look.Behind = HtmlLook.Unknown; break;
@@ -124,7 +141,20 @@ internal struct HtmlBox
             case "top": _top = Pixels(value, look.Size); break;
             case "right": _right = Pixels(value, look.Size); break;
             case "bottom": _bottom = Pixels(value, look.Size); break;
-            case "margin-left" or "margin-top": _away = Pixels(value, look.Size) <= -500; break;
+            case "margin-left": _marginLeft = Pixels(value, look.Size); break;
+            case "margin-top": _marginTop = Pixels(value, look.Size); break;
+            case "margin":
+                // Up, right, down, left; what is not said is as on the other side.
+                var side = 0;
+                foreach (var part in value.Split(' '))
+                {
+                    if (value[part].IsEmpty) continue;
+                    var wide = Pixels(value[part], look.Size);
+                    if (side == 0) _marginTop = wide;
+                    if (side is 0 or 1 or 3) _marginLeft = wide;
+                    side++;
+                }
+                break;
             case "text-indent": _indent = Pixels(value, look.Size); break;
             case "width": _width = Pixels(value, look.Size); break;
             case "height": _height = Pixels(value, look.Size); break;
@@ -132,14 +162,15 @@ internal struct HtmlBox
             case "max-height": _mostHeight = Pixels(value, look.Size); break;
             case "overflow" or "overflow-x" or "overflow-y": _clips = value.StartsWith("hidden") || value is "clip"; break;
             case "clip": _clipped = value.StartsWith("rect(") && !value.ContainsAny("23456789"); break;
-            case "clip-path": if (value is "inset(100%)" or "inset(50%)" or "circle(0)" or "circle(0px)" or "circle(0%)") (_clipped, _placed) = (true, true); break;
+            case "clip-path": _cut = value is "inset(100%)" or "inset(50%)" or "circle(0)" or "circle(0px)" or "circle(0%)"; break;
             case "transform":
-                if (value is "scale(0)" or "scale(0,0)" or "scale(0, 0)" or "scalex(0)" or "scaley(0)") _transparent = true;
+                _shrunk = value is "scale(0)" or "scale(0,0)" or "scale(0, 0)" or "scalex(0)" or "scaley(0)";
+                _shifted = false;
                 if (!value.StartsWith("translate")) break;
                 foreach (var part in value.SplitAny("(), "))
-                    if (Number(value[part], out var by, out _) && Far(by) && Far(Pixels(value[part], look.Size))) _away = true;
+                    if (!value[part].EndsWith("%") && Far(Pixels(value[part], look.Size))) _shifted = true; // a part of its own size may only bring it to its place
                 break;
-            case "filter": if (value.StartsWith("opacity(") && Number(value[8..], out var left, out _) && left < 0.05f) _transparent = true; break;
+            case "filter": _faded = value.StartsWith("opacity(") && Number(value[8..], out var left, out _) && left < 0.05f; break;
             case "font-weight": look.Text = value is "bold" or "bolder" || Number(value, out var weight, out _) && weight >= 600 ? look.Text | TextStyle.Bold : look.Text & ~TextStyle.Bold; break;
             case "font-style": look.Text = value is "italic" or "oblique" ? look.Text | TextStyle.Italic : look.Text & ~TextStyle.Italic; break;
             case "text-decoration" or "text-decoration-line": if (value.Contains("line-through", StringComparison.Ordinal)) look.Text |= TextStyle.Strikethrough; break;
@@ -159,7 +190,8 @@ internal struct HtmlBox
     private static float Size(ReadOnlySpan<char> value, float parent)
     {
         if (!Number(value, out var number, out var unit)) return value is "smaller" ? parent * 0.8f : value is "larger" ? parent * 1.2f : value is "inherit" ? parent : 16;
-        return Math.Max(0, unit switch { "" or "px" => number, "em" => number * parent, "rem" => number * 16, "%" => number * parent / 100, _ => Absolute(number, unit) });
+        var size = unit switch { "" or "px" => number, "em" => number * parent, "rem" => number * 16, "%" => number * parent / 100, _ => Absolute(number, unit) };
+        return float.IsNaN(size) ? parent : Math.Max(0, size); // a part of the window, for one
     }
 
     private static float Pixels(ReadOnlySpan<char> value, float size)
@@ -209,7 +241,7 @@ internal static class HtmlColours
         var digits = value.StartsWith('#') ? value[1..] : value;
         if (digits.Length is 3 or 4 or 6 or 8 && int.TryParse(digits[..(digits.Length < 6 ? 3 : 6)], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var colour) && (value[0] == '#' || digits.Length == 6))
         {
-            if (digits.Length == 8 && digits[6..] is "00" || digits.Length == 4 && digits[3] == '0') return behind;
+            if (digits.Length == 8 && digits[6] == '0' && digits[7] is not ('d' or 'e' or 'f') || digits.Length == 4 && digits[3] == '0') return behind;
             return digits.Length >= 6 ? colour : (colour >> 8) * 0x110000 | (colour >> 4 & 15) * 0x1100 | (colour & 15) * 0x11;
         }
         return value switch
@@ -274,6 +306,8 @@ internal sealed class HtmlStyleSheet
 
     public void Read(ReadOnlySpan<char> css, ReadContext context)
     {
+        context.Work(css.Length / 8);
+        if (css.ContainsAny("/\"'")) css = Clean(css); // a bracket in a comment or in quotes begins and ends nothing
         while (!css.IsEmpty)
         {
             context.Work();
@@ -317,7 +351,8 @@ internal sealed class HtmlStyleSheet
 
     private void Rule(ReadOnlySpan<char> selectors, ReadOnlySpan<char> body, ReadContext context)
     {
-        if (body.IndexOf("/*") >= 0 || body.Contains('\\')) body = Plain(body.ToString());
+        if (body.Contains('\\')) body = Letters(body.ToString());
+        if (selectors.Contains('\\')) selectors = Letters(selectors.ToString());
         string? kept = null;
         foreach (var word in Telling)
             if (body.Contains(word, StringComparison.OrdinalIgnoreCase)) { kept = body.ToString(); break; }
@@ -341,7 +376,7 @@ internal sealed class HtmlStyleSheet
     }
 
     /// <summary>Declarations without comments, which may stand anywhere and part a word, and with letters that were written as their numbers.</summary>
-    public static string Plain(string css) => Letters(css.Contains("/*", StringComparison.Ordinal) ? WithoutComments(css) : css);
+    public static string Plain(string css) => Letters(css.Contains("/*", StringComparison.Ordinal) ? Clean(css) : css);
 
     private static string Letters(string css)
     {
@@ -363,18 +398,38 @@ internal sealed class HtmlStyleSheet
         return to.ToString();
     }
 
-    private static string WithoutComments(string css)
+    /// <summary>The sheet without comments, and with nothing in its quotes and addresses: what stands there is no rule, whatever it looks like.</summary>
+    private static string Clean(ReadOnlySpan<char> css)
     {
         var to = new System.Text.StringBuilder(css.Length);
-        for (var at = 0; at < css.Length;)
+        while (!css.IsEmpty)
         {
-            var open = css.IndexOf("/*", at, StringComparison.Ordinal);
-            if (open < 0) open = css.Length;
-            to.Append(css, at, open - at);
-            var close = open + 2 <= css.Length ? css.IndexOf("*/", open + 2, StringComparison.Ordinal) : -1;
-            at = close < 0 ? css.Length : close + 2;
+            var next = css.IndexOfAny("/\"'\\(");
+            if (next < 0) next = css.Length;
+            to.Append(css[..next]);
+            css = css[next..];
+            if (css.IsEmpty) break;
+            if (css.StartsWith("/*"))
+            {
+                var close = css[2..].IndexOf("*/");
+                css = close < 0 ? default : css[(close + 4)..];
+                continue;
+            }
+            var sign = css[0];
+            to.Append(sign);
+            css = css[1..];
+            if (sign == '\\' && !css.IsEmpty) { to.Append(css[0]); css = css[1..]; }
+            else if (sign is '"' or '\'')
+            {
+                while (!css.IsEmpty && css[0] != sign && css[0] != '\n') css = css[(css[0] == '\\' ? Math.Min(2, css.Length) : 1)..];
+                to.Append(sign);
+                if (!css.IsEmpty && css[0] == sign) css = css[1..];
+            }
+            else if (sign == '(' && css.TrimStart() is { IsEmpty: false } address && address[0] is not ('"' or '\'') && EndsWithUrl(to)) css = css[(css.IndexOf(')') is >= 0 and var end ? end : css.Length)..];
         }
         return to.ToString();
+
+        static bool EndsWithUrl(System.Text.StringBuilder to) => to.Length > 3 && to[^2] is 'l' or 'L' && to[^3] is 'r' or 'R' && to[^4] is 'u' or 'U';
     }
 
     private static ReadOnlySpan<char> Skip(ReadOnlySpan<char> css)

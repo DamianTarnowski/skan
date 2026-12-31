@@ -90,4 +90,15 @@ public class CsvTests
         const string letters = "a1;,\t|\"\"\n\r .-ż0";
         for (var i = 0; i < 50_000; i++) Document.Read(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, random.Next(1, 60)).Select(_ => letters[random.Next(letters.Length)]))), new() { FileName = "a.csv" });
     }
+
+    [Fact]
+    public void A_separator_that_is_not_named_is_looked_for()
+    {
+        Assert.Equal("0,0=sep= 1,0=1 1,1=2 2,0=3 2,1=4", Cells(Table("sep=\r\n1,2\r\n3,4\r\n")));
+        Assert.Equal([1.25, 2.5], Table("Lp;Weight\n1.;1,25\n2.;2,5\n").Cells.Where(c => c.Column == 1 && c.Row > 0).Select(c => c.Number!.Value));
+    }
+
+    [Fact]
+    public void Cells_of_one_letter_are_paid_for_as_memory() => Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(
+        Document.Read(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("1,", 1_000_000))), new() { FileName = "a.csv" }, new() { MaxUnpackedBytes = 20_000_000 })).Reason);
 }

@@ -25,7 +25,7 @@ internal static class CsvReader
         }
 
         byte? named = null;
-        if (bytes.Length > 4 && Encoding.ASCII.GetString(bytes[..4]).Equals("sep=", StringComparison.OrdinalIgnoreCase) && (bytes.Length == 5 || bytes[5] is (byte)'\r' or (byte)'\n'))
+        if (bytes.Length > 4 && Encoding.ASCII.GetString(bytes[..4]).Equals("sep=", StringComparison.OrdinalIgnoreCase) && bytes[4] is not ((byte)'\r' or (byte)'\n' or (byte)'"') && (bytes.Length == 5 || bytes[5] is (byte)'\r' or (byte)'\n'))
         {
             // A line that tells Excel the separator is not a part of the table.
             named = bytes[4];
@@ -48,6 +48,7 @@ internal static class CsvReader
             {
                 context.Characters(text.Length);
                 context.Work(8); // a cell weighs far more than its text
+                context.Held(40); // more, really, but a file of ordinary cells that is not over the limit of bytes should pass
                 cells.Add(new(row, column, text) { Number = numbers.Read(characters) });
                 width = Math.Max(width, column + 1);
             }
@@ -105,6 +106,7 @@ internal static class CsvReader
             field = field.Trim((byte)' ');
             if (field.IsEmpty || field.Length > 24 || field.TrimStart((byte)'-').ContainsAnyExcept("0123456789.,"u8)) continue;
             var sign = field.LastIndexOfAny((byte)'.', (byte)',');
+            if (sign == field.Length - 1) continue; // "1." is the number of a row
             // "1.234" may be a thousand or a fraction; "1.23" and "0.234" are fractions.
             if (sign <= 0 || field[..sign].ContainsAny((byte)'.', (byte)',') || field.Length - sign == 4 && field.TrimStart((byte)'-')[0] != '0') continue;
             if (field[sign] == ',') commas++; else points++;

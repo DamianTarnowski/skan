@@ -69,15 +69,21 @@ internal sealed partial class HtmlPage
 
         public void StartCaption(int at) => _caption = at;
 
-        public void EndCaption(List<Block> blocks)
+        public void EndCaption(List<Block> blocks, ReadContext context)
         {
-            _name ??= Join(blocks, _caption, blocks.Count).Text.Replace('\n', ' ');
+            context.Work(1 + blocks.Count - _caption);
+            if (_name is null)
+            {
+                _name = Join(blocks, _caption, blocks.Count).Text.Replace('\n', ' ');
+                context.Work(_name.Length / 8); // a caption in a caption is written out again
+            }
             blocks.RemoveRange(_caption, blocks.Count - _caption);
         }
 
         public void Finish(List<Block> blocks, ReadContext context)
         {
             EndGroup(false, context);
+            context.Work((blocks.Count - start) / 8); // what stands in the table is moved once for every table around it
             if (_name is { Length: 0 }) _name = null;
             if (!HoldsData(blocks, context))
             {
