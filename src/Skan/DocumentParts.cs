@@ -74,7 +74,8 @@ public sealed record DocumentPage(int Number)
 
     /// <summary>
     /// Where pictures that look like scanned writing stand on a page that also has text, such as a scanned letter with a footer or a stamp added by a program. <see cref="Content"/> stays
-    /// <see cref="PageContent.Text"/>, and <see cref="NeedsOcr"/> is true. Empty on all other pages, also on those that are a <see cref="PageContent.Scan"/> as a whole.
+    /// <see cref="PageContent.Text"/>, and <see cref="NeedsOcr"/> is true. Empty on all other pages, also on those that are a <see cref="PageContent.Scan"/> as a whole; once such a page was given text
+    /// by <see cref="Document.WithRecognized"/>, it is all of the page.
     /// </summary>
     public IReadOnlyList<Bounds> ScannedParts { get; init; } = [];
 
