@@ -125,6 +125,105 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("1\n234,56", "234.56")]
     public void What_can_be_read_in_two_ways_is_uncertain(string text, string value) => Assert.Equal(QuoteMatchKind.Uncertain, Assert.Single(Text(text).LocateNumber(D(value))).Kind);
 
+    /// <summary>What a second reader of the code asked about: words that name an account as well as an amount, amounts in columns, short forms with a dot.</summary>
+    [Theory]
+    [InlineData("VAT: 1 500 zł", "1500", "1 500")]
+    [InlineData("Podatek VAT do zapłaty 23 000 PLN", "23000", "23 000")]
+    [InlineData("Rachunek na kwotę 10 000 zł", "10000", "10 000")]
+    [InlineData("Saldo konta: 50 000", "50000", "50 000")]
+    [InlineData("USt 1 900 EUR", "1900", "1 900")]
+    [InlineData("Account balance: EUR 12 000", "12000", "12 000")]
+    [InlineData("Account balance 1 234 567 890,50 EUR", "1234567890.50", "1 234 567 890,50")]
+    [InlineData("NIP nabywcy, kwota 1 200 500 zł", "1200500", "1 200 500")]
+    [InlineData("Discount: $.05 per unit", "0.05", ".05")]
+    [InlineData("Rate: .05%", "0.05", ".05%")]
+    [InlineData("Adjustment: -.01", "-0.01", "-.01")]
+    [InlineData("Rate .5 100", "0.5", ".5")]
+    [InlineData("Rate .5 100", "100", "100")]
+    [InlineData("Kaufpreis: 12.500,- EUR", "12500", "12.500,-")]
+    [InlineData("Do zapłaty: 1.250,- zł", "1250", "1.250,-")]
+    [InlineData("Betrag: 1,250.- CHF", "1250", "1,250.-")]
+    [InlineData("od 1 000-2 000 zł", "1000", "1 000")]
+    [InlineData("od 1 000-2 000 zł", "2000", "2 000")]
+    [InlineData("10 000–20 000 EUR", "10000", "10 000")]
+    [InlineData("1'000-5'000 CHF", "5000", "5'000")]
+    [InlineData("1’050–1’500 Fr.", "1050", "1’050")]
+    [InlineData("saldo -Fr. 1'234.50", "-1234.50", "-Fr. 1'234.50")]
+    [InlineData("razem 1 234,56 EUR- netto", "1234.56", "1 234,56")]
+    [InlineData("razem 100,00 zł– brutto", "100", "100,00")]
+    [InlineData("1500 2500 3500", "2500", "2500")]
+    [InlineData("1200\n3400\n5600\n7800", "3400", "3400")]
+    [InlineData("10 X 1200 PLN", "1200", "1200")]
+    public void An_amount_is_not_taken_for_something_else(string text, string value, string printed) => A_number_is_found_as_it_is_printed(text, value, printed);
+
+    [Theory]
+    [InlineData("1 234\t567,89", "1234", "Exact")]
+    [InlineData("1 234\t567,89", "567.89", "Exact")]
+    [InlineData("1 234\n567,89", "1234", "Uncertain")]
+    [InlineData("1 234\n567,89", "567.89", "Uncertain")]
+    [InlineData("1 234\n567,89", "1234567.89", "Uncertain")]
+    public void Lines_may_cut_a_number_and_columns_do_not(string text, string value, string kind) =>
+        Assert.Equal(kind, Assert.Single(Text(text).LocateNumber(D(value))).Kind.ToString());
+
+    [Theory]
+    [InlineData("1 234\t567,89", "1234567.89")]
+    [InlineData("VAT 123 456 789", "123456789")]
+    [InlineData("REGON 123 456 789", "123456789")]
+    [InlineData("nr konta 12 345 678", "12345678")]
+    [InlineData("tel. 500 600", "500600")]
+    [InlineData("12 3456 7890 1234 5678 9012 3456", "3456")]
+    [InlineData("3456 7890 1234\n5678 9012 3456", "9012")]
+    [InlineData("Kaufpreis: 12.500,- EUR", "12.5")]
+    public void An_account_is_not_an_amount(string text, string value) => Assert.Empty(Text(text).LocateNumber(D(value)));
+
+    [Theory]
+    [InlineData("Fr. (1'234.50)", "-1234.50")]
+    [InlineData("(1 234,56) zł.", "-1234.56")]
+    [InlineData("$  (1,234.56)", "-1234.56")]
+    [InlineData("( 1,234.56 )", "-1234.56")]
+    [InlineData("1 234,56 zł.", "1234.56")]
+    public void A_loss_is_a_loss_also_with_spaces_and_short_forms(string text, string value) => Assert.Equal(D(value), Assert.Single(Column(text).Values()));
+
+    [Theory]
+    [InlineData("1.234", 1234, "1234", "Comma")]
+    [InlineData("1,234", 1234, "1234", "Point")]
+    [InlineData("1,234", 1.234, "1.234", "Comma")]
+    [InlineData("1,234", 1234000, "1234000", "Unknown")]
+    [InlineData("1.234%", 12.34, "12.34", "Comma")]
+    public void The_number_behind_a_cell_tells_what_its_mark_means(string text, double number, string value, string mark)
+    {
+        var document = Doc(new Table(1, 1, [new TableCell(0, 0, text) { Number = number }]));
+        Assert.NotEmpty(document.LocateNumber(D(value)));
+        Assert.Equal(mark, document.FindDecimalMark().ToString());
+    }
+
+    [Theory]
+    [InlineData("1. 05. 03. 2026", "2026-03-05")]
+    [InlineData("2026-03-05–2026-03-10", "2026-03-05")]
+    [InlineData("2026-03-05–2026-03-10", "2026-03-10")]
+    [InlineData("05.03.2026–10.03.2026", "2026-03-10")]
+    [InlineData("5TH DAY OF MARCH, 2026", "2026-03-05")]
+    [InlineData("1ER MARS 2026", "2026-03-01")]
+    [InlineData("5 DE MARZO DE 2026", "2026-03-05")]
+    [InlineData("5 III 2026 r.", "2026-03-05")]
+    public void A_date_keeps_its_day(string text, string date) => Assert.Equal(QuoteMatchKind.Exact, Assert.Single(Text(text).LocateDate(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture))).Kind);
+
+    [Theory]
+    [InlineData("1. 05. 03. 2026", "2003-05-01")]
+    [InlineData("10 X 1200 PLN", "1200-10-10")]
+    [InlineData("5 X 2000 EUR", "2000-10-05")]
+    [InlineData("12 V 2400", "2400-05-12")]
+    [InlineData("Annex I 10, 2000", "2000-01-10")]
+    public void A_size_is_not_a_date(string text, string date) => Assert.Empty(Text(text).LocateDate(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture)));
+
+    [Fact]
+    public void No_more_places_than_asked_for()
+    {
+        var document = Text("100 oraz 100.0 oraz (100) i 1,100 i 01/05/26, 2026-05-01");
+        Assert.Single(document.LocateNumber(100, maxMatches: 1));
+        Assert.Single(document.LocateDate(new(2026, 5, 1), maxMatches: 1));
+    }
+
     [Fact]
     public void The_rest_of_the_document_tells_what_a_mark_means()
     {

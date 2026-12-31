@@ -60,21 +60,25 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
     /// <summary>The number as the one behind the cell decides it, when the text shows that one, rounded or in thousands; otherwise null.</summary>
     public PrintedNumber? Showing(decimal exact)
     {
-        foreach (var one in (ReadOnlySpan<PrintedNumber>)(Doubt == 0 ? [this] : [In(DecimalMark.Point), In(DecimalMark.Comma)]))
+        // Many sheets show a loss in red and without its sign, so only a minus too many speaks against it.
+        if (exact > 0 && Value != 0 && Sign == Sign.Minus) return null;
+        var known = this with { Sign = exact < 0 && Value != 0 ? Sign.Minus : Sign.Plus, IsLoose = false, Behind = exact };
+        // 1.234 over 1234 has groups, and over 1.234 decimals. Over 1234000 it may be either, in thousands or in millions, so there the mark stays in doubt.
+        if (Doubt != 0)
+            foreach (var mark in (ReadOnlySpan<DecimalMark>)[DecimalMark.Point, DecimalMark.Comma])
+                if (In(mark) is var one && one.Shows(exact, 1)) return known with { Value = one.Value, LastDigit = one.LastDigit, Doubt = '\0', Proves = mark, Proof = 3 };
+        for (var thousands = 1.0; thousands <= 1e9; thousands *= 1000)
         {
-            var (size, printed, room) = (Math.Abs((double)exact), (double)one.Value / Of, 0.5000001 * Math.Pow(10, one.LastDigit) / Of);
-            // Many sheets show a loss in red and without its sign, so only a minus too many speaks against it.
-            if (exact > 0 && one.Value != 0 && Sign == Sign.Minus) return null;
-            for (var thousands = 1.0; thousands <= 1e9; thousands *= 1000)
-                if (Math.Abs(printed * thousands - size) <= room * thousands + 1e-12 * size)
-                    return one with
-                    {
-                        Sign = exact < 0 && one.Value != 0 ? Sign.Minus : Sign.Plus, IsLoose = false, Behind = exact,
-                        Proves = Doubt == 0 ? Proves : (Doubt == ',') == (one.LastDigit == 0) ? DecimalMark.Point : DecimalMark.Comma, Proof = Doubt == 0 ? Proof : (byte)3,
-                    };
-                else if (one.Value == 0) break;
+            if (Shows(exact, thousands)) return known;
+            if (Value == 0) break;
         }
         return null;
+    }
+
+    private bool Shows(decimal exact, double thousands)
+    {
+        var (size, printed, room) = (Math.Abs((double)exact), (double)Value / Of, 0.5000001 * Math.Pow(10, LastDigit) / Of);
+        return Math.Abs(printed * thousands - size) <= room * thousands + 1e-12 * size;
     }
 
     /// <summary>12% is both 12 and 0.12.</summary>

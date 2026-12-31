@@ -9,7 +9,7 @@ namespace Skan.Values;
 /// </summary>
 internal sealed class NumberReader
 {
-    private const int MostDigits = 28, MostGroups = 4, FarBack = 24;
+    private const int MostDigits = 28, MostGroups = 4, FarBack = 24, MostSpaces = 12;
 
     /// <summary>Digits with single marks between them: 1.234,56.</summary>
     private readonly record struct Atom(int Start, int End, bool IsPlain, bool AfterBreak)
@@ -20,7 +20,7 @@ internal sealed class NumberReader
     // The two letters that stand for a country may belong to an account, so only currencies are here. Case matters: "try" and "all" are words.
     private static readonly FrozenSet<string> Currencies = FrozenSet.Create(StringComparer.Ordinal,
         "PLN", "EUR", "USD", "GBP", "CHF", "CZK", "SEK", "NOK", "DKK", "ISK", "HUF", "RON", "BGN", "RSD", "UAH", "RUB", "TRY", "JPY", "CNY", "HKD", "SGD", "KRW", "INR", "AUD", "CAD", "NZD", "ZAR", "BRL",
-        "MXN", "ILS", "AED", "SAR", "THB", "IDR", "MYR", "PHP", "VND", "XDR", "TL", "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "Ft", "lei", "Rs", "euro", "Euro", "EURO", "eur", "Eur", "pln", "usd");
+        "MXN", "ILS", "AED", "SAR", "THB", "IDR", "MYR", "PHP", "VND", "XDR", "TL", "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "SFr", "Ft", "lei", "Rs", "euro", "Euro", "EURO", "eur", "Eur", "pln", "usd");
 
     private static readonly FrozenSet<string> Units = FrozenSet.Create(StringComparer.Ordinal,
         "kg", "dag", "mg", "km", "cm", "mm", "ml", "ha", "min", "sek", "szt", "tys", "mln", "mld", "bn", "GB", "MB", "TB", "KB", "kB", "kW", "MW", "GW", "kWh", "MWh", "GWh", "kWp", "Hz", "kHz", "MHz", "GHz",
@@ -28,6 +28,12 @@ internal sealed class NumberReader
 
     private static readonly FrozenSet<string> Identifiers = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
         "NIP", "REGON", "PESEL", "KRS", "BDO", "IBAN", "NRB", "BIC", "SWIFT", "tel", "telefon", "phone", "fax", "faks", "mobile", "kom", "konto", "konta", "rachunek", "rachunku", "account", "ISBN", "ISSN", "EAN", "VAT", "IČO", "DIČ", "USt", "SIREN", "SIRET", "NIF", "CIF");
+
+    /// <summary>Words that name an account as well as an amount: "VAT 1 500", "saldo konta 50 000". After them only what is too long for an amount without a currency is a number of something.</summary>
+    private static readonly FrozenSet<string> AlsoOfAmounts = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "konto", "konta", "rachunek", "rachunku", "account", "VAT", "USt");
+
+    /// <summary>Currencies that are short forms, which some write with a dot: "Fr. 20", "20 zł.".</summary>
+    private static readonly FrozenSet<string> Shortened = FrozenSet.Create(StringComparer.Ordinal, "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "SFr", "Rs");
 
     private readonly List<Atom> _atoms = [];
     private readonly HashSet<int> _identifying = [];
@@ -80,8 +86,9 @@ internal sealed class NumberReader
                 at++;
             }
             _atoms.Add(new(start, at, isPlain, afterBreak));
-            if (at + 1 >= text.Length || !IsSpace(text[at]) || !char.IsAsciiDigit(text[at + 1])) return at;
-            afterBreak = text[at] is '\n' or '\r' or '\t';
+            // What a tab parts are columns, and never one number.
+            if (at + 1 >= text.Length || !IsSpace(text[at]) || text[at] == '\t' || !char.IsAsciiDigit(text[at + 1])) return at;
+            afterBreak = text[at] is '\n' or '\r';
             at++;
         }
     }
@@ -95,7 +102,7 @@ internal sealed class NumberReader
             if (_identifying.Contains(i)) { i++; continue; }
             int next = i + 1, breaks = 0;
             var first = _atoms[i];
-            if (first is { IsPlain: true, Length: <= 3 } && text[first.Start] != '0')
+            if (first is { IsPlain: true, Length: <= 3 } && text[first.Start] != '0' && !IsAfterPoint(text, first.Start))
                 while (next < _atoms.Count && _atoms[next] is var atom && !_identifying.Contains(next) && (atom.IsPlain ? atom.Length == 3 : IsLastGroup(text[atom.Start..atom.End])))
                 {
                     if (atom.AfterBreak) breaks++;
@@ -108,7 +115,19 @@ internal sealed class NumberReader
                 // Lines of a cell, a row of five numbers of three digits, or the 94 103 on the axis "73 83 94 103", are as likely numbers of their own.
                 var isLoose = breaks > 0 || next - i > MostGroups || _atoms[next - 1].IsPlain && text[first.End] == ' ' && (i > 0 && _atoms[i - 1].IsPlain || next < _atoms.Count && _atoms[next].IsPlain);
                 end = Math.Max(end, One(text, first.Start, _atoms[next - 1].End, true, isLoose));
-                if (isLoose) for (; i < next; i++) end = Math.Max(end, One(text, _atoms[i].Start, _atoms[i].End, false, true));
+                if (isLoose)
+                {
+                    // Each line by itself: the 1 234 above 567,89.
+                    if (breaks > 0)
+                        for (var line = i; line < next;)
+                        {
+                            var last = line + 1;
+                            while (last < next && !_atoms[last].AfterBreak) last++;
+                            if (last > line + 1) end = Math.Max(end, One(text, _atoms[line].Start, _atoms[last - 1].End, true, true));
+                            line = last;
+                        }
+                    for (; i < next; i++) end = Math.Max(end, One(text, _atoms[i].Start, _atoms[i].End, false, true));
+                }
             }
             i = next;
         }
@@ -121,45 +140,58 @@ internal sealed class NumberReader
     /// <summary>Marks numbers of accounts, cards, taxes and phones, whose groups are not those of a quantity.</summary>
     private void FindIdentifiers(ReadOnlySpan<char> text)
     {
-        if (_atoms.Count < 3) { if (_atoms.Count == 2 && _atoms.TrueForAll(a => a.IsPlain) && IsNamed(text, _atoms[0].Start)) Mark(0, 1); return; }
-        int fours = 0, years = 0;
+        if (_atoms.Count < 3) { if (_atoms.Count == 2 && _atoms.TrueForAll(a => a.IsPlain) && IsNamed(text, 2)) Mark(0, 1); return; }
+        int fours = 0, years = 0, breaks = 0;
         for (var i = 0; i <= _atoms.Count; i++)
         {
             if (i < _atoms.Count && _atoms[i] is { IsPlain: true, Length: 4 } four)
             {
                 fours++;
+                if (four.AfterBreak && fours > 1) breaks++;
                 if (text[four.Start..four.End] is ['1', '8' or '9', ..] or ['2', '0' or '1', ..]) years++;
                 continue;
             }
-            // Four of them make a card, and three with what stands before and after them the middle of an account.
-            if (fours >= 3 && years < fours)
+            // Four of them make a card, and three with what stands before and after them the middle of an account. One line under the other they are a column of numbers.
+            if (fours >= 3 && years < fours && breaks * 3 < fours)
             {
                 var from = i - fours;
                 if (from > 0 && _atoms[from - 1] is { IsPlain: true, Length: <= 4 }) from--;
                 var to = i < _atoms.Count && _atoms[i] is { IsPlain: true, Length: <= 4 } ? i : i - 1;
-                Mark(from, to);
+                if (fours > 3 || from < i - fours && to == i) Mark(from, to);
             }
-            fours = years = 0;
+            fours = years = breaks = 0;
         }
         if (!_atoms[0].IsPlain || !_atoms[1].IsPlain || !_atoms[2].IsPlain) return;
         var count = 3;
         while (count < _atoms.Count && count < 12 && _atoms[count].IsPlain) count++;
         var isPhone = _atoms[0].Start > 0 && text[_atoms[0].Start - 1] == '+' && _atoms[0].Length <= 3 && _atoms[count - 1].End - _atoms[0].Start >= 10;
-        if (isPhone || IsNamed(text, _atoms[0].Start)) Mark(0, count - 1);
+        if (isPhone || IsNamed(text, count)) Mark(0, count - 1);
         else if (_atoms.Count == 4 && count == 4 && (_atoms[0].Length, _atoms[1].Length, _atoms[2].Length, _atoms[3].Length) is (3, 3, 2, 2) or (3, 2, 2, 3) or (2, 3, 2, 2)) Mark(0, 3);    }
 
     private void Mark(int from, int to) { for (; from <= to; from++) _identifying.Add(from); }
 
-    /// <summary>Whether a word such as NIP or tel. stands before this place, perhaps with "nr" between.</summary>
-    private static bool IsNamed(ReadOnlySpan<char> text, int at)
+    /// <summary>Whether a word such as NIP or tel. stands before the first pieces, so many of them, perhaps with "nr" between, and they do not say themselves that they are an amount.</summary>
+    private bool IsNamed(ReadOnlySpan<char> text, int count)
     {
+        var at = _atoms[0].Start;
+        var isGrouped = _atoms[0].Length <= 3 && text[at] != '0';
+        for (var i = 1; i < count; i++) isGrouped &= _atoms[i].Length == 3;
+        if (isGrouped)
+        {
+            if (count < _atoms.Count && _atoms[count] is { IsPlain: false } last && IsLastGroup(text[last.Start..last.End])) return false;
+            var after = _atoms[count - 1].End;
+            if (after < text.Length && IsSpace(text[after])) after++;
+            var before = at > 0 && IsSpace(text[at - 1]) ? at - 1 : at;
+            if (CurrencyAfter(text, after) > after || CurrencyBefore(text, before) < before) return false;
+        }
+        var isShort = isGrouped && _atoms[0].Length + 3 * (count - 1) < 8;
         for (var words = 0; words < 3; words++)
         {
             for (var steps = 0; at > 0 && steps < 3 && (char.IsWhiteSpace(text[at - 1]) || text[at - 1] is '.' or ':' or '+' or '(' or '-'); steps++) at--;
             var end = at;
             while (at > 0 && end - at < 12 && char.IsLetter(text[at - 1])) at--;
             if (at == end) return false;
-            if (Identifiers.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end])) return true;
+            if (Identifiers.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end])) return !isShort || !AlsoOfAmounts.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end]);
         }
         return false;
     }
@@ -173,12 +205,18 @@ internal sealed class NumberReader
             if (date.IsDigits) return end;
             isLoose = true; // the 31 of "31 grudnia 2026" is a number, but nobody's amount
         }
-        if (!Value(text[start..end], isSpaced, out var number)) return end;
+        // What follows a point is read together with it: 05 is no number, .05 is.
+        var number = new PrintedNumber(0, 0, 0, '\0');
+        if (!IsAfterPoint(text, start) && !Value(text[start..end], isSpaced, out number)) return end;
         var (from, to) = (start, end);
         if (!Before(text, ref from, ref number, ref isLoose) || !After(text, ref to, ref number, ref isLoose)) return end;
         Around(text, start, end, from, to, number with { IsLoose = isLoose });
         return Math.Max(end, to);
     }
+
+    /// <summary>Whether the digits from here on follow a point that begins a number: .5</summary>
+    private static bool IsAfterPoint(ReadOnlySpan<char> text, int at) =>
+        at > 0 && text[at - 1] == '.' && (at == 1 || IsSpace(text[at - 2]) || text[at - 2] is '(' or '-' or '+' or '\u2212' || char.GetUnicodeCategory(text[at - 2]) == UnicodeCategory.CurrencySymbol);
 
     /// <summary>Whether the number may begin here; takes ".5" to its mark.</summary>
     private bool Before(ReadOnlySpan<char> text, ref int from, ref PrintedNumber number, ref bool isLoose)
@@ -191,7 +229,7 @@ internal sealed class NumberReader
             case '_' or '@' or '\\': return false;
             case '/': return !IsDigit(text, from - 2) && !IsLetter(text, from - 2);
             case ':': return !IsDigit(text, from - 2);
-            case '.' when from == 1 || IsSpace(text[from - 2]) || text[from - 2] is '(' or '-' or '+' or '\u2212' || char.GetUnicodeCategory(text[from - 2]) == UnicodeCategory.CurrencySymbol:
+            case '.' when IsAfterPoint(text, from):
                 var rest = from;
                 while (rest < text.Length && char.IsAsciiDigit(text[rest])) rest++;
                 if (rest < text.Length && text[rest] is '.' or ',' && IsDigit(text, rest + 1) || rest - from > MostDigits) return false;
@@ -226,7 +264,10 @@ internal sealed class NumberReader
         {
             var end = to + 1;
             while (end < text.Length && end < to + 4 && IsAnyDash(text[end])) end++;
-            if (end == text.Length || !char.IsLetterOrDigit(text[end])) to = end; // 1 234,-
+            if (end < text.Length && char.IsLetterOrDigit(text[end])) return true;
+            to = end; // 1 234,-
+            // In 12.500,- the comma is where the decimals would begin, so the point is not.
+            if (number.Doubt != 0) number = number.Doubt == c ? number with { Doubt = '\0' } : number with { Doubt = '\0', Proves = c == ',' ? DecimalMark.Comma : DecimalMark.Point, Proof = 3 };
             return true;
         }
         if (char.GetUnicodeCategory(c) == UnicodeCategory.OtherNumber)
@@ -254,8 +295,10 @@ internal sealed class NumberReader
         if (left > 1 && (DateReader.IsDash(text[left - 1]) || text[left - 1] == '/') && char.IsLetterOrDigit(text[left - 2])) return false;
         if (right + 1 < text.Length && (DateReader.IsDash(text[right]) || text[right] == '/') && char.IsAsciiDigit(text[right + 1])) return false;
         if (left > 0 && char.IsLetter(text[left - 1]) && CurrencyBefore(text, left) == left) return false;
-        if (text[left] == '0' && IsDigit(text, left + 1) || text[dash + 1] == '0' && IsDigit(text, dash + 2)) return false; // 00-950
-        isLoose |= (dash - left, right - dash - 1) is (2, 3) or (3, 4); // 31-234 may be a postal code
+        // The 000 of 1 000-2 000 is the last group of a number.
+        var isGroup = dash - left == 3 && left > 1 && (text[left - 1] is '\'' or '\u2019' || IsSpace(text[left - 1])) && char.IsAsciiDigit(text[left - 2]);
+        if (text[left] == '0' && IsDigit(text, left + 1) && !isGroup || text[dash + 1] == '0' && IsDigit(text, dash + 2)) return false; // 00-950
+        isLoose |= !isGroup && (dash - left, right - dash - 1) is (2, 3) or (3, 4); // 31-234 may be a postal code
         return true;
     }
 
@@ -302,7 +345,8 @@ internal sealed class NumberReader
         near = right < text.Length && IsSpace(text[right]) ? right + 1 : right;
         if (CurrencyAfter(text, near) is var after && after > near) right = after;
         var isAmount = text[start..end].ContainsAnyExceptInRange('0', '9');
-        if (said is null && right < text.Length && DateReader.IsDash(text[right]) && !DateReader.IsDash(text[to - 1]) && (right + 1 == text.Length || !char.IsLetterOrDigit(text[right + 1])))
+        // "100 zł- netto" has a dash of the sentence, unlike "100,00- zł".
+        if (said is null && (right == to || left <= _first && right + 1 >= _last) && right < text.Length && DateReader.IsDash(text[right]) && !DateReader.IsDash(text[to - 1]) && (right + 1 == text.Length || !char.IsLetterOrDigit(text[right + 1])))
         {
             // 1 234,56- is how some programs of accountants write it; after a small whole number the dash is more often one of the sentence, or of a range that goes on in the next line.
             var next = right + 1;
@@ -315,13 +359,14 @@ internal sealed class NumberReader
             }
         }
         var hasUnit = number.Of != 1 || right - left > to - from;
-        if (left > 0 && text[left - 1] == '(' && right < text.Length && text[right] == ')')
+        int open = Back(text, left), close = On(text, right);
+        if (open > 0 && text[open - 1] == '(' && close < text.Length && text[close] == ')')
         {
-            (left, right) = (left - 1, right + 1);
-            var hasMoney = right - left > to - from + 2;
-            near = left > 0 && IsSpace(text[left - 1]) ? left - 1 : left; // $(5) and (5) zł
+            var hasMoney = right - left > to - from;
+            (left, right) = (open - 1, close + 1);
+            near = Back(text, left); // $(5), $  (5) and (5) zł
             if (CurrencyBefore(text, near) is var outside && outside < near) (left, hasMoney) = (outside, true);
-            near = right < text.Length && IsSpace(text[right]) ? right + 1 : right;
+            near = On(text, right);
             if (CurrencyAfter(text, near) is var behind && behind > near) (right, hasMoney) = (behind, true);
             var isAlone = left <= _first && right >= _last;
             // Alone in a cell it is a loss, but (12) may be the number of a column or of a note.
@@ -334,6 +379,19 @@ internal sealed class NumberReader
         // "round(60,60),2" is a program, "[1,2]" a list, and neither has decimals.
         if (number.Proof == 1 && !isAll && !(from == 0 || IsSpace(text[from - 1])) | !(to == text.Length || IsSpace(text[to]) || to + 1 == text.Length || text[to] is '.' or ',' or ';' or ':' && IsSpace(text[to + 1]))) number = number with { Proof = 0 };
         _to.Add(number with { Start = from, End = to, Sign = number.Value == 0 ? Sign.Plus : said ?? Sign.Plus, IsAll = isAll });
+    }
+
+    /// <summary>Over the spaces before a place or after it. Sheets fill the room between a currency and its number with them.</summary>
+    private static int Back(ReadOnlySpan<char> text, int at)
+    {
+        for (var steps = 0; steps < MostSpaces && at > 0 && IsSpace(text[at - 1]); steps++) at--;
+        return at;
+    }
+
+    private static int On(ReadOnlySpan<char> text, int at)
+    {
+        for (var steps = 0; steps < MostSpaces && at < text.Length && IsSpace(text[at]); steps++) at++;
+        return at;
     }
 
     /// <summary>The sign that stands before this place, which is moved over it; null when there is none, or when the dash is one between words or numbers.</summary>
@@ -427,6 +485,9 @@ internal sealed class NumberReader
         return true;
     }
 
+    /// <summary>Whether a currency follows, perhaps after a space.</summary>
+    public static bool HasCurrencyAfter(ReadOnlySpan<char> text, int at) => On(text, at) is var near && CurrencyAfter(text, near) > near;
+
     /// <summary>Where a currency that ends here begins; the same place when there is none.</summary>
     private static int CurrencyBefore(ReadOnlySpan<char> text, int at)
     {
@@ -438,8 +499,9 @@ internal sealed class NumberReader
             while (start > 0 && at - start < 4 && char.IsAsciiLetterUpper(text[start - 1])) start--; // US$
             return start > 0 && char.IsLetter(text[start - 1]) ? at - 1 : start;
         }
-        while (start > 0 && at - start < 5 && char.IsLetter(text[start - 1])) start--;
-        return start < at && !IsLetter(text, start - 1) && Currencies.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[start..at]) ? start : at;
+        var end = text[at - 1] == '.' ? --start : at;
+        while (start > 0 && end - start < 5 && char.IsLetter(text[start - 1])) start--;
+        return start < end && !IsLetter(text, start - 1) && (end == at ? Currencies : Shortened).GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[start..end]) ? start : at;
     }
 
     /// <summary>Where a currency that starts here ends; the same place when there is none.</summary>
@@ -449,6 +511,8 @@ internal sealed class NumberReader
         if (char.GetUnicodeCategory(text[at]) == UnicodeCategory.CurrencySymbol) return at + 1;
         var end = at;
         while (end < text.Length && end - at < 5 && char.IsLetter(text[end])) end++;
-        return end > at && !IsLetter(text, end) && Currencies.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end]) ? end : at;
+        if (end == at || IsLetter(text, end) || !Currencies.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end])) return at;
+        // The dot of "20 zł." may also end the sentence, which does no harm: it does not belong to the number either way.
+        return end < text.Length && text[end] == '.' && Shortened.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text[at..end]) ? end + 1 : end;
     }
 }

@@ -116,12 +116,12 @@ internal sealed class ValueIndex
         private readonly List<QuoteMatch> _sure = [], _behind = [], _unsure = [];
         private readonly AreaFinder _finder = new(index._document, wholeNumbers: true);
 
-        public IReadOnlyList<QuoteMatch> Matches => [.. _sure, .. _behind, .. _unsure];
+        public IReadOnlyList<QuoteMatch> Matches => [.. _sure.Concat(_behind).Concat(_unsure).Take(most)];
 
         public void Add(QuoteMatchKind kind, Place place, int start, int end)
         {
             var list = kind switch { QuoteMatchKind.Exact => _sure, QuoteMatchKind.Normalized => _behind, _ => _unsure };
-            if (list.Count >= most) return;
+            if (list.Count >= most || _sure.Count >= most) return;
             var block = index._document.Blocks[place.Block];
             var cell = place.Cell >= 0 ? ((Table)block).Cells[place.Cell] : null;
             var text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);

@@ -46,6 +46,9 @@ internal static class DateReader
 
     public static bool IsDash(char c) => c is '-' or '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2212';
 
+    /// <summary>The dash between two dates, when they have a shorter one inside.</summary>
+    private static bool IsLong(char c) => c is '\u2012' or '\u2013';
+
     private static char Kind(char c) => IsDash(c) ? '-' : c is '.' or '/' ? c : '\0';
 
     private static bool IsDate(int year, int month, int day) => year is >= 1000 and <= 2999 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month);
@@ -56,10 +59,12 @@ internal static class DateReader
         if (end >= text.Length || Kind(text[end]) is '\0') return null;
         var mark = Kind(text[end]);
         // A part of something longer: 1.31.12.2026, FV/1/12/2026.
-        if (start > 1 && Kind(text[start - 1]) == mark && (char.IsAsciiDigit(text[start - 2]) || mark != '.' && char.IsLetter(text[start - 2]))) return null;
+        if (start > 1 && Kind(text[start - 1]) == mark && !(IsLong(text[start - 1]) && !IsLong(text[end])) && (char.IsAsciiDigit(text[start - 2]) || mark != '.' && char.IsLetter(text[start - 2]))) return null;
         if (!Next(text, end, mark, out var second, out var afterSecond) || afterSecond - second > 2 || afterSecond >= text.Length || Kind(text[afterSecond]) != mark) return null;
         if (!Next(text, afterSecond, mark, out var third, out var stop)) return null;
-        if (stop + 1 < text.Length && Kind(text[stop]) == mark && char.IsAsciiDigit(text[stop + 1])) return null;
+        // 2026-01-05–2026-01-10 are two dates, and the last one of 1. 05. 03. 2026 begins after the first number.
+        if (stop + 1 < text.Length && Kind(text[stop]) == mark && !(IsLong(text[stop]) && !IsLong(text[end]))
+            && (char.IsAsciiDigit(text[stop + 1]) || mark == '.' && stop - third < 4 && text[stop + 1] == ' ' && stop + 2 < text.Length && char.IsAsciiDigit(text[stop + 2]))) return null;
         int a = Value(text[start..end]), b = Value(text[second..afterSecond]), length = stop - third;
         if (end - start == 4) return length <= 2 && IsDate(a, b, Value(text[third..stop])) ? new(start, stop, a, b, Value(text[third..stop])) { IsDigits = true } : null;
         if (length is not (2 or 4) || length == 2 && stop < text.Length && char.IsLetter(text[stop]) && text[stop] != 'r') return null;
@@ -90,7 +95,9 @@ internal static class DateReader
         at = Joining(text, at);
         var word = Letters(text, at);
         if (MonthNames.Of(text[at..word]) is not (> 0 and var month)) return null;
-        return Year(text, word, start, Value(text[start..end]), month);
+        if (Year(text, word, start, Value(text[start..end]), month) is not { } date) return null;
+        // 5 X 2000 EUR and 10 X 1200 are sizes and amounts, 5 X 2026 is a date.
+        return MonthNames.IsRoman(text[at..word]) && (date.Year is < 1900 or >= 2100 || NumberReader.HasCurrencyAfter(text, date.End)) ? null : date;
     }
 
     /// <summary>December 31, 2026.</summary>
@@ -100,7 +107,7 @@ internal static class DateReader
         for (var steps = 0; last > 0 && steps < 3 && (char.IsWhiteSpace(text[last - 1]) || text[last - 1] is '.' or '-'); steps++) last--;
         var first = last;
         while (first > 0 && last - first <= 16 && IsLetter(text[first - 1])) first--;
-        if (first == last || first > 0 && char.IsAsciiDigit(text[first - 1]) || MonthNames.Of(text[first..last]) is not (> 0 and var month)) return null;
+        if (first == last || first > 0 && char.IsAsciiDigit(text[first - 1]) || MonthNames.Of(text[first..last]) is not (> 0 and var month) || MonthNames.IsRoman(text[first..last])) return null;
         return Year(text, Suffix(text, end), first, Value(text[start..end]), month);
     }
 
@@ -133,7 +140,7 @@ internal static class DateReader
     private static int Suffix(ReadOnlySpan<char> text, int at)
     {
         var end = Letters(text, at);
-        if (end > at) return text[at..end] is "st" or "nd" or "rd" or "th" or "er" or "e" or "º" or "ª" ? end : at;
+        if (end > at) return IsOneOf(text[at..end], "st", "nd", "rd", "th", "er", "e", "º", "ª") ? end : at;
         return at < text.Length && text[at] == '°' ? at + 1 : at;
     }
 
@@ -145,13 +152,19 @@ internal static class DateReader
         return at;
     }
 
-    /// <summary>Passes over "of", "de", "del", "day of", "roku".</summary>
+    private static bool IsOneOf(ReadOnlySpan<char> word, params ReadOnlySpan<string> words)
+    {
+        foreach (var one in words) if (word.Equals(one, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>Passes over "of", "de", "del", "day of".</summary>
     private static int Joining(ReadOnlySpan<char> text, int at)
     {
         for (var words = 0; words < 2; words++)
         {
             var end = Letters(text, at);
-            if (end == at || end >= text.Length || !char.IsWhiteSpace(text[end]) || text[at..end] is not ("of" or "de" or "del" or "day")) break;
+            if (end == at || end >= text.Length || !char.IsWhiteSpace(text[end]) || !IsOneOf(text[at..end], "of", "de", "del", "day")) break;
             at = Glue(text, end, out _);
         }
         return at;

@@ -41,6 +41,9 @@ internal static class MonthNames
         return 0;
     }
 
+    /// <summary>Whether it is a month only because it is a number: X. What stands around has to say more then.</summary>
+    public static bool IsRoman(ReadOnlySpan<char> word) => word.Length <= 4 && !word.ContainsAnyExcept("IVX");
+
     private static char Plain(char c) => c switch
     {
         'ń' or 'ň' => 'n', 'ś' or 'š' => 's', 'ź' or 'ž' or 'ż' => 'z', 'ä' or 'á' or 'à' or 'â' => 'a', 'é' or 'ě' or 'è' or 'ê' => 'e', 'û' or 'ú' or 'ů' or 'ù' => 'u',
