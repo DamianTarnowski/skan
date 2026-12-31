@@ -62,7 +62,7 @@ internal sealed class Folder(int capacity)
         {
             var c = text[i];
             var next = i + 1 < text.Length ? text[i + 1] : '\0';
-            if (c > ' ' && c < '\x7F' && next < '\u0300')
+            if (c > ' ' && c < '\x7F' && c != '`' && next < '\u0300')
             {
                 Take(c, origin + i, Skan.Quotes.Before.None);
                 i++;
@@ -105,7 +105,7 @@ internal sealed class Folder(int capacity)
             if (char.IsLetter(_last) && char.IsLetter(c)) mark |= _hyphen && _space && !_spaceBeforeDash ? Skan.Quotes.Before.Break : Skan.Quotes.Before.Dash;
             else
             {
-                if (char.IsAsciiDigit(c) && !_space && (_spaceBeforeDash || _last == '\0')) mark |= Skan.Quotes.Before.Minus;
+                if (char.IsAsciiDigit(c) && !_space && (_spaceBeforeDash || _last is '\0' or '(' or '[' or '{' or '=' or ':' or ',' or ';' or '<' or '>' or '/' or '*')) mark |= Skan.Quotes.Before.Minus;
                 Put('-', _dashAt, Skan.Quotes.Before.None);
             }
         }
@@ -150,9 +150,9 @@ internal sealed class Folder(int capacity)
         var part = text[..used];
         if (CanBeNormalized(part) && part.TryNormalize(to, out var written, NormalizationForm.FormKC))
         {
-            length = written;
-            for (var i = 0; i < length; i++)
-                if (Simple(to[i]) is var plain and not ('\0' or '\uFFFF')) to[i] = plain;
+            length = 0;
+            for (var i = 0; i < written; i++)
+                if (Simple(to[i]) is var plain and not '\uFFFF') to[length++] = plain == '\0' ? to[i] : plain;
             return used;
         }
         part.CopyTo(to);

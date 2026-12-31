@@ -22,8 +22,15 @@ internal ref struct JsonIn
     public static Document Read(string json, ReadLimits limits)
     {
         if (json.Length > limits.MaxBytes) throw TooLarge();
-        var bytes = Encoding.UTF8.GetBytes(json);
-        return bytes.Length > limits.MaxBytes ? throw TooLarge() : Read(bytes, limits);
+        // Counted a part at a time: all at once may be more than an int holds, and the bytes three times the limit.
+        var bytes = 0L;
+        for (int at = 0, next; at < json.Length; at = next)
+        {
+            next = Math.Min(json.Length, at + (1 << 20));
+            if (next < json.Length && char.IsHighSurrogate(json[next - 1])) next--;
+            if ((bytes += Encoding.UTF8.GetByteCount(json.AsSpan(at, next - at))) > limits.MaxBytes) throw TooLarge();
+        }
+        return Read(Encoding.UTF8.GetBytes(json), limits);
 
         JsonException TooLarge() => new($"The JSON is over {limits.MaxBytes} bytes.");
     }

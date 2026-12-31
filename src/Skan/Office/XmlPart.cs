@@ -76,7 +76,8 @@ internal sealed class XmlPart : IDisposable
     {
         string? a = null, b = null, c = null;
         for (var more = _xml.MoveToFirstAttribute(); more; more = _xml.MoveToNextAttribute())
-            if (_xml.LocalName == first) a = _xml.Value;
+            if (_xml.Prefix.Length > 0) continue; // none that is asked for has one, but xmlns:r looks like r
+            else if (_xml.LocalName == first) a = _xml.Value;
             else if (_xml.LocalName == second) b = _xml.Value;
             else if (_xml.LocalName == third) c = _xml.Value;
         _xml.MoveToElement();
@@ -92,6 +93,9 @@ internal sealed class XmlPart : IDisposable
     }
 
     public int? Int(string name) => int.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    /// <summary>A place or a size, which may be longer than an int: what is far outside of a slide must not fall back to its corner.</summary>
+    public long? Long(string name) => long.TryParse(this[name], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     /// <summary>The attribute "val", in which most properties of Office keep their value.</summary>
     public string? Val => this["val"];
@@ -111,7 +115,8 @@ internal sealed class XmlPart : IDisposable
     /// <summary>Starts a loop over the children of this element.</summary>
     public int Enter()
     {
-        if (_xml.IsEmptyElement || _broken) return -1;
+        // An element whose text was taken already leaves the reader at its end, and there is nothing in it any more.
+        if (_xml.IsEmptyElement || _xml.NodeType != XmlNodeType.Element || _broken) return -1;
         if (_xml.Depth < MostDepth) return _xml.Depth;
         _context.Warn(WarningKind.LeftOut, $"What is nested deeper than {MostDepth} levels was left out.");
         return -1;
@@ -143,7 +148,7 @@ internal sealed class XmlPart : IDisposable
 
     private bool IsText => _xml.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace or XmlNodeType.CDATA;
 
-    /// <summary>Appends the text of this element and of everything in it, or the text the reader stands at.</summary>
+    /// <summary>Appends the text of this element and of everything in it, or the text the reader stands at. Text that is not counted yet, because it may be used many times or never, still may not fill the memory.</summary>
     public void CopyText(StringBuilder to, bool count = true)
     {
         if (IsText) { Copy(to, count); return; }
@@ -157,7 +162,9 @@ internal sealed class XmlPart : IDisposable
     {
         try
         {
-            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n)) if (count) _context.Characters(n);
+            for (int n; (n = _xml.ReadValueChunk(_buffer, 0, _buffer.Length)) > 0; to.Append(_buffer, 0, n))
+                if (count) _context.Characters(n);
+                else if (to.Length + n > _context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"A text of the document has more than {_context.LargestPart} characters.");
         }
         catch (Exception e) when (e is XmlException or InvalidDataException) { Break(); }
     }
@@ -195,6 +202,9 @@ internal sealed class XmlPart : IDisposable
         }
         return _buffer.AsSpan(0, length);
     }
+
+    /// <summary>Counts work done with what was read.</summary>
+    public void Work(long steps) => _context.Work(steps);
 
     private bool Move()
     {

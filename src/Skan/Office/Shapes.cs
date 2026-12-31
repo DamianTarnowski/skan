@@ -1,3 +1,4 @@
+using System.Globalization;
 using Skan.Reading;
 
 namespace Skan.Office;
@@ -37,8 +38,12 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         public double Height { get; init; }
         /// <summary>Colour of the background; null when it is not said here.</summary>
         public int? Background { get; set; }
+        /// <summary>The colours of the theme that are meant for paper and for text.</summary>
         public int Light { get; set; } = 0xFFFFFF;
         public int Dark { get; set; }
+        /// <summary>The colours that shapes here call background and text. A dark design takes the two of the theme the other way round.</summary>
+        public int Paper { get; set; } = 0xFFFFFF;
+        public int Ink { get; set; }
         public List<Placeholder> Placeholders { get; } = [];
         /// <summary>Where something is painted that may lie behind text.</summary>
         public List<Bounds?> Painted { get; } = [];
@@ -47,8 +52,9 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         public List<Block> TitleBlocks { get; } = [];
         public List<Block> Blocks { get; } = [];
 
-        public Placeholder? Find(string type, string? index)
+        public Placeholder? Find(string type, string? index, ReadContext context)
         {
+            context.Work(Placeholders.Count);
             // By number first; a master has no numbers, so there by kind, and every kind of content is the body.
             var found = index is null ? null : Placeholders.Find(p => p.Index == index);
             return found ?? Placeholders.Find(p => p.Type == type || Kind(p.Type) == Kind(type));
@@ -80,7 +86,7 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
 
     private Sheet _sheet = null!;
     private XmlPart _xml = null!;
-    private bool _places;
+    private bool _places, _clear; // the last colour cannot be seen through its transparency
 
     /// <summary>Reads the shapes under the current element into <see cref="Sheet.Blocks"/>.</summary>
     public void Read(XmlPart xml, Sheet sheet)
@@ -114,9 +120,9 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                 for (var at = _xml.Enter(); _xml.Next(at);)
                 {
                     if (found) continue;
-                    var before = _sheet.Blocks.Count + _sheet.TitleBlocks.Count + context.Hidden.Count;
+                    var before = _sheet.Blocks.Count + _sheet.TitleBlocks.Count + context.TimesHidden;
                     Tree(scale, hidden);
-                    found = _sheet.Blocks.Count + _sheet.TitleBlocks.Count + context.Hidden.Count > before;
+                    found = _sheet.Blocks.Count + _sheet.TitleBlocks.Count + context.TimesHidden > before;
                 }
                 break;
             case "nvGrpSpPr" or "grpSpPr" or "extLst" or "clientData" or "from" or "to" or "pos" or "ext": break;
@@ -151,10 +157,10 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         for (var at = _xml.Enter(); _xml.Next(at);)
             switch (_xml.Name)
             {
-                case "off": (left, top, said) = (_xml.Int("x") ?? 0, _xml.Int("y") ?? 0, true); break;
-                case "ext": (width, height) = (_xml.Int("cx") ?? 0, _xml.Int("cy") ?? 0); break;
-                case "chOff": (childLeft, childTop) = (_xml.Int("x") ?? 0, _xml.Int("y") ?? 0); break;
-                case "chExt": (childWidth, childHeight) = (_xml.Int("cx") ?? 0, _xml.Int("cy") ?? 0); break;
+                case "off": (left, top, said) = (_xml.Long("x") ?? 0, _xml.Long("y") ?? 0, true); break;
+                case "ext": (width, height) = (_xml.Long("cx") ?? 0, _xml.Long("cy") ?? 0); break;
+                case "chOff": (childLeft, childTop) = (_xml.Long("x") ?? 0, _xml.Long("y") ?? 0); break;
+                case "chExt": (childWidth, childHeight) = (_xml.Long("cx") ?? 0, _xml.Long("cy") ?? 0); break;
             }
         return said ? new(left, top, width, height, childLeft, childTop, childWidth, childHeight) : null;
     }
@@ -169,6 +175,7 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         var kind = _xml.Name;
         Relation? picture = null;
         var count = _sheet.Blocks.Count;
+        var empty = false;
         for (var at = _xml.Enter(); _xml.Next(at);)
             switch (_xml.Name)
             {
@@ -179,29 +186,40 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                         switch (_xml.Name)
                         {
                             case "xfrm": shape.Bounds = On(Place(), scale); break;
-                            case "solidFill": (shape.Fill, shape.Painted) = (Colour(), true); break;
+                            case "solidFill": (shape.Fill, shape.Painted) = (Colour(), true); if (_clear) (shape.Fill, shape.Painted, empty) = (null, false, true); break;
                             case "gradFill" or "pattFill" or "grpFill" or "blipFill": (shape.Fill, shape.Painted) = (Look.Unknown, true); break;
-                            case "noFill": shape.Painted = false; break;
+                            case "noFill": (shape.Painted, empty) = (false, true); break;
                         }
                     break;
-                case "style" when shape.Fill is null: (shape.Fill, shape.Painted) = (Look.Unknown, true); break; // the theme may fill it
+                case "style" when shape.Fill is null && !empty:
+                    for (var inner = _xml.Enter(); _xml.Next(inner);)
+                        if (_xml.Name == "fillRef" && _xml.Int("idx") is not 0) (shape.Fill, shape.Painted) = (Look.Unknown, true); // the theme fills it
+                    break;
                 case "blipFill":
                     for (var inner = _xml.Enter(); _xml.Next(inner);) if (_xml.Name == "blip") picture = Related(_xml.Prefixed("embed"));
                     break;
                 case "txBody" when _places: Place(shape); break;
                 case "txBody": Text(shape); break;
                 case "graphic":
-                    for (var inner = _xml.Enter(); _xml.Next(inner);) if (_xml.Name == "graphicData") Graphic(shape);
+                    for (var inner = _xml.Enter(); _xml.Next(inner);) if (_xml.Name == "graphicData") Graphic(shape, scale);
                     break;
             }
         if (kind == "pic")
         {
             shape.Painted = true;
-            if (!shape.Hidden && !_places) _sheet.Blocks.Add(embedded.Picture(picture, shape.Description, _sheet.Page, bounds: shape.Bounds));
+            Show(embedded.Picture(picture, shape.Description, _sheet.Page, bounds: shape.Bounds));
         }
-        else if (!shape.Hidden && !_places && shape.Description is not null && shape.Placeholder is null && _sheet.Blocks.Count == count) // a drawing that only says what it shows
-            _sheet.Blocks.Add(embedded.Picture(null, shape.Description, _sheet.Page, bounds: shape.Bounds));
+        else if (shape.Description is not null && shape.Placeholder is null && _sheet.Blocks.Count == count) // a drawing that only says what it shows
+            Show(embedded.Picture(null, shape.Description, _sheet.Page, bounds: shape.Bounds));
         if (shape.Painted) _sheet.Painted.Add(shape.Bounds);
+
+        void Show(Picture made)
+        {
+            if (_places) return;
+            var unseen = Unseen(shape);
+            if (unseen is { } why && made.Description is { } text) context.Hide(text, why, _sheet.Page, shape.Bounds);
+            if (unseen is null || context.KeepHidden) _sheet.Blocks.Add(made);
+        }
     }
 
     private void Names(Shape shape)
@@ -223,19 +241,30 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
     private int Colour()
     {
         var colour = Look.Unknown;
+        _clear = false;
         for (var at = _xml.Enter(); _xml.Next(at);)
         {
             colour = _xml.Name switch
             {
                 "srgbClr" => Look.Rgb(_xml.Val) ?? Look.Unknown,
                 "sysClr" => Look.Rgb(_xml["lastClr"]) ?? Look.Unknown,
-                "schemeClr" => _xml.Val switch { "bg1" or "lt1" => _sheet.Light, "tx1" or "dk1" => _sheet.Dark, _ => Look.Unknown },
+                "schemeClr" => _xml.Val switch { "bg1" => _sheet.Paper, "tx1" => _sheet.Ink, "lt1" => _sheet.Light, "dk1" => _sheet.Dark, _ => Look.Unknown },
                 _ => Look.Unknown,
             };
-            for (var inner = _xml.Enter(); _xml.Next(inner);) colour = Look.Unknown; // changed by a tint or made transparent
+            for (var inner = _xml.Enter(); _xml.Next(inner);)
+            {
+                var alpha = _xml.Name == "alpha" ? Percent(_xml.Val) : null;
+                if (alpha is >= 100) continue;
+                colour = Look.Unknown; // changed by a tint or made transparent
+                _clear |= alpha is <= 5;
+            }
         }
         return colour;
     }
+
+    /// <summary>Percent as Office writes them, in thousandths, or as the standard would like them, with a sign.</summary>
+    private static double? Percent(string? text) => text is [.. var digits, '%'] ? double.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture, out var percent) ? percent : null
+        : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var thousandths) ? thousandths / 1000 : null;
 
     /// <summary>Reads the background of a slide, a layout or a master.</summary>
     public void Background(XmlPart xml, Sheet sheet)
@@ -249,28 +278,33 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                     else if (_xml.Name.EndsWith("Fill", StringComparison.Ordinal)) sheet.Background = Look.Unknown;
     }
 
-    private void Graphic(Shape shape)
+    private void Graphic(Shape shape, Scale scale)
     {
+        var hidden = Unseen(shape);
         for (var at = _xml.Enter(); _xml.Next(at);)
             switch (_xml.Name)
             {
-                case "tbl": Table(shape); break;
-                case "chart" when !shape.Hidden: embedded.Chart(Related(_xml.Prefixed("id")), _sheet.Blocks, _sheet.Page, bounds: shape.Bounds); break;
-                case "relIds" when !shape.Hidden: embedded.Diagram(Related(_xml.Prefixed("dm")), _sheet.Blocks, _sheet.Page, bounds: shape.Bounds); break;
-                case "AlternateContent" or "Choice" or "Fallback" or "oleObj" or "embed": Tree(Scale.None, shape.Hidden); break;
+                case "tbl": Table(shape, hidden); break;
+                case "chart" or "relIds" when !_places:
+                    var drawn = hidden is null ? _sheet.Blocks : [];
+                    if (_xml.Name == "chart") embedded.Chart(Related(_xml.Prefixed("id")), drawn, _sheet.Page, bounds: shape.Bounds);
+                    else embedded.Diagram(Related(_xml.Prefixed("dm")), drawn, _sheet.Page, bounds: shape.Bounds);
+                    if (hidden is { } why) embedded.Conceal(drawn, why, _sheet.Blocks, _sheet.Page, shape.Bounds);
+                    break;
+                case "AlternateContent" or "oleObj": One(scale, shape.Hidden); break;
             }
     }
 
     private void Text(Shape shape)
     {
         var type = shape.Placeholder;
-        var given = type is null ? null : _sheet.Below?.Find(type, shape.Index);
+        var given = type is null ? null : _sheet.Below?.Find(type, shape.Index, context);
         shape.Bounds ??= given?.Bounds;
         if (type is "sldImg") return;
         var title = type is "title" or "ctrTitle";
         var role = type switch { "dt" or "ftr" or "sldNum" => BlockRole.PageFooter, "hdr" => BlockRole.PageHeader, _ => BlockRole.Body };
         var usual = type is null or "title" or "ctrTitle" or "dt" or "ftr" or "sldNum" or "hdr" ? null : given?.Levels;
-        var hidden = shape.Hidden ? HiddenReason.Marked : Outside(shape.Bounds) ? HiddenReason.OutsidePage : (HiddenReason?)null;
+        var hidden = Unseen(shape);
         var blocks = new List<Block>();
         Body(blocks, usual, Behind(shape), hidden, role, shape.Bounds, title);
         if (!title || blocks.Count == 0) { _sheet.Blocks.AddRange(blocks); return; }
@@ -281,11 +315,13 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
     private void Place(Shape shape)
     {
         if (shape.Placeholder is not { } type) return;
-        var given = _sheet.Below?.Find(type, null);
+        var given = _sheet.Below?.Find(type, null, context);
         var levels = new Levels();
         for (var at = _xml.Enter(); _xml.Next(at);) if (_xml.Name == "lstStyle") levels = ListStyle(_xml);
         _sheet.Placeholders.Add(new(type, shape.Index, shape.Bounds ?? given?.Bounds, levels.Over(given?.Levels ?? _sheet.Body)));
     }
+
+    private HiddenReason? Unseen(Shape shape) => shape.Hidden ? HiddenReason.Marked : Outside(shape.Bounds) ? HiddenReason.OutsidePage : null;
 
     private bool Outside(Bounds? bounds) => _sheet.Width > 0 && bounds is { } b && (b.Right <= 0 || b.Bottom <= 0 || b.Left >= _sheet.Width || b.Top >= _sheet.Height);
 
@@ -365,16 +401,20 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                     case "r" or "fld": Run(); break;
                     case "br": text.Text.Append('\n'); break;
                     case "tab": text.Text.Append('\t'); break;
-                    case "oMath" or "oMathPara": Equations.Write(_xml, text.Text); break;
+                    case "oMath" or "oMathPara":
+                        var equation = text.Length;
+                        Equations.Write(_xml, text.Text, unseen.Text);
+                        Judge(equation, default, null);
+                        break;
                     case "endParaRPr": break;
                     case "AlternateContent":
                         var found = false;
                         for (var inner = _xml.Enter(); _xml.Next(inner);)
                         {
                             if (found) continue;
-                            var before = text.Length;
+                            var before = (text.Length, unseen.Length, context.TimesHidden);
                             Runs();
-                            found = text.Length > before;
+                            found = (text.Length, unseen.Length, context.TimesHidden) != before;
                         }
                         break;
                     default: Runs(); break;
@@ -391,16 +431,25 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                 {
                     var from = text.Length;
                     _xml.CopyText(text.Text);
-                    if (text.Length == from) continue;
-                    if ((hidden ?? (look.Hidden == true ? HiddenReason.Invisible : look.Unseen(behind))) is { } why && !string.IsNullOrWhiteSpace(text.Text.ToString(from, text.Length - from)))
-                    {
-                        if (unseen.Length > 0 && why != reason) context.Hide(unseen.Take().Text, reason, _sheet.Page, bounds);
-                        reason = why;
-                        unseen.Text.Append(text.Text, from, text.Length - from);
-                        if (!context.KeepHidden) { text.Text.Length = from; continue; }
-                    }
-                    text.Mark(from, look.Style, link);
+                    Judge(from, look, link);
                 }
+        }
+
+        void Judge(int from, Look look, string? link)
+        {
+            if (text.Length == from) return;
+            if ((hidden ?? (look.Hidden == true ? HiddenReason.Invisible : look.Unseen(behind))) is { } why && !text.IsBlank(from))
+            {
+                if (unseen.Length > 0 && why != reason) context.Hide(unseen.Take().Text, reason, _sheet.Page, bounds);
+                reason = why;
+                unseen.Text.Append(text.Text, from, text.Length - from);
+                if (!context.KeepHidden)
+                {
+                    text.Text.Length = from;
+                    return;
+                }
+            }
+            text.Mark(from, look.Style, link);
         }
     }
 
@@ -413,8 +462,13 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         for (var at = _xml.Enter(); _xml.Next(at);)
             switch (_xml.Name)
             {
-                case "ln": outlined = true; break;
-                case "solidFill": look.Colour = Colour(); break;
+                case "ln":
+                    for (var inner = _xml.Enter(); _xml.Next(inner);) if (_xml.Name.EndsWith("Fill", StringComparison.Ordinal)) outlined = _xml.Name != "noFill";
+                    break;
+                case "solidFill":
+                    look.Colour = Colour();
+                    if (_clear) look.Hidden = !outlined;
+                    break;
                 case "noFill": look.Hidden = !outlined; break;
                 case "highlight": look.Behind = Colour(); break;
                 case "hlinkClick" when Related(_xml.Prefixed("id")) is { External: true } target: link = Links.Safe(target.Target); break;
@@ -442,7 +496,7 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         };
     }
 
-    private void Table(Shape shape)
+    private void Table(Shape shape, HiddenReason? hidden)
     {
         var table = new TableBuilder(context);
         var headers = 0;
@@ -459,7 +513,7 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
                     int columns = Math.Clamp(_xml.Int("gridSpan") ?? 1, 1, 1_000), rows = _xml.Int("rowSpan") ?? 1;
                     var blocks = new List<Block>();
                     for (var cell = _xml.Enter(); _xml.Next(cell);)
-                        if (_xml.Name == "txBody") Body(blocks, null, Look.Unknown, shape.Hidden ? HiddenReason.Marked : null, BlockRole.Body, shape.Bounds);
+                        if (_xml.Name == "txBody") Body(blocks, null, Look.Unknown, hidden, BlockRole.Body, shape.Bounds);
                     var (text, spans) = TableBuilder.Flat(blocks, context);
                     table.Add(text, spans, columns, rows, listed: true);
                 }
@@ -471,6 +525,6 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
     public Sheet Open(string path, int? page, Sheet? below = null, double width = 0, double height = 0) => new()
     {
         Path = path, Relations = package.Relations(path), Page = page, Below = below, Width = width, Height = height,
-        Light = below?.Light ?? 0xFFFFFF, Dark = below?.Dark ?? 0,
+        Light = below?.Light ?? 0xFFFFFF, Dark = below?.Dark ?? 0, Paper = below?.Paper ?? 0xFFFFFF, Ink = below?.Ink ?? 0, Body = below?.Body ?? new(),
     };
 }

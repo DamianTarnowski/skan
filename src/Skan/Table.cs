@@ -5,6 +5,9 @@ namespace Skan;
 
 public sealed partial record Table
 {
+    /// <summary>Set for a part of a table that has hardly anything in it but room: it is written as the whole would be.</summary>
+    internal bool IsScattered { get; init; }
+
     /// <summary>The cell that covers this place, a merged one included; null when there is nothing.</summary>
     public TableCell? this[int row, int column]
     {

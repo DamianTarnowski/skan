@@ -9,6 +9,9 @@ internal sealed record CompoundEntry(int Id, string Name, byte Type, uint Left, 
 {
     public bool IsStorage => Type is 1 or 5;
     public bool IsStream => Type == 2;
+
+    /// <summary>Whether it has this name. The size of the letters does not count in a compound file ([MS-CFB] 2.6.4), and some programs write them all large or all small.</summary>
+    public bool Is(string name) => Name.Equals(name, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -125,6 +128,7 @@ internal sealed class CompoundFile
         uint sector = start, waiting = start;
         long length = 0, steps = 0, limit = 2;
         var pieces = new List<int>();
+        var circle = false;
         while (length < size && sector <= LastSector)
         {
             _context.Work();
@@ -132,11 +136,11 @@ internal sealed class CompoundFile
             pieces.Add(offset);
             length += _sector;
             sector = _next[sector];
-            if (sector == waiting) break;
+            if (circle = sector == waiting) break;
             if (++steps < limit) continue;
             (steps, limit, waiting) = (0, limit * 2, sector);
         }
-        if (size != long.MaxValue ? length < size : sector < LastSector) _context.Warn(WarningKind.Damaged, what + " is broken off or runs in a circle.");
+        if (circle || size != long.MaxValue ? length < size : sector < LastSector) _context.Warn(WarningKind.Damaged, what + " is broken off or runs in a circle.");
         length = Math.Min(length, size);
         _context.Unpacked(length);
         var bytes = new byte[length];
@@ -154,16 +158,19 @@ internal sealed class CompoundFile
     {
         _context.Unpacked(size);
         var bytes = new byte[size];
+        Span<uint> seen = stackalloc uint[SmallFile / SmallSector];
         for (var written = 0; written < size; written += SmallSector, sector = _nextSmall[sector])
         {
             _context.Work();
             var offset = (long)sector * SmallSector;
-            if (sector >= (uint)_nextSmall.Length || offset >= _small.Length)
+            var count = written / SmallSector;
+            if (sector >= (uint)_nextSmall.Length || offset + Math.Min(SmallSector, size - written) > _small.Length || seen[..count].Contains(sector))
             {
                 _context.Warn(WarningKind.Damaged, "A part of the file is broken off or runs in a circle.");
                 return bytes[..written];
             }
-            _small.AsSpan((int)offset, (int)Math.Min(Math.Min(SmallSector, _small.Length - offset), size - written)).CopyTo(bytes.AsSpan(written));
+            seen[count] = sector;
+            _small.AsSpan((int)offset, Math.Min(SmallSector, size - written)).CopyTo(bytes.AsSpan(written));
         }
         return bytes;
     }

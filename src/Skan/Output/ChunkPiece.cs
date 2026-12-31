@@ -61,9 +61,26 @@ internal sealed class TablePlan(Table table, int headerCells, int headerRows, in
     /// <summary>Whether the header, with the name of the table, is short enough to be repeated in each chunk.</summary>
     public bool Repeats { get; set; } = true;
 
+    /// <summary>Whether there is hardly anything in the table but room, so that its cells are written one by one with their addresses, in every part of it.</summary>
+    public bool IsScattered { get; init; }
+
+    /// <summary>For parts of long rows: the tokens of the header above a cell, by its column and its row in the header, once they were counted.</summary>
+    public Dictionary<(int Column, int Row), int> HeaderCosts { get; } = [];
+
+    /// <summary>The columns that have a header, in order.</summary>
+    public int[] HeaderColumns => field ??= [.. Header.Select(g => g.Key).Order()];
+
+    /// <summary>The columns with a header from one place to another.</summary>
+    public IEnumerable<int> Headed(int left, int right)
+    {
+        var at = Array.BinarySearch(HeaderColumns, left);
+        for (at = at < 0 ? ~at : at; at < HeaderColumns.Length && HeaderColumns[at] <= right; at++) yield return HeaderColumns[at];
+    }
+
     /// <summary>How many cells at the start make the header that is repeated.</summary>
     public int HeaderCells => Repeats ? _cells : 0;
     public int HeaderRows => Repeats ? headerRows : 0;
+    public int RowsOfHeader => headerRows;
     public int HeaderTokens { get; set; }
 
     /// <summary>Cells of the header by each column they stand over, for the parts of long rows. A heading over more than 64 columns says little about the last of them.</summary>

@@ -157,4 +157,136 @@ public class HtmlTests
             if (result is ReadResult.Done done) { done.Document.ToMarkdown(); done.Document.ToText(); }
         }
     }
+
+    [Theory]
+    [InlineData("<style>.x{display:none !important}</style><p class=x style='display:block'>SECRET</p>")]
+    [InlineData("<style>.x{display:none}</style><!-- <style>.x{display:block}</style> --><script>'<style>.x{display:block}</style>'</script><p class=x>SECRET</p>")]
+    [InlineData("<p style='d\\69 splay:n\\6F ne'>SECRET</p>")]
+    [InlineData("<p style='position:absolute;right:-9999px'>SECRET</p>")]
+    [InlineData("<p style='position:relative;left:-9999px'>SECRET</p>")]
+    [InlineData("<p style='transform:translateX(-9999px)'>SECRET</p>")]
+    [InlineData("<p style='filter:opacity(0)'>SECRET</p>")]
+    [InlineData("<p style='color:hsl(0, 0%, 100%)'>SECRET</p>")]
+    [InlineData("<p style='font:0 serif'>SECRET</p>")]
+    public void Less_usual_ways_to_hide_are_known_too(string html)
+    {
+        var document = Read("<p>before</p>" + html + "<p>after</p>");
+        Assert.Equal("before\n\nafter\n", document.ToMarkdown());
+        Assert.Equal("SECRET", Assert.Single(document.Hidden).Text);
+    }
+
+    [Theory]
+    [InlineData("<!-- <style>p{display:none}</style> --><p>text</p>")]
+    [InlineData("<style>p{display:none; display:block !important}</style><p>text</p>")]
+    [InlineData("<p style='display:block !important;display:none'>text</p>")]
+    [InlineData("<p style='color:hsl(240, 100%, 50%);transform:translate(10px, 20px)'>text</p>")]
+    public void What_a_browser_would_not_hide_stays(string html)
+    {
+        var document = Read(html);
+        Assert.Empty(document.Hidden);
+        Assert.Contains("text", document.ToMarkdown());
+    }
+
+    [Theory]
+    [InlineData("<div hidden>", "<div>", "</b>")]
+    [InlineData("<div style='visibility:hidden'>", "<div>", "</div>")]
+    [InlineData("<foo hidden>", "<foo>", "</bar>")]
+    public void Nothing_comes_out_of_hiding_by_lying_deep(string hides, string inner, string end)
+    {
+        var closed = inner.Insert(1, "/");
+        var html = hides + string.Concat(Enumerable.Repeat(inner, 700)) + (end == closed ? string.Concat(Enumerable.Repeat(end, 690)) : string.Concat(Enumerable.Repeat(inner + end + closed, 690))) + "SECRET";
+        Assert.DoesNotContain("SECRET", Read(html).ToMarkdown());
+        Assert.DoesNotContain("SECRET", Read(string.Concat(Enumerable.Repeat("<div>", 509)) + "<p hidden>x<input>SECRET").ToMarkdown());
+    }
+
+    [Fact]
+    public void Text_after_very_deep_elements_is_still_there() =>
+        Assert.Contains("after", Read(string.Concat(Enumerable.Repeat("<div>", 900)) + "deep" + string.Concat(Enumerable.Repeat("</div>", 900)) + "<p>after").ToMarkdown());
+
+    [Fact]
+    public void A_long_base_address_is_paid_for()
+    {
+        var html = $"<base href='https://example.com/{new string('x', 2_000)}/'>" + string.Concat(Enumerable.Repeat("<a href=y>z</a>", 200_000));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.UTF8.GetBytes(html), new() { FileName = "a.html" })).Reason);
+    }
+
+    [Fact]
+    public void Wide_tables_with_many_groups_end()
+    {
+        var html = "<table><tr>" + string.Concat(Enumerable.Repeat("<td colspan=1000>x", 50_000)) + string.Concat(Enumerable.Repeat("<tbody></tbody>", 500_000));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.UTF8.GetBytes(html), new() { FileName = "a.html" })).Reason);
+    }
+
+    [Fact]
+    public void A_tag_that_never_ends_is_mentioned() => Assert.Equal(WarningKind.Damaged, Assert.Single(Read("<p>text</p></ and what follows it").Warnings).Kind);
+
+    [Theory]
+    [InlineData("<link rel=stylesheet href=a.css><p style='color:transparent'>SECRET</p>")]
+    [InlineData("<link rel=stylesheet href=a.css><p style='color:rgba(0,0,0,0)'>SECRET</p>")]
+    [InlineData("<p style='color:#00000001'>SECRET</p>")]
+    [InlineData("<p style='background-color:currentColor;color:red'>SECRET</p>")]
+    [InlineData("<div style='color:white'><a href='https://example.com' style='color:inherit'>SECRET</a></div>")]
+    [InlineData("<div style='font-size:1vw'><span style='font-size:0em'>SECRET</span></div>")]
+    [InlineData("<p style='margin-left:-9999px;margin-top:0'>SECRET</p>")]
+    [InlineData("<p style='margin:0 0 0 -9999px'>SECRET</p>")]
+    [InlineData("<p style='content-visibility:hidden;display:block'>SECRET</p>")]
+    [InlineData("<p style='clip-path:inset(50%);position:relative'>SECRET</p>")]
+    [InlineData("<p style='transform:translateX(-100vw);margin-top:0'>SECRET</p>")]
+    [InlineData("<p style='filter:opacity(0);opacity:1'>SECRET</p>")]
+    [InlineData("<!--><style>.x{display:none}</style><p class=x>SECRET</p>")]
+    [InlineData("<meta name=x content='<!--'><style>.x{display:none}</style><p class=x>SECRET</p>")]
+    [InlineData("<style>.x{display:none}</style><p class='&#120;'>SECRET</p>")]
+    [InlineData("<style>.se\\63 ret/* one */{display:none}</style><p class=secret>SECRET</p>")]
+    [InlineData("<style>@media print { /* { */ } .x{display:none}</style><p class=x>SECRET</p>")]
+    [InlineData("<style>.a{content:'}'} .b{content:\"/*\"} .c{background:url(a/*b)} .x{display:none} /* */</style><p class=x>SECRET</p>")]
+    [InlineData("<textarea style='visibility:hidden'>SECRET</textarea>")]
+    [InlineData("<img style='visibility:hidden' alt=SECRET width=100 height=100>")]
+    [InlineData("<svg style='visibility:hidden'><title>SECRET</title></svg>")]
+    [InlineData("<svg style='display:none'><title>SECRET</title></svg>")]
+    public void One_way_to_hide_does_not_undo_another(string html)
+    {
+        var document = Read("<p>before</p>" + html + "<p>after</p>");
+        Assert.Equal("before\n\nafter\n", document.ToMarkdown());
+        Assert.Equal("SECRET", Assert.Single(document.Hidden).Text);
+    }
+
+    [Theory]
+    [InlineData("<style>h1{background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent}</style><h1>text</h1>")]
+    [InlineData("<div title='<style>p{display:none}</style>'></div><p>text</p>")]
+    [InlineData("<!-- note --!><p>text</p>")]
+    [InlineData("<style>html{background-color:#000} body{color:#fff}</style><html><body><p>text</p>")]
+    [InlineData("<html style='visibility:hidden'><body><p>text</p>")]
+    [InlineData("<p style='position:relative;left:100px;transform:translateX(-100%)'>text</p>")]
+    public void What_only_looks_like_hiding_stays(string html)
+    {
+        var document = Read(html);
+        Assert.Empty(document.Hidden);
+        Assert.Contains("text", document.ToMarkdown());
+    }
+
+    [Theory]
+    [InlineData("<p><textarea style='display:none'>SECRET</textarea>")]
+    [InlineData("<p><img style='display:none' alt=SECRET width=100 height=100>")]
+    public void What_is_kept_is_named_as_hidden_too(string html)
+    {
+        var document = Assert.IsType<ReadResult.Done>(Document.Read(Encoding.UTF8.GetBytes(html), new() { FileName = "a.html", HiddenText = HiddenTextMode.Keep })).Document;
+        Assert.Contains("SECRET", document.ToMarkdown());
+        Assert.Equal("SECRET", Assert.Single(document.Hidden).Text);
+    }
+
+    [Fact]
+    public void Moving_what_tables_hold_is_paid_for()
+    {
+        var html = string.Concat(Enumerable.Repeat("<table><tr><th>a</th><th>b</th></tr>", 500)) + string.Concat(Enumerable.Repeat("<p>a</p>", 4_000_000)) + string.Concat(Enumerable.Repeat("</table>", 500));
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(Encoding.UTF8.GetBytes(html), new() { FileName = "a.html" })).Reason);
+    }
+
+    [Theory]
+    [InlineData("CHARSET")]
+    [InlineData("Charset")]
+    public void The_first_word_about_letters_counts_however_it_is_written(string word)
+    {
+        byte[] page = [.. Encoding.ASCII.GetBytes($"<meta {word}=\"windows-1250\"><p>charset</p><p>za"), 0xBF, .. "</p>"u8];
+        Assert.Contains("za\u017C", Assert.IsType<ReadResult.Done>(Document.Read(page, new() { FileName = "a.html" })).Document.ToMarkdown());
+    }
 }

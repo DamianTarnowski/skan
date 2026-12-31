@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Skan.Mail;
 using Skan.Office;
@@ -14,7 +15,7 @@ internal static class Formats
     public static (DocumentFormat? Format, string? Unsupported) Detect(ReadOnlyMemory<byte> data, string? fileName)
     {
         var d = data.Span;
-        if (d.StartsWith("PK"u8)) return Zip(data);
+        if (d.StartsWith("PK"u8) && d.Length > 2 && d[2] < 9) return Zip(data); // a text may begin with these letters too
         if (d.StartsWith((ReadOnlySpan<byte>)[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) return Compound(data);
         // Some programs write the records of a workbook without a container around them: the first one, its length, and the version of the format.
         if (d.Length > 8 && d[0] == 9 && d[1] is 0 or 2 or 4 or 8 && d[2] is >= 4 and <= 16 && d[3] == 0 && d[5] is 0 or 2 or 3 or 4 or 5 or 6) return (DocumentFormat.Xls, null);
@@ -30,8 +31,31 @@ internal static class Formats
         var start = head.AsSpan().TrimStart(" \t\r\n\uFEFF");
         if (start.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) || start.StartsWith("<html", StringComparison.OrdinalIgnoreCase)
             || start.StartsWith('<') && start.Contains("<html", StringComparison.OrdinalIgnoreCase)) return (DocumentFormat.Html, null);
+        if (OldXml(start) is { } advice) return (null, advice);
         if (IsMail(head)) return (DocumentFormat.Eml, null);
         return (DocumentFormat.Text, null);
+    }
+
+    /// <summary>What to do with a document that Office 2003 wrote as one file of XML; null for every other text. Only what stands up to the outermost element counts: other XML may well mention such files.</summary>
+    private static string? OldXml(ReadOnlySpan<char> start)
+    {
+        const string word = "Word documents saved as XML are not read; save it as .docx.", excel = "Workbooks saved as XML are not read; save it as .xlsx.";
+        while (start.StartsWith("<?") || start.StartsWith("<!"))
+        {
+            var end = start.IndexOf(start.StartsWith("<!--") ? "-->" : ">");
+            if (end < 0) return null;
+            if (start.StartsWith("<?mso-application"))
+            {
+                if (start[..end].Contains("\"Word.Document\"", StringComparison.Ordinal)) return word;
+                if (start[..end].Contains("\"Excel.Sheet\"", StringComparison.Ordinal)) return excel;
+            }
+            start = start[(end + 1)..];
+            start = start[Math.Max(0, start.IndexOf('<'))..];
+        }
+        if (!start.StartsWith('<')) return null;
+        var root = start.IndexOf('>') is >= 0 and var close ? start[..close] : start;
+        if (root.StartsWith("<w:wordDocument") && root.Contains("http://schemas.microsoft.com/office/word/2003/wordml", StringComparison.Ordinal)) return word;
+        return (root.StartsWith("<Workbook") || root.StartsWith("<ss:Workbook")) && root.Contains("urn:schemas-microsoft-com:office:spreadsheet", StringComparison.Ordinal) ? excel : null;
     }
 
     /// <summary>The mark may have something before it, and some files have lost it but not their objects.</summary>
@@ -48,7 +72,7 @@ internal static class Formats
         try
         {
             var package = Package.Open(data, new(new(), new(), default));
-            if (package.Has("mimetype") && package.Bytes("mimetype") is { } kind)
+            if (package.Has("mimetype") && package.Start("mimetype") is { } kind)
             {
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.text"u8)) return (DocumentFormat.Odt, null);
                 if (kind.AsSpan().StartsWith("application/vnd.oasis.opendocument.spreadsheet"u8)) return (DocumentFormat.Ods, null);
@@ -84,8 +108,9 @@ internal static class Formats
 
     private static (DocumentFormat?, string?) Compound(ReadOnlyMemory<byte> data)
     {
-        var d = data.Span;
-        bool isMail = Has("__properties_version1.0"), isWord = Has("WordDocument"), isExcel = Has("Workbook") || Has("Book") || Has("WORKBOOK") || Has("BOOK"), isPowerPoint = Has("PowerPoint Document");
+        // Names lie at even places, two bytes a letter, may be written in large or small letters ([MS-CFB] 2.6.4), and are kept with a zero at their end, which tells a book from a bookmark.
+        var text = MemoryMarshal.Cast<byte, char>(data.Span);
+        bool isMail = Has(text, "__properties_version1.0"), isWord = Has(text, "WordDocument"), isExcel = Has(text, "Workbook") || Has(text, "Book"), isPowerPoint = Has(text, "PowerPoint Document");
         if (!isMail && (isWord ? 1 : 0) + (isExcel ? 1 : 0) + (isPowerPoint ? 1 : 0) > 1)
         {
             // One carries another. What lies at the top is the file itself.
@@ -99,13 +124,12 @@ internal static class Formats
         }
         if (isMail) return (DocumentFormat.Msg, null);
         if (isWord) return (DocumentFormat.Doc, null);
-        if (Has("EncryptedPackage")) return (null, Encrypted);
+        if (Has(text, "EncryptedPackage")) return (null, Encrypted);
         if (isExcel) return (DocumentFormat.Xls, null);
         if (isPowerPoint) return (null, "The old .ppt is not read; save it as .pptx.");
         return (null, null);
 
-        // Names are kept with a zero at their end, which tells a book from a bookmark.
-        bool Has(string name) => data.Span.IndexOf(Encoding.Unicode.GetBytes(name + "\0")) >= 0;
+        static bool Has(ReadOnlySpan<char> text, string name) => text.IndexOf(name + "\0", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     /// <summary>The start of the file as text, or null when it is not text.</summary>

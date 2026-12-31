@@ -20,13 +20,13 @@ internal static class HtmlReader
     public static string Decode(ReadOnlySpan<byte> page, string? charset)
     {
         var declared = Charsets.Get(charset) is not null ? charset : Declared(page[..Math.Min(page.Length, Head)]);
-        if (Charsets.Get(declared) is { CodePage: 1200 or 1201 } && page.IndexOf("<"u8) is >= 0 and < 3 && page.Length > 1 && page[0] != 0 && page[1] != 0) declared = "utf-8"; // it could not have said so in UTF-16
+        if (Charsets.Get(declared) is { CodePage: 1200 or 1201 } && page.IndexOf("<"u8) is >= 0 and < 3 && page.Length > 1 && page[0] != 0 && page[1] != 0 && !page.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) && !page.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) declared = "utf-8"; // it could not have said so in UTF-16
         return Charsets.Decode(page, declared);
     }
 
     private static string? Declared(ReadOnlySpan<byte> head)
     {
-        for (var rest = head; rest.IndexOf("charset"u8) is >= 0 and var at || (at = rest.IndexOf("CHARSET"u8)) >= 0;)
+        for (var rest = head; At(rest) is >= 0 and var at;)
         {
             var tag = head[..(head.Length - rest.Length + at)].LastIndexOf((byte)'<');
             rest = rest[(at + 7)..];
@@ -40,5 +40,13 @@ internal static class HtmlReader
         if (!head.StartsWith("<?xml"u8) || head.IndexOf("?>"u8) is not (> 0 and var close) || head[..close].IndexOf("encoding"u8) is not (> 0 and var encoding)) return null;
         var parts = Encoding.Latin1.GetString(head[encoding..close]).Split('"', '\'');
         return parts.Length > 1 ? parts[1] : null;
+
+        // The first one, in whatever letters.
+        static int At(ReadOnlySpan<byte> rest)
+        {
+            for (var from = 0; rest[from..].IndexOfAny((byte)'c', (byte)'C') is >= 0 and var next; from++)
+                if ((from += next) + 7 <= rest.Length && Ascii.EqualsIgnoreCase(rest.Slice(from, 7), "charset"u8)) return from;
+            return -1;
+        }
     }
 }

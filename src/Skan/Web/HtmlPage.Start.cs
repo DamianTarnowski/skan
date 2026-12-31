@@ -13,6 +13,12 @@ internal sealed partial class HtmlPage
         {
             case HtmlTag.Html:
                 if (token[HtmlAttribute.Lang] is { Length: > 0 and < 40 } language) Info = Info with { Language = language.Trim() };
+                if (_count == 1)
+                {
+                    // Its look passes to everything. Whether it is shown is left to scripts by pages that hide themselves until they are ready.
+                    _ = Look(token, ref _open[0], _open[0].Look.Size);
+                    _open[0].Look.Invisible = false;
+                }
                 return;
             case HtmlTag.Meta: Meta(token); return;
             case HtmlTag.Base: Base(token); return;
@@ -33,7 +39,7 @@ internal sealed partial class HtmlPage
             case HtmlTag.Br: LineBreak(); return;
         }
 
-        if (_count > MostOpen - 2 && !Nest(tag)) return;
+        if (_count > MostOpen - 2 && (HtmlTags.Traits(tag) & (HtmlTraits.Void | HtmlTraits.Raw)) == 0 && !Nest(tag, token)) return;
         Imply(tag);
         var parent = _open[_count - 1];
         if (tag is HtmlTag.Tr or HtmlTag.Td or HtmlTag.Th or HtmlTag.Thead or HtmlTag.Tbody or HtmlTag.Tfoot or HtmlTag.Caption && _counts[(int)HtmlTag.Table] == 0)
@@ -70,20 +76,24 @@ internal sealed partial class HtmlPage
     /// <summary>
     /// Makes room at the greatest depth: what is opened there stands beside the last element and not in it. It still looks like it, so that no text comes out of hiding by lying deep.
     /// </summary>
-    private bool Nest(HtmlTag tag)
+    private bool Nest(HtmlTag tag, HtmlTokens token)
     {
         while (_count > MostOpen - 2)
         {
-            if (_open[_count - 1].Muted is not null && !_keep && (HtmlTags.Traits(tag) & (HtmlTraits.Void | HtmlTraits.Raw)) == 0)
+            if (_open[_count - 1].Muted is not null && !_keep)
             {
-                _tooDeep++;
+                Beyond(tag, tag == HtmlTag.Other ? Hash(token.Span) : 0);
                 return false;
             }
-            var look = _open[_count - 1].Look;
+            var (look, muted, dead) = (_open[_count - 1].Look, _open[_count - 1].Muted, _open[_count - 1].Dead);
+            if (!dead) Beyond(_open[_count - 1].Tag, _open[_count - 1].Name);
             Pop();
             _open[_count - 1].Look = look;
+            _open[_count - 1].Muted ??= muted;
         }
         return true;
+
+        void Beyond(HtmlTag kind, uint name) => _beyond[(kind, name)] = _beyond.GetValueOrDefault((kind, name)) + 1;
     }
 
     private void LineBreak()
@@ -140,7 +150,7 @@ internal sealed partial class HtmlPage
                 _state = new() { Lists = _lists.Count };
                 break;
             case HtmlTag.Thead or HtmlTag.Tbody or HtmlTag.Tfoot:
-                _grids.Peek().StartGroup();
+                _grids.Peek().StartGroup(_context);
                 break;
             case HtmlTag.Caption:
                 Flush();
@@ -163,7 +173,7 @@ internal sealed partial class HtmlPage
                 if (!muted) Flush();
                 break;
             case HtmlTag.Img:
-                Image(token, element, muted);
+                Image(token, element);
                 break;
             case HtmlTag.Input:
                 if (token.Raw(HtmlAttribute.Type).Trim() is var type && (type.IsEmpty || type is "text" or "submit" or "button" or "email" or "tel" or "number" or "date" or "url" or "search") && token[HtmlAttribute.Value] is { Length: > 0 } value)
@@ -173,7 +183,11 @@ internal sealed partial class HtmlPage
                 var text = token.RawText();
                 if (!muted) Flush();
                 if (tag == HtmlTag.Textarea) text = HtmlEntities.Decode(text);
-                if (muted) { Hide(text, element.Muted!.Value); break; }
+                if ((element.Muted ?? element.Look.Hidden) is { } unseen)
+                {
+                    Hide(text, unseen);
+                    if (!_keep) break;
+                }
                 _text.Verbatim(text.TrimStart("\r\n"));
                 Flush(code: tag != HtmlTag.Textarea);
                 break;
@@ -189,15 +203,15 @@ internal sealed partial class HtmlPage
         _text.Space();
     }
 
-    private void Image(HtmlTokens token, in Element element, bool muted)
+    private void Image(HtmlTokens token, in Element element)
     {
         var description = token[HtmlAttribute.Alt]?.Trim();
         if (string.IsNullOrEmpty(description)) description = null;
         int width = token.Number(HtmlAttribute.Width, -1), height = token.Number(HtmlAttribute.Height, -1);
-        if (muted || width is 0 or 1 || height is 0 or 1)
+        // A picture of one point counts who opened the mail; if it says something, nobody sees it.
+        if ((element.Muted ?? (element.Look.Invisible ? HiddenReason.Marked : width is 0 or 1 || height is 0 or 1 ? HiddenReason.TooSmall : null)) is { } reason)
         {
-            // A picture of one point counts who opened the mail; if it says something, nobody sees it.
-            if (description is not null) Hide(" " + description + " ", element.Muted ?? HiddenReason.TooSmall);
+            if (description is not null) Hide(" " + description + " ", reason);
             if (!_keep || description is null) return;
         }
         if (description is { Length: <= 8 } sign && !sign.AsSpan().ContainsAnyInRange('0', 'z') && new StringInfo(sign).LengthInTextElements == 1)
@@ -279,7 +293,12 @@ internal sealed partial class HtmlPage
         for (var i = _count - 1; i > 0; i--)
         {
             if (_open[i].Dead) continue;
-            if (_open[i].Tag == tag) { if (i == _count - 1) Pop(); else Kill(i); return; }
+            if (_open[i].Tag == tag)
+            {
+                _context.Work((_count - i) / 8);
+                if (i == _count - 1) Pop(); else Kill(i);
+                return;
+            }
             if (_open[i].Tag is HtmlTag.Table or HtmlTag.Td or HtmlTag.Th) return;
         }
     }
@@ -300,6 +319,7 @@ internal sealed partial class HtmlPage
     {
         ref var look = ref element.Look;
         var before = look.Text;
+        var around = look.Colour;
         switch (element.Tag)
         {
             case HtmlTag.B or HtmlTag.Strong: look.Text |= TextStyle.Bold; break;
@@ -324,28 +344,34 @@ internal sealed partial class HtmlPage
         if (token.Has(HtmlAttribute.Bgcolor)) look.Behind = Colour(token[HtmlAttribute.Bgcolor], look.Behind);
         if (token.Has(HtmlAttribute.Background)) look.Behind = HtmlLook.Unknown;
 
-        var box = HtmlBox.Start;
-        if (!_sheet.IsEmpty) Rules(token, ref box, ref look, parentSize);
-        if (token.Has(HtmlAttribute.Style))
+        var box = HtmlBox.Start with { Around = around };
+        var css = token[HtmlAttribute.Style] is { } written ? HtmlStyleSheet.Plain(written) : "";
+        // What is said to be important counts over everything that is not, wherever it stands.
+        for (var important = false; ; important = true)
         {
-            var css = token[HtmlAttribute.Style]!;
-            _context.Work(1 + css.Length / 16);
-            box.Read(css.Contains("/*", StringComparison.Ordinal) ? HtmlStyleSheet.WithoutComments(css) : css, ref look, parentSize);
+            if (!_sheet.IsEmpty) Rules(token, ref box, ref look, parentSize, important);
+            if (css.Length > 0)
+            {
+                _context.Work(1 + css.Length / 16);
+                box.Read(css, ref look, parentSize, important);
+            }
+            if (important || !_sheet.Insists && !css.Contains('!')) break;
         }
         element.Own = look.Text & ~before;
         return box;
     }
 
-    private void Rules(HtmlTokens token, ref HtmlBox box, ref HtmlLook look, float parentSize)
+    private void Rules(HtmlTokens token, ref HtmlBox box, ref HtmlLook look, float parentSize, bool important)
     {
         Span<char> selector = stackalloc char[256];
         var name = token.Span;
         if (name.Length > 40) name = name[..40];
         var length = name.ToLowerInvariant(selector);
-        _sheet.Apply(selector[..length], ref box, ref look, parentSize, _context);
+        _sheet.Apply(selector[..length], ref box, ref look, parentSize, important, _context);
         for (var pass = 0; pass < 2; pass++)
         {
             var words = token.Raw(pass == 0 ? HtmlAttribute.Class : HtmlAttribute.Id);
+            if (words.Contains('&')) words = HtmlEntities.Decode(words, attribute: true);
             foreach (var range in words.SplitAny(" \t\r\n\f"))
             {
                 var word = words[range];
@@ -353,8 +379,8 @@ internal sealed partial class HtmlPage
                 _context.Work();
                 selector[length] = pass == 0 ? '.' : '#';
                 word.CopyTo(selector[(length + 1)..]);
-                _sheet.Apply(selector.Slice(length, word.Length + 1), ref box, ref look, parentSize, _context);
-                _sheet.Apply(selector[..(length + word.Length + 1)], ref box, ref look, parentSize, _context);
+                _sheet.Apply(selector.Slice(length, word.Length + 1), ref box, ref look, parentSize, important, _context);
+                _sheet.Apply(selector[..(length + word.Length + 1)], ref box, ref look, parentSize, important, _context);
             }
         }
     }
@@ -374,7 +400,9 @@ internal sealed partial class HtmlPage
         var address = HtmlEntities.Decode(raw, attribute: true).Trim();
         if (address.AsSpan().ContainsAny('\t', '\n', '\r')) address = address.ReplaceLineEndings("").Replace("\t", "");
         if (IsAllowed(address)) return address;
-        return _base is not null && address.Length <= LongestBase && Uri.TryCreate(_base, address, out var whole) && whole.Scheme is "http" or "https" ? whole.AbsoluteUri : null;
+        if (_base is null || address.Length > LongestBase || !Uri.TryCreate(_base, address, out var whole) || whole.Scheme is not ("http" or "https")) return null;
+        _context.Held(whole.AbsoluteUri.Length * 2L); // a long base is written out for every short link
+        return whole.AbsoluteUri;
     }
 
     private static bool IsAllowed(string address) =>
@@ -393,7 +421,12 @@ internal sealed partial class HtmlPage
         if (title.Length == 0) return;
         _context.Characters(title.Length);
         if (!drawing) { if (Info.Title is null) Info = Info with { Title = title }; }
-        else if (_open[_count - 1].Muted is null) _pictures.Add(new() { Description = title }); // what a drawing says about itself
+        else
+        {
+            var unseen = _open[_count - 1].Muted ?? (_open[_count - 1].Look.Invisible ? HiddenReason.Marked : null);
+            if (unseen is { } reason) Hide(" " + title + " ", reason);
+            if (unseen is null || _keep) _pictures.Add(new() { Description = title }); // what a drawing says about itself
+        }
     }
 
     private void Meta(HtmlTokens token)

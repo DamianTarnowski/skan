@@ -298,4 +298,55 @@ public partial class ChunkTests
             }
         });
     }
+
+    [Fact]
+    public void A_million_dots_before_a_word_are_gone_through_once()
+    {
+        Assert.NotEmpty(Doc(new Paragraph(new string('.', 1_000_000) + "a")).Chunks());
+        Assert.NotEmpty(Doc(new Paragraph(new string('.', 500_000) + new string(' ', 500_000) + "a")).Chunks());
+    }
+
+    [Fact]
+    public void A_giant_header_is_not_counted_again_for_every_row()
+    {
+        var counted = 0L;
+        var table = new Table(2_001, 1, [new(0, 0, Numbered(0, 200_000)), .. Enumerable.Range(1, 2_000).Select(i => new TableCell(i, 0, Numbered(i, 30)))]);
+        var chunks = Doc(table).Chunks(Small with { CountTokens = text => { counted += text.Length; return Words(text); } });
+        Assert.InRange(counted, 1, 200_000_000);
+        Assert.Contains("word2029", chunks[^1].Text);
+        Assert.All(chunks, c => Assert.True(c.Tokens <= 20));
+    }
+
+    [Fact]
+    public void Cells_far_apart_keep_their_addresses_in_every_chunk()
+    {
+        var chunks = Doc(new Table(3_000, 3_000, [.. Enumerable.Range(0, 3_000).Select(i => new TableCell(i, i, $"text{i}") { Address = i % 2 == 0 ? $"X{i}" : null })])).Chunks(Small);
+        Assert.Contains(chunks, c => c.Text.Contains("- X1000: text1000\n- 1002, 1002: text1001"));
+        Assert.All(chunks, c => Assert.DoesNotContain("|", c.Text));
+    }
+
+    [Fact]
+    public void Rows_with_cells_at_both_ends_of_a_sheet_are_cut_quickly()
+    {
+        var chunks = Doc(new Table(5_000, 16_384, [.. Enumerable.Range(0, 5_000).SelectMany(i => (TableCell[])[new(i, 0, Numbered(i, 25)), new(i, 16_383, Numbered(i, 25, "last"))])])).Chunks(Small);
+        Assert.Contains("last5023", chunks[^1].Text);
+    }
+
+    [Fact]
+    public void Pages_of_a_chunk_go_from_the_first_to_the_last()
+    {
+        var chunk = Assert.Single(Doc(new Paragraph("two") { Page = 2 }, new Paragraph("one") { Page = 1 }).Chunks(Small));
+        Assert.Equal((1, 2), (chunk.Page, chunk.LastPage));
+        chunk = Assert.Single(Doc(new Table(2, 1, [new(0, 0, "a"), new(1, 0, "b")]) { Page = 1, LastPage = 3 }).Chunks(Small));
+        Assert.Equal((1, 3), (chunk.Page, chunk.LastPage));
+    }
+
+    [Fact]
+    public void Empty_lines_of_code_are_not_lost()
+    {
+        var code = Numbered(0, 12) + "\n\n" + Numbered(20, 4) + "\n" + Numbered(30, 25);
+        var chunks = Doc(new Code(code)).Chunks(Small with { MaxTokens = 30 });
+        Assert.True(chunks.Count > 1);
+        Assert.StartsWith("```\n" + Numbered(0, 12) + "\n\n" + Numbered(20, 4), chunks[0].Text);
+    }
 }

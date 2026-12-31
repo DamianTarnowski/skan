@@ -232,4 +232,92 @@ public class LocateTests
         Assert.Empty(Doc(new Paragraph(text)).Locate(quote, new() { IgnoreCase = true }));
         Assert.True(clock.Elapsed < Patience.Seconds(60), clock.Elapsed.ToString());
     }
+
+    private static DocumentPage Page(int number, params string[] lines) =>
+        new(number) { Words = [.. lines.SelectMany((line, row) => line.Split(' ').Select((word, i) => new Word(word, new(50 + 40 * i, 100 + 20 * row, 85 + 40 * i, 110 + 20 * row))))] };
+
+    [Fact]
+    public void A_sentence_on_the_second_page_of_a_paragraph_is_shown_there()
+    {
+        var document = Doc(new Paragraph("This is the first sentence of all. This is the second sentence.") { Page = 1, Bounds = new(50, 100, 550, 110) }) with
+        {
+            Pages = [Page(1, "This is the first sentence", "footer"), Page(2, "header", "of all. This is the second sentence.")],
+        };
+        var match = Assert.Single(document.Locate("This is the second sentence."));
+        Assert.Equal((2, 2), (match.Page, match.LastPage));
+        Assert.Equal(120, Assert.Single(match.Areas).Bounds.Top);
+        Assert.Equal([1, 2], Assert.Single(document.Locate("the first sentence of all")).Areas.Select(a => a.Page));
+    }
+
+    [Fact]
+    public void The_number_of_a_footnote_is_not_looked_for_on_the_next_page()
+    {
+        var document = Doc(new Paragraph("The agreement shall terminate1") { Page = 1, Bounds = new(50, 100, 550, 110) }) with { Pages = [Page(1, "The agreement shall terminate"), Page(2, "1 of 5")] };
+        Assert.Equal([1], Assert.Single(document.Locate("The agreement shall terminate1")).Areas.Select(a => a.Page));
+    }
+
+    [Fact]
+    public void A_cell_on_another_page_is_not_shown_at_the_place_of_the_table()
+    {
+        var table = new Table(2, 1, [new(0, 0, "first"), new(1, 0, "second") { Page = 2 }]) { Page = 1, LastPage = 2, Bounds = new(50, 500, 550, 750) };
+        var match = Assert.Single(Doc(table).Locate("second"));
+        Assert.Equal(2, match.Page);
+        Assert.Empty(match.Areas);
+    }
+
+    [Fact]
+    public void The_right_letters_win_over_others_at_the_same_place()
+    {
+        var document = Doc(new Paragraph("See"), new Paragraph("note") { Role = BlockRole.Footnote }, new Paragraph("NOTE"));
+        Assert.Contains(document.Locate("See NOTE", new() { IgnoreCase = true }), m => m.Kind != QuoteMatchKind.IgnoringCase);
+    }
+
+    [Theory]
+    [InlineData("The fee is 100 EUR.", "fee is 10-")]
+    [InlineData("Net income: (-50)", "50")]
+    [InlineData("delta=-50", "50")]
+    [InlineData("the range [-50, 50000]", "50")]
+    public void A_part_of_a_number_or_one_without_its_minus_is_not_found(string text, string quote) => Assert.Null(One(text, quote));
+
+    [Theory]
+    [InlineData("say `hello` twice", "'hello'")]
+    [InlineData("ax\u200B\u0301yb", "ax\u0301yb")]
+    public void Signs_that_look_alike_or_like_nothing_are_folded(string text, string quote) => Assert.NotNull(One(text, quote));
+
+    [Fact]
+    public void One_match_of_ten_million_does_not_take_memory_for_all()
+    {
+        var document = Doc(new Paragraph(string.Concat(Enumerable.Repeat("a ", 5_000_000))));
+        Assert.Single(document.Locate("a", new() { MaxMatches = 1 })); // the index is made here
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Single(document.Locate("a", new() { MaxMatches = 1 }));
+        Assert.Single(document.Locate("**a**", new() { MaxMatches = 1, IgnoreCase = true }));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 300_000_000);
+    }
+
+    [Fact]
+    public void Pages_of_empty_words_are_counted_each_time_they_are_gone_through()
+    {
+        var empty = Enumerable.Repeat(new Word("-", new(0, 0, 1, 1)), 50_000).ToArray();
+        var document = Doc(new Paragraph(string.Concat(Enumerable.Repeat("abcd ", 20_000))) { Page = 1, Bounds = new(0, 0, 9, 9) }) with { Pages = [.. Enumerable.Range(1, 12).Select(i => new DocumentPage(i) { Words = empty })] };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.NotEmpty(document.Locate("abcd", new() { MaxMatches = 100_000 }));
+        Assert.True(clock.Elapsed < Patience.Seconds(60), clock.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Json_of_long_signs_is_counted_before_it_is_copied()
+    {
+        var json = new string('\u20AC', 10_000_000);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<System.Text.Json.JsonException>(() => Document.FromJson(json, new() { MaxBytes = 10_000_000 }));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+    }
+
+    [Fact]
+    public void A_table_that_says_it_is_endless_is_written_soon()
+    {
+        var document = Document.FromJson("""{"skan":1,"format":"xlsx","blocks":[{"type":"table","rows":2147483647,"columns":1000000,"cells":[{"row":0,"column":0,"text":"a"},{"row":2147483646,"column":999999,"text":"b"}]}]}""");
+        Assert.InRange(document.ToMarkdown().Length + document.ToText().Length + document.ToJson().Length + document.Blocks.OfType<Table>().Sum(t => t.ToHtml().Length + t.ToCsv().Length) + document.Chunks().Sum(c => c.Text.Length), 10, 2_000_000);
+    }
 }

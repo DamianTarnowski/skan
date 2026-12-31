@@ -158,6 +158,19 @@ public class XlsTests
         Assert.Equal(("two", 3, 2), (One(document).Cells[0].Text, document.PageCount, Assert.Single(document.Pages).Number));
     }
 
+    [Fact]
+    public void White_words_inside_a_cell_are_set_apart()
+    {
+        // The fonts: 0 as usual, 1 bold, 2 white.
+        byte[] Mixed(int row, params (int Place, int Font)[] runs) => Record(0xD6, Place(row, 0), Text("Pay 100 or 900 now"), U16(runs.Length), [.. runs.SelectMany(r => (byte[])[.. U16(r.Place), .. U16(r.Font)])]);
+        var document = Strict.Read(new XlsFile { Globals = Styles }.Sheet("A", Mixed(0, (4, 1), (8, 2), (15, 0)), Mixed(1, (4, 1), (7, 0)), Mixed(2, (0, 2))).Build());
+        var texts = document.Blocks.SelectMany(b => b is Table t ? t.Cells.Select(c => c.Text) : [((Paragraph)b).Text]).ToList();
+        Assert.Contains(texts, t => t.Contains("Pay 100", StringComparison.Ordinal) && !t.Contains("900", StringComparison.Ordinal));
+        Assert.Contains(texts, t => t.Contains("Pay 100 or 900 now", StringComparison.Ordinal));
+        Assert.Equal(["or 900", "Pay 100 or 900 now"], document.Hidden.Select(h => h.Text));
+        Assert.All(document.Hidden, h => Assert.Equal(HiddenReason.SameColour, h.Reason));
+    }
+
     /// <summary>One file for each loop whose length the file decides, made to run as long as it can.</summary>
     public static TheoryData<string> Traps => ["record past the end", "texts by the billion", "text without letters", "reading by the billion", "empty continuations", "fonts of one text", "one text a million times", "merged by the million", "merged whole sheets",
         "sheets in one place", "sheets by the thousand", "a sheet that starts itself", "deep formula", "swelling formula", "shared formula of many", "arguments of nothing", "hidden rows and columns", "link of four billion", "drawing in itself", "charts without end"];

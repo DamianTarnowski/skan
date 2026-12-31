@@ -16,8 +16,7 @@ internal sealed class SeenText(ReadContext context)
     {
         var text = Text.Text;
         if (text.Length == from) return;
-        var blank = true;
-        for (var i = from; i < text.Length && blank; i++) blank = char.IsWhiteSpace(text[i]);
+        var blank = Text.IsBlank(from);
         if ((hidden ? HiddenReason.Marked : look.Unseen(behind)) is { } why && (why == HiddenReason.Marked || !blank))
         {
             if (_unseen.Length > 0 && _reason != why) Reveal();

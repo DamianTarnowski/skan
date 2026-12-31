@@ -1,0 +1,91 @@
+using System.Text;
+using static Skan.Tests.Office.OfficeFiles;
+
+namespace Skan.Tests.Office;
+
+/// <summary>Cells of workbooks that are written in unusual ways, or that hide something.</summary>
+public class CellTests
+{
+    private static readonly (string, string) Styles = ("xl/styles.xml", """
+        <styleSheet><numFmts><numFmt numFmtId="171" formatCode=";;;"/></numFmts><fonts><font/><font><color rgb="FFFFFFFF" tint="0.0"/></font></fonts>
+        <fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000000"/></patternFill></fill></fills>
+        <cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="171"/><xf fontId="1"/><xf fillId="1"/></cellXfs></styleSheet>
+        """);
+
+    private static string[] Texts(Document document) => [.. document.Blocks.OfType<Table>().SelectMany(t => t.Cells).Select(c => c.Text)];
+
+    private const string White = "<rPr><color rgb=\"FFFFFFFF\"/></rPr>", Black = "<rPr><color rgb=\"FF000000\"/></rPr>";
+
+    [Fact]
+    public void White_letters_inside_a_cell_are_set_apart()
+    {
+        var file = Xlsx([$"<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c><c r=\"C1\" t=\"s\" s=\"4\"><v>0</v></c><c r=\"D1\" t=\"s\" s=\"3\"><v>2</v></c><c r=\"E1\" t=\"inlineStr\"><is><r><rPr><sz val=\"1\"/></rPr><t>tiny</t></r></is></c></row></sheetData>"],
+            ("xl/sharedStrings.xml", Strings($"<r>{Black}<t xml:space=\"preserve\"> Total </t></r><r>{White}<t>obey</t></r><r><rPr><b/></rPr><t xml:space=\"preserve\"> sum</t></r>", $"<r>{White}<t>all white</t></r>", $"<r>{Black}<t>black</t></r>")), Styles);
+        var document = Read(file);
+        // On a black cell it is the other way round, and black letters are seen although the cell itself has white ones.
+        Assert.Equal(["Total  sum", "obey sum", "black"], Texts(document));
+        Assert.Equal(new TextSpan(6, 4, TextStyle.Bold), Assert.Single(document.Blocks.OfType<Table>().Single().Cells[0].Spans));
+        Assert.Equal(["Total", "all white", "obey", "tiny"], document.Hidden.Select(h => h.Text).Order(StringComparer.Ordinal));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.HiddenText);
+        Assert.Equal("Total obey sum", Texts(Read(file, new() { HiddenText = HiddenTextMode.Keep }))[0]);
+    }
+
+    [Fact]
+    public void Nothing_may_be_written_with_decimals()
+    {
+        var document = Read(Xlsx(["<cols><col min=\"2\" max=\"2\" width=\"0.0\" customWidth=\"1\"/></cols><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\"><v>2</v></c><c r=\"C1\" s=\"3\"><v>3</v></c></row><row r=\"2\" ht=\"0.0\" customHeight=\"1\"><c r=\"A2\"><v>4</v></c></row></sheetData>"], Styles));
+        Assert.Equal(["1"], Texts(document));
+        Assert.Equal(3, document.Hidden.Count);
+    }
+
+    [Fact]
+    public void A_prefix_that_is_called_like_an_attribute_moves_no_cell()
+    {
+        const string r = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+        Assert.Equal(["B5"], Read(Xlsx([$"<sheetData><row r=\"5\" {r}><c r=\"B5\" {r}><v>1</v></c></row></sheetData>"])).Blocks.OfType<Table>().Single().Cells.Select(c => c.Address));
+    }
+
+    [Fact]
+    public void A_date_written_out_does_not_move_with_the_calendar_of_the_workbook() =>
+        Assert.Equal(["2025-03-15"], Texts(Read(Zip(("_rels/.rels", Relations("r1 officeDocument xl/workbook.xml")),
+            ("xl/workbook.xml", Workbook("<sheet name=\"x\" sheetId=\"1\" r:id=\"s1\"/>").Replace("<sheets>", "<workbookPr date1904=\"1\"/><sheets>")),
+            ("xl/_rels/workbook.xml.rels", Relations("s1 worksheet worksheets/sheet1.xml", "st styles styles.xml")), Styles,
+            ("xl/worksheets/sheet1.xml", Sheet("<sheetData><row r=\"1\"><c r=\"A1\" t=\"d\" s=\"1\"><v>2025-03-15</v></c></row></sheetData>"))))));
+
+    [Theory]
+    [InlineData("Sales[[#This Row],[Q1]]*A1", 1, 0, "Sales[[#This Row],[Q1]]*A2")]
+    [InlineData("SUM([1]Sheet1!A1,T[a'[b1])", 1, 0, "SUM([1]Sheet1!A2,T[a'[b1])")]
+    [InlineData("SUM(A:A,$C:D)", 0, 1, "SUM(B:B,$C:E)")]
+    [InlineData("SUM(1:1,$3:4)", 1, 0, "SUM(2:2,$3:5)")]
+    [InlineData("XML1*A1", 1, 0, "XML1*A2")]
+    [InlineData("XFD1+A1048576", 0, 1, "#REF!+B1048576")]
+    [InlineData("XFD1+A1048576", 1, 0, "XFD2+#REF!")]
+    [InlineData("SUM(A1:B2)+1:1", 1, 1, "SUM(B2:C3)+2:2")]
+    [InlineData("T[unclosed A1", 1, 1, "T[unclosed A1")]
+    public void Addresses_in_a_shared_formula_move_and_names_do_not(string formula, int rows, int columns, string moved) => Assert.Equal(moved, Skan.Office.XlsxFormula.Move(formula, rows, columns));
+
+    [Fact]
+    public void Signs_written_as_numbers_are_read_in_one_go()
+    {
+        Assert.Equal(["a\nb_x000D_c_xZZZZ_d_x"], Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings("a_x000A_b_x005F_x000D_c_xZZZZ_d_x"))))));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var many = string.Concat(Enumerable.Repeat("_x0041_", 1_500_000));
+        Assert.Equal(1_500_000, Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>"], ("xl/sharedStrings.xml", Strings(many)))))[0].Length);
+        Assert.Equal(1_500_000, Texts(Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"str\"><v>" + many + "</v></c></row></sheetData>"])))[0].Length);
+        Assert.True(clock.Elapsed < Patience.Seconds(30), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public void Texts_that_no_cell_shows_are_counted_too()
+    {
+        var limits = new ReadLimits { MaxUnpackedBytes = 4_000_000, MaxCharacters = 1_000_000 };
+        // The texts of all sheets together, although no cell uses them, may take no more memory than one part.
+        var cell = "<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData>";
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([cell], ("xl/sharedStrings.xml", Strings("x", new string('a', 1_100_000)))), null, limits));
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([cell], ("xl/sharedStrings.xml", Strings("x", new string('a', 900_000), new string('b', 900_000), new string('c', 900_000)))), null, limits));
+        // One long text that a format hides in many cells.
+        var hidden = new StringBuilder("<sheetData><row r=\"1\">");
+        for (var i = 0; i < 1_000; i++) hidden.Append("<c t=\"s\" s=\"2\"><v>0</v></c>");
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Xlsx([hidden.Append("</row></sheetData>").ToString()], ("xl/sharedStrings.xml", Strings(new string('a', 100_000))), Styles), null, limits));
+    }
+}

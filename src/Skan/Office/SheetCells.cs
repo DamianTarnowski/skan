@@ -4,12 +4,29 @@ using Skan.Reading;
 
 namespace Skan.Office;
 
+/// <summary>A part of a text with letters of its own.</summary>
+internal readonly record struct TextPart(int Start, int Length, Look Look)
+{
+    /// <summary>The parts as they lie in a text that lost so many signs at its start, and what goes beyond its length at its end.</summary>
+    public static List<TextPart> Moved(List<TextPart> parts, int start, int length)
+    {
+        for (var i = 0; i < parts.Count; i++)
+        {
+            int from = Math.Clamp(parts[i].Start - start, 0, length), to = Math.Clamp(parts[i].Start + parts[i].Length - start, from, length);
+            parts[i] = parts[i] with { Start = from, Length = to - from };
+        }
+        return parts;
+    }
+}
+
 /// <summary>What was found in a cell before anybody decided how it looks.</summary>
 internal record struct CellValue()
 {
     /// <summary>The text, or for a number what the file itself says is shown, when it does.</summary>
     public string? Text { get; set; }
     public IReadOnlyList<TextSpan> Spans { get; set; } = [];
+    /// <summary>The parts of the text, when some of them may be seen and some not.</summary>
+    public List<TextPart>? Parts { get; set; }
     public double? Number { get; set; }
     public string? Formula { get; set; }
     public string? Address { get; set; }
@@ -35,6 +52,7 @@ internal sealed class SheetCells(ReadContext context, int number)
     private readonly List<(SheetTables.Area Area, string Link)> _links = [];
     private readonly bool[] _hiddenColumns = new bool[LastColumn + 1];
     private readonly HashSet<int> _hiddenRows = [];
+    private readonly Dictionary<(int Row, int Column), (List<TextPart> Parts, Look Cell)> _parts = [];
     private readonly StringBuilder _unseen = new();
     private bool _sorted = true, _anyHiddenColumn;
 
@@ -68,12 +86,17 @@ internal sealed class SheetCells(ReadContext context, int number)
     public void Add(int row, int column, in CellValue cell, XlsxStyles.Style style, bool since1904)
     {
         context.Work(CellWork);
-        var (text, spans, value, formula) = (cell.Text, cell.Spans, cell.Number, cell.Formula);
+        var (text, spans, parts, value, formula) = (cell.Text, cell.Spans, cell.Parts, cell.Number, cell.Formula);
         var shown = cell.IsShown || value is null && (text is null || style.Format.IsPlain) ? text : value is { } v ? style.Format.Text(v, since1904) : style.Format.Text(text!);
         if (string.IsNullOrEmpty(shown))
         {
             // A format may show nothing, as ;;; does. A zero left out this way is a habit of accountants and not worth a word.
-            if (value is not (null or 0) || !string.IsNullOrWhiteSpace(text)) context.Hide(value is { } unseenValue ? NumberFormat.General(unseenValue) : text!, HiddenReason.Invisible, number);
+            if (value is not (null or 0) || !string.IsNullOrWhiteSpace(text))
+            {
+                var hidden = value is { } unseenValue ? NumberFormat.General(unseenValue) : text!;
+                if (!cell.IsCounted) context.Characters(hidden.Length); // a million cells may hide one long text
+                context.Hide(hidden, HiddenReason.Invisible, number);
+            }
             if (value is not null || text is { Length: > 0 }) { if (!context.KeepHidden) return; shown = value is { } kept ? NumberFormat.General(kept) : text; }
             else if (formula is null || cell.IsEmptyText) return;
             else
@@ -83,9 +106,10 @@ internal sealed class SheetCells(ReadContext context, int number)
             }
         }
         if (!cell.IsCounted) context.Characters(shown!.Length);
-        if (!ReferenceEquals(shown, text)) spans = [];
+        if (!ReferenceEquals(shown, text)) (spans, parts) = ([], null);
         if (style.Look.Strike == true && shown!.Length > 0) spans = [new(0, shown.Length, TextStyle.Strikethrough)];
         if (_cells.Count > 0 && _cells[^1] is var last && (last.Row > row || last.Row == row && last.Column >= column)) _sorted = false;
+        if (parts is not null) _parts[(row, column)] = (parts, style.Look); else if (_parts.Count > 0) _parts.Remove((row, column));
         _cells.Add(new(row, column, shown!, spans, value, formula, cell.Address ?? Letters(column) + row.ToString(CultureInfo.InvariantCulture), style.Look.Unseen(0xFFFFFF)));
     }
 
@@ -114,13 +138,14 @@ internal sealed class SheetCells(ReadContext context, int number)
                 if (_cells[i] is var cell && cell.Column >= area.Left && cell.Column <= area.Right) _cells[i] = cell with { Spans = [new(0, cell.Text.Length, TextStyle.None) { Link = link }] };
             }
         var covered = Covered();
-        if (covered is null && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_cells.Exists(c => c.Unseen is not null)) return;
+        if (covered is null && _parts.Count == 0 && _hiddenRows.Count == 0 && !_anyHiddenColumn && !_cells.Exists(c => c.Unseen is not null)) return;
         HiddenReason? reason = null;
         int row = 0, kept = 0;
         for (var i = 0; i < _cells.Count; i++)
         {
             var cell = _cells[i];
             var why = covered is not null && covered[i] || _hiddenColumns[cell.Column] || _hiddenRows.Contains(cell.Row) ? HiddenReason.Marked : cell.Unseen;
+            if (why != HiddenReason.Marked && _parts.Count > 0 && _parts.TryGetValue((cell.Row, cell.Column), out var mixed)) (cell, why) = Apart(cell, mixed.Parts, mixed.Cell);
             if (why == HiddenReason.SameColour && PaintedByRules) why = null; // a rule may give the cell another colour
             if (why is not null)
             {
@@ -140,6 +165,33 @@ internal sealed class SheetCells(ReadContext context, int number)
             if (_unseen.Length > 0) context.Hide(_unseen.ToString(), reason!.Value, number);
             _unseen.Clear();
         }
+    }
+
+    /// <summary>A cell whose text has parts of different colours or sizes, without those people would not see; when there are no others, why the whole cell is not seen.</summary>
+    private (SheetTables.Cell, HiddenReason?) Apart(SheetTables.Cell cell, List<TextPart> parts, Look letters)
+    {
+        context.Work(parts.Count);
+        HiddenReason? first = null;
+        bool seen = false, unseen = false;
+        foreach (var part in parts)
+            if (cell.Text.AsSpan(part.Start, part.Length).IsWhiteSpace()) continue;
+            else if (Why(part) is { } why) (first, unseen) = (first ?? why, true);
+            else seen = true;
+        if (!seen || !unseen) return (cell, seen ? null : first);
+        var text = new TextBuilder();
+        foreach (var part in parts)
+        {
+            var piece = cell.Text.Substring(part.Start, part.Length);
+            // White space is never seen, and without it two words would become one.
+            if (!string.IsNullOrWhiteSpace(piece) && Why(part) is { } why) context.Hide(piece.Trim(), why, number);
+            else text.Append(piece, part.Look.Style | (letters.Strike == true ? TextStyle.Strikethrough : 0));
+        }
+        if (context.KeepHidden) return (cell, null);
+        var link = cell.Spans is [{ Link: { } target }] ? target : null;
+        var (rest, spans) = text.Take();
+        return (cell with { Text = rest, Spans = link is null ? spans : [new(0, rest.Length, TextStyle.None) { Link = link }] }, null);
+
+        HiddenReason? Why(in TextPart part) => part.Look.Over(letters).Unseen(0xFFFFFF) is var why && why == HiddenReason.SameColour && PaintedByRules ? null : why;
     }
 
     private int First(int row, int column)

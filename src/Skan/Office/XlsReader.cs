@@ -203,7 +203,7 @@ internal sealed class XlsReader
                 case NumberCell: value.Number = _records.F64(); break;
                 case Rk: value.Number = Short(_records.U32()); break;
                 case SharedText:
-                    if (_book.Text(_records.U32()) is { } shared && !_records.Ended) (value.Text, value.Spans) = shared;
+                    if (_book.Text(_records.U32()) is { } shared && !_records.Ended) (value.Text, value.Spans, value.Parts) = shared;
                     else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                     break;
                 case RichText:
@@ -211,7 +211,7 @@ internal sealed class XlsReader
                     var count = _records.U16();
                     _records.Letters(count, !_book.IsOld && (_records.U8() & 1) != 0, letters);
                     var runs = _book.IsOld ? _records.U8() : _records.U16();
-                    (value.Text, value.Spans) = _book.Rich(letters, runs, _book.IsOld);
+                    (value.Text, value.Spans, value.Parts) = _book.Rich(letters, runs, _book.IsOld);
                     break;
                 case BoolOrError:
                     int what = _records.U8(), isError = _records.U8();

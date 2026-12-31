@@ -14,14 +14,14 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
 {
     private const int MostWarnings = 1_000, MostHidden = 10_000;
 
-    private readonly HashSet<(WarningKind, string, int?)> _said = [];
+    private HashSet<(WarningKind, string, int?)> _said = [];
     private long _work = limits.MaxWork, _unpacked = limits.MaxUnpackedBytes, _held = limits.MaxUnpackedBytes, _look = 1 << 16;
     private int _characters = limits.MaxCharacters;
 
     public ReadOptions Options { get; } = options;
     public ReadLimits Limits { get; } = limits;
-    public List<Warning> Warnings { get; } = [];
-    public List<HiddenText> Hidden { get; } = [];
+    public List<Warning> Warnings { get; private set; } = [];
+    public List<HiddenText> Hidden { get; private set; } = [];
 
     /// <summary>How many bytes may still be unpacked. A reader that unpacks asks for no more than this, and counts what it got with <see cref="Unpacked"/>.</summary>
     public long UnpackedLeft => _unpacked;
@@ -74,12 +74,30 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
         if (Warnings.Count < MostWarnings && _said.Add((kind, message, page))) Warnings.Add(new(kind, message) { Page = page });
     }
 
+    /// <summary>How often something was hidden so far, for readers that ask whether a stretch of the file held anything at all.</summary>
+    public int TimesHidden { get; private set; }
+
     /// <summary>Notes text that people would not see. The caller leaves it out of the blocks unless <see cref="KeepHidden"/>.</summary>
     public void Hide(string text, HiddenReason reason, int? page = null, Bounds? bounds = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
+        TimesHidden++;
         if (Hidden.Count < MostHidden) Hidden.Add(new(text, reason) { Page = page, Bounds = bounds });
         Warn(WarningKind.HiddenText, "There is text that people looking at the document would not see.", page);
+    }
+
+    /// <summary>
+    /// Reads a document that lies in this one, with the same limits, so that documents in documents cost no more than one. It gets its own warnings and its own hidden text.
+    /// The warnings are also said of the whole file, once each.
+    /// </summary>
+    public Document Inside(Func<Document> read)
+    {
+        var (said, warnings, hidden) = (_said, Warnings, Hidden);
+        (_said, Warnings, Hidden) = ([], [], []);
+        var document = read() with { Warnings = Warnings, Hidden = Hidden };
+        (_said, Warnings, Hidden) = (said, warnings, hidden);
+        foreach (var warning in document.Warnings) Warn(warning.Kind, warning.Message, warning.Page);
+        return document;
     }
 
     public bool KeepHidden => Options.HiddenText == HiddenTextMode.Keep;

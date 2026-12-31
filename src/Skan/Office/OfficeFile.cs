@@ -15,6 +15,9 @@ internal static class OfficeFile
         var main = package.MainPart(usual);
         var root = "";
         using (var xml = package.Xml(main)) if (xml is not null && xml.Root()) root = xml.Name;
+        // The names of the parts may have promised another format than the main part turns out to be.
+        var format = root switch { "document" => DocumentFormat.Docx, "workbook" => DocumentFormat.Xlsx, "presentation" => DocumentFormat.Pptx, _ => likely };
+        if (!context.Limits.Formats.Contains(format)) throw new ReadStopped(ReadRejection.FormatNotAllowed, $"{format} files are not accepted here.");
         return root switch
         {
             "document" => DocxReader.Read(package, main, context),

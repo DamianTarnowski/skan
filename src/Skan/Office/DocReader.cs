@@ -7,7 +7,7 @@ namespace Skan.Office;
 /// <summary>Reads Word 97–2003 documents ([MS-DOC]). The text of such a file is one long string with marks in it; what a stretch of it is, tables of places tell.</summary>
 internal sealed class DocReader
 {
-    private const int MostNested = 16, LongestCode = 4_096;
+    private const int MostNested = 16, LongestCode = 4_096, LongestStretch = 4_096;
 
     private readonly ReadContext _context;
     private readonly DocFile _file;
@@ -30,16 +30,19 @@ internal sealed class DocReader
         var footnotes = Marks(DocFile.FootnoteMarks, ListNumbers.Plain);
         var endnotes = Marks(DocFile.EndnoteMarks, ListNumbers.Roman);
         var (places, records) = _file.Places(DocFile.Shapes, 26);
+        _context.Held(places.Length * 40L);
         for (var i = 0; i < places.Length - 1; i++) _shapes.TryAdd(places[i], DocFile.I32(records, i * 26));
         (places, records) = _file.Places(DocFile.BoxTexts, 22);
         var boxes = _file.Range(6);
+        _context.Held(places.Length * 40L);
         for (var i = 0; i < places.Length - 1; i++) _boxes.TryAdd(DocFile.I32(records, i * 22 + 14), Within(boxes, places[i], places[i + 1]));
 
+        var known = _boxes.Count > 0; // they are taken out as they are read
         var text = new List<Block>();
         var (from, to) = _file.Range(0);
         new Story(this, text, BlockRole.Body, true).Read(from, to);
         // Boxes whose place is not known, because they are part of a group.
-        if (_boxes.Count == 0) new Story(this, text, BlockRole.Body).Read(boxes.From, boxes.To);
+        if (!known) new Story(this, text, BlockRole.Body).Read(boxes.From, boxes.To);
         foreach (var box in _boxes.Values) new Story(this, text, BlockRole.Body).Read(box.From, box.To);
         Notes(text, 1, DocFile.FootnoteTexts, footnotes);
         Notes(text, 5, DocFile.EndnoteTexts, endnotes);
@@ -65,6 +68,7 @@ internal sealed class DocReader
         var (places, records) = _file.Places(part, 2);
         var marks = new List<string?>();
         var number = 0;
+        _context.Held(places.Length * 80L); // the number as text, and twice where it is kept
         for (var i = 0; i < places.Length - 1; i++)
         {
             // A zero says that the note has a mark of its own, which stands in the text.
@@ -162,6 +166,7 @@ internal sealed class DocReader
                 if (fresh) _setting = _file.SettingAt((uint)at, piece);
                 var letter = _file.LetterAt((uint)at, _setting.Style, piece, out var limit);
                 until = (int)Math.Min(until, place + Math.Max(1, (limit - at + piece.Width - 1) / piece.Width));
+                until = Math.Min(until, place + LongestStretch); // so that the limits are looked at in between
                 var bytes = _file.Word.Slice((int)at, (until - place) * piece.Width);
                 fresh = false;
                 var first = place;
@@ -170,8 +175,8 @@ internal sealed class DocReader
                     var sign = piece.Width == 1 ? Wide(bytes[place - first]) : (char)BinaryPrimitives.ReadUInt16LittleEndian(bytes[((place - first) * 2)..]);
                     if (sign is '\r' or '\a' or '\f' or '\u000E')
                     {
-                        // Changes to a paragraph are kept with the piece that holds its end.
-                        if (piece.ChangesLength > 0 || sign == '\a' || _setting.InTable) _setting = _file.SettingAt((uint)(at + (place - first) * piece.Width), piece);
+                        // What a paragraph is, its end says; it may lie in another piece than its beginning.
+                        _setting = _file.SettingAt((uint)(at + (place - first) * piece.Width), piece);
                         if (sign is '\f') _floating = false;
                         if (!letter.Deleted || sign == '\a') Finish(sign);
                         else Put(" ", letter);
@@ -192,6 +197,7 @@ internal sealed class DocReader
             switch (sign)
             {
                 case '\u0013':
+                    _context.Held(200);
                     _fields.Push(new() { Outer = _link });
                     _codes++;
                     return;
@@ -211,8 +217,9 @@ internal sealed class DocReader
                     else if (letter.Picture is { } picture && _codes == 0 && letter.Look.Hidden != true && reader._drawings.Inline(picture, role) is { } drawn) _after.Add(drawn);
                     return;
                 case '\b' when letter.Special:
+                    if (!main || !reader._shapes.TryGetValue(place, out var shape)) return;
                     _floating = true;
-                    if (main && reader._shapes.TryGetValue(place, out var shape)) Shape(shape);
+                    Shape(shape);
                     return;
             }
             if (_codes > 0)
@@ -402,7 +409,9 @@ internal sealed class DocReader
                 {
                     int first = i, columns, merged = row.Merged?[i] ?? 0;
                     var (text, spans) = row.Cells[i];
-                    while (i + 1 < row.Cells.Count && ((row.Merged?[i + 1] ?? 0) & 3) == 1) i++; // merged with the one before
+                    // The specification marks the first cell of a merged set with 2 and the others with 1, and Word is said to write it the other way round. Either way the others are not shown.
+                    for (var set = merged & 3; set != 0 && i + 1 < row.Cells.Count && (row.Merged![i + 1] & 3) is not 0 and var next && next == 1 != (set == 1); i++)
+                        _context.Hide(row.Cells[i + 1].Text, HiddenReason.Marked);
                     columns = Column(row.Edges[i + 1]) - Column(row.Edges[first]);
                     if ((merged >> 5 & 3) == 1 && text.Length == 0) table.Below(columns); else table.Add(text, spans, columns);
                 }

@@ -16,8 +16,11 @@ internal sealed class XlsxReader
     private readonly List<Block> _blocks = [];
     private readonly List<DocumentPage> _pages = [];
     private XlsxStyles _styles = null!;
-    private List<(string Text, IReadOnlyList<TextSpan> Spans)>? _strings;
+    private List<Words>? _strings;
     private bool _since1904;
+
+    /// <summary>The text of a cell. Its parts are only given when one of them says a colour or is too small to read, because then some may be seen and some not.</summary>
+    private readonly record struct Words(string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts);
 
     private sealed record SheetName(string Name, bool Hidden, string? Relation);
 
@@ -119,59 +122,88 @@ internal sealed class XlsxReader
         }
     }
 
-    private List<(string Text, IReadOnlyList<TextSpan> Spans)> Strings()
+    private List<Words> Strings()
     {
         if (_strings is not null) return _strings;
         _strings = [];
         using var xml = _package.Xml(PathOf("sharedStrings"));
         if (xml is null || !xml.Root()) return _strings;
-        for (var at = xml.Enter(); xml.Next(at);) if (xml.Name == "si") _strings.Add(Rich(xml, false));
+        for (var at = xml.Enter(); xml.Next(at);)
+        {
+            if (xml.Name != "si") continue;
+            var words = Rich(xml, false);
+            // Which of them the sheets use, and how often, is not known yet, so they are not counted as text of the document; but they may not fill the memory.
+            _context.Held(64 + words.Text.Length * 2L + (words.Spans.Count + (words.Parts?.Count ?? 0)) * 40L);
+            _strings.Add(words);
+        }
         return _strings;
     }
 
     /// <summary>A text that may be made of parts that look different. The reading written above Japanese words is left out, as Excel does unless told to show it.</summary>
-    private static (string Text, IReadOnlyList<TextSpan> Spans) Rich(XmlPart xml, bool count)
+    private static Words Rich(XmlPart xml, bool count)
     {
         var text = new TextBuilder();
+        List<TextPart>? parts = null;
+        var judged = false;
         for (var at = xml.Enter(); xml.Next(at);)
             if (xml.Name == "t") Copy();
             else if (xml.Name == "r")
             {
-                var style = TextStyle.None;
+                var look = default(Look);
                 for (var inner = xml.Enter(); xml.Next(inner);)
-                    if (xml.Name == "rPr") style = XlsxStyles.Font(xml).Style;
+                    if (xml.Name == "rPr") look = XlsxStyles.Font(xml);
                     else if (xml.Name == "t")
                     {
                         var from = text.Length;
                         Copy();
-                        text.Mark(from, style);
+                        if (text.Length == from) continue;
+                        text.Mark(from, look.Style);
+                        (parts ??= []).Add(new(from, text.Length - from, look));
+                        judged |= look.Colour is not null || look.Size is <= 2;
                     }
             }
-        return text.Take();
+        var (all, spans) = text.Take(out var start);
+        if (!judged || all.Length == 0) return new(all, spans, null);
+        // The spaces at both ends are gone.
+        return new(all, spans, TextPart.Moved(parts!, start, all.Length));
 
         void Copy()
         {
             var from = text.Length;
             xml.CopyText(text.Text, count);
-            for (var i = from; i + 7 <= text.Length; i++) if (text.Text[i] == '_' && text.Text[i + 1] == 'x') Escaped(text.Text, i);
+            if (text.Length - from < 7) return;
+            var written = text.Text.ToString(from, text.Length - from);
+            if (!written.Contains("_x", StringComparison.Ordinal)) return;
+            text.Text.Length = from;
+            text.Text.Append(Unescaped(written));
         }
     }
 
     /// <summary>A sign that XML cannot hold is written as _x000D_, its number between two lines.</summary>
-    private static void Escaped(StringBuilder text, int at)
-    {
-        if (text[at + 6] != '_' || !int.TryParse(text.ToString(at + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code)) return;
-        if (code is < 32 and not ('\t' or '\n') or >= 0xD800 and < 0xE000) code = ' ';
-        text[at] = (char)code;
-        text.Remove(at + 1, 6);
-    }
-
     private static string Unescaped(string text)
     {
-        var signs = new StringBuilder(text);
-        for (var i = 0; i + 7 <= signs.Length; i++) if (signs[i] == '_' && signs[i + 1] == 'x') Escaped(signs, i);
-        return signs.ToString();
+        var to = new StringBuilder(text.Length);
+        var rest = text.AsSpan();
+        for (int at; (at = rest.IndexOf("_x")) >= 0 && at + 7 <= rest.Length;)
+        {
+            to.Append(rest[..at]);
+            rest = rest[at..];
+            if (rest[6] == '_' && int.TryParse(rest.Slice(2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code))
+            {
+                to.Append(code is < 32 and not ('\t' or '\n') or >= 0xD800 and < 0xE000 ? ' ' : (char)code);
+                rest = rest[7..];
+            }
+            else
+            {
+                to.Append('_');
+                rest = rest[1..];
+            }
+        }
+        return to.Append(rest).ToString();
     }
+
+    /// <summary>Whether a size or a tint is nothing, which some programs write as 0.0.</summary>
+    public static bool IsZero(string? text) => text is not null && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value == 0;
 
     /// <summary>One sheet of cells while it is being read.</summary>
     private sealed class Grid(XlsxReader book, SheetName sheet, int number, Dictionary<string, Relation> relations)
@@ -230,7 +262,7 @@ internal sealed class XlsxReader
         private void Columns(XmlPart xml)
         {
             for (var at = xml.Enter(); xml.Next(at);)
-                if (xml.Is("hidden") || xml["width"] is "0") _cells.HideColumns(xml.Int("min") ?? 0, xml.Int("max") ?? 0);
+                if (xml.Is("hidden") || IsZero(xml["width"])) _cells.HideColumns(xml.Int("min") ?? 0, xml.Int("max") ?? 0);
         }
 
         private void Rows(XmlPart xml)
@@ -242,7 +274,7 @@ internal sealed class XlsxReader
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
                 row = int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said) && said is > 0 and <= SheetCells.LastRow ? said : row + 1;
                 if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
-                if (hidden is "1" or "true" || height is "0") _cells.HideRow(row);
+                if (hidden is "1" or "true" || IsZero(height)) _cells.HideRow(row);
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
                 {
@@ -263,11 +295,12 @@ internal sealed class XlsxReader
             var cell = new CellValue { Address = address, IsShown = type is "b" or "e", IsEmptyText = type is "str" };
             string? text = null;
             double? value = null;
+            var iso = false;
             for (var at = xml.Enter(); xml.Next(at);)
                 switch (xml.Name)
                 {
                     case "f": cell.Formula = Formula(xml, row, column); break;
-                    case "is": (text, cell.Spans) = Rich(xml, true); cell.IsCounted = true; break;
+                    case "is": (text, cell.Spans, cell.Parts) = Rich(xml, true); cell.IsCounted = true; break;
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
@@ -275,7 +308,7 @@ internal sealed class XlsxReader
                         {
                             case "s":
                                 var strings = book.Strings();
-                                if (int.TryParse(written, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var shared) && shared >= 0 && shared < strings.Count) (text, cell.Spans) = strings[shared];
+                                if (int.TryParse(written, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var shared) && shared >= 0 && shared < strings.Count) (text, cell.Spans, cell.Parts) = strings[shared];
                                 else _context.Warn(WarningKind.Damaged, "A cell points to a text that is not in the file.", number);
                                 break;
                             case "str" or "inlineStr" or "e":
@@ -283,7 +316,7 @@ internal sealed class XlsxReader
                                 if (text.Contains("_x", StringComparison.Ordinal)) text = Unescaped(text);
                                 break;
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
-                            case "d" when NumberFormat.OfIso(written.ToString()) is { } date: value = date; break;
+                            case "d" when NumberFormat.OfIso(written.ToString()) is { } date: (value, iso) = (date, true); break;
                             default:
                                 if (double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)) value = parsed;
                                 else text = written.ToString();
@@ -291,10 +324,10 @@ internal sealed class XlsxReader
                         }
                         break;
                 }
-            if (value is not null && type == "d" && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
+            if (value is not null && iso && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
                 (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
             (cell.Text, cell.Number) = (text, value);
-            _cells.Add(row, column, cell, style, book._since1904);
+            _cells.Add(row, column, cell, style, book._since1904 && !iso);
         }
 
         private string? Formula(XmlPart xml, int row, int column)

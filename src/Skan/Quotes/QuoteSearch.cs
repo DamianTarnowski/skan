@@ -46,17 +46,17 @@ internal static class QuoteSearch
         return best;
     }
 
-    public static List<Hit> Hits(FoldedText text, string key, FoldedText quote, LocateOptions options, Func<Hit, bool> wanted)
+    /// <summary>Gives the places one after another to <paramref name="wanted"/>, until it wants no more.</summary>
+    public static void Hits(FoldedText text, string key, FoldedText quote, LocateOptions options, Func<Hit, bool> wanted)
     {
-        var hits = new List<Hit>();
         var word = quote.Key.AsSpan();
         // A dash at an edge of the quotation has a letter on one side only, while in the document it may stand between two.
         var (dashFirst, dashLast) = (word.StartsWith("-"), word.Length > 1 && word.EndsWith("-"));
         // "docu-" at the end is a word cut by the end of a line, so in the document it may go on.
-        var cut = dashLast && word.Length > 2 && FoldedText.InWord(word[^2]);
+        var cut = dashLast && word.Length > 2 && char.IsLetter(word[^2]) && FoldedText.InWord(word[^2]); // a number is never cut
         var skip = dashFirst ? 1 : 0;
         word = word[skip..(word.Length - (dashLast ? 1 : 0))];
-        if (word.IsEmpty) return hits;
+        if (word.IsEmpty) return;
         var length = word.Length;
         var steps = MostSteps;
         var (before, origin) = (text.Before, quote.Before);
@@ -68,11 +68,9 @@ internal static class QuoteSearch
                 if (!Agree(before[start + i], origin[skip + i])) { steps -= i; return false; }
             steps -= length;
             var hit = new Hit(dashFirst && start > 0 && key[start - 1] == '-' ? start - 1 : start, dashLast && end < key.Length && key[end] == '-' ? end + 1 : end);
-            if (!wanted(hit)) return false;
-            hits.Add(hit);
+            if (!wanted(hit)) steps = 0;
             return true;
         });
-        return hits;
     }
 
     /// <summary>A dash agrees with a dash; a hyphen before the end of a line agrees with anything, since nobody can tell what the word was.</summary>
@@ -140,6 +138,7 @@ internal static class QuoteSearch
             else while (rest.Length > 1 && Bullets.Contains(rest[0]) && rest[1] == ' ') rest = rest[2..].TrimStart();
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
+            var lastClose = rest.LastIndexOf(')'); // looked for once, or a line of a million "](" would be gone through as often
             for (var i = 0; inside && i < rest.Length; i++)
             {
                 var c = rest[i];
@@ -153,7 +152,7 @@ internal static class QuoteSearch
                     if (rest[i..].StartsWith("<br")) to.Append(' ');
                     i += tag - 1;
                 }
-                else if (c == ']' && next == '(' && rest[i..].IndexOf(')') is var close and > 0) i += close;
+                else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
                 else if (c is not '[') to.Append(c);
             }
             to.Append('\n');

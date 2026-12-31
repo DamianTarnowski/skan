@@ -49,7 +49,7 @@ internal sealed class XlsBook
     private readonly Dictionary<int, string> _codes = [];
     private readonly Dictionary<string, NumberFormat> _formats = new(StringComparer.Ordinal);
     private readonly int[] _colours = [.. Usual];
-    private readonly List<(string Text, IReadOnlyList<TextSpan> Spans)> _texts = [];
+    private readonly List<(string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts)> _texts = [];
     private XlsxStyles.Style?[] _styles = [];
 
     public XlsBook(ReadOnlyMemory<byte> data, ReadContext context)
@@ -226,26 +226,32 @@ internal sealed class XlsBook
             }
             letters.Clear();
             records.Letters(length, (flags & 1) != 0, letters);
-            _texts.Add(runs == 0 ? (letters.ToString().Trim(), []) : Rich(letters, runs, false));
+            _texts.Add(runs == 0 ? (letters.ToString().Trim(), [], null) : Rich(letters, runs, false));
             records.Skip(more);
         }
     }
 
-    /// <summary>A text whose fonts change at the places that are written after it.</summary>
-    public (string Text, IReadOnlyList<TextSpan> Spans) Rich(StringBuilder letters, int runs, bool isShort)
+    /// <summary>A text whose fonts change at the places that are written after it. Its parts are only given when one of them says a colour or is too small to read.</summary>
+    public (string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts) Rich(StringBuilder letters, int runs, bool isShort)
     {
         var text = new TextBuilder();
-        var (from, style) = (0, TextStyle.None);
+        var from = 0;
+        var look = default(Look); // up to the first change the letters are those of the cell
+        List<TextPart>? parts = null;
+        var judged = false;
         for (var i = 0; i < runs && !Records.Ended; i++)
         {
             _context.Work();
             int place = isShort ? Records.U8() : Records.U16(), font = isShort ? Records.U8() : Records.U16();
             if (Records.Ended) break;
             Upto(place);
-            style = FontAt(font).Style;
+            look = FontAt(font);
+            if (FontIndex(font) is var at && at < _fonts.Count) look.Colour = _fontColours[at] == 0x7FFF ? Look.Unknown : Colour(_fontColours[at]);
         }
         Upto(letters.Length);
-        return text.Take();
+        var (all, spans) = text.Take(out var begin);
+        if (!judged || all.Length == 0) return (all, spans, null);
+        return (all, spans, TextPart.Moved(parts!, begin, all.Length));
 
         void Upto(int place)
         {
@@ -253,12 +259,14 @@ internal sealed class XlsBook
             if (place <= from) return;
             var start = text.Length;
             text.Text.Append(letters, from, place - from);
-            text.Mark(start, style);
+            text.Mark(start, look.Style);
+            (parts ??= []).Add(new(start, text.Length - start, look));
+            judged |= look.Colour is not null || look.Size is <= 2;
             from = place;
         }
     }
 
-    public (string Text, IReadOnlyList<TextSpan> Spans)? Text(uint index) => index < (uint)_texts.Count ? _texts[(int)index] : null;
+    public (string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts)? Text(uint index) => index < (uint)_texts.Count ? _texts[(int)index] : null;
 
     // There is no font with the number 4, and nobody remembers why.
     private int FontIndex(int number) => number < 4 ? number : number - 1;

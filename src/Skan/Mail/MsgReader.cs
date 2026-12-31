@@ -42,11 +42,12 @@ internal static class MsgReader
         {
             if (!whole.Seen.Add(child.Id)) continue;
             var attachment = new MsgProperties(whole.File, child, 8, context) { Old = old };
-            if (attachment.String(0x3712) is { } identifier) identified.TryAdd(identifier.Trim('<', '>'), attachments.Count);
-            if (Read(whole, attachment, old, attachments.Count + 1, depth, context) is { } read) attachments.Add(read);
+            if (Read(whole, attachment, old, attachments.Count + 1, depth, context) is not { } read) continue;
+            if (attachment.String(0x3712) is { } identifier) identified.TryAdd(identifier.Trim().Trim('<', '>'), attachments.Count);
+            attachments.Add(read);
         }
 
-        var blocks = Details(message, whole.Names);
+        var blocks = Details(message, whole.Names, context);
         blocks.AddRange(Body(message, context, identifier =>
         {
             if (!identified.TryGetValue(identifier, out var index) || index >= attachments.Count) return default;
@@ -81,11 +82,7 @@ internal static class MsgReader
                 context.Warn(WarningKind.LeftOut, "Mails that lie too deep in other mails were left out.");
                 return null;
             }
-            // The limits are shared, so mails in mails cost no more than one mail. Warnings stay with the outer mail as well: it is the whole file they are about.
-            int warnings = context.Warnings.Count, hidden = context.Hidden.Count;
-            var document = Message(whole, inner, 24, old, depth + 1, context);
-            document = document with { Warnings = context.Warnings[warnings..], Hidden = context.Hidden[hidden..] };
-            context.Hidden.RemoveRange(hidden, context.Hidden.Count - hidden);
+            var document = context.Inside(() => Message(whole, inner, 24, old, depth + 1, context));
             return new(name ?? FileNames.Clean(document.Mail?.Subject) ?? FileNames.For("application/vnd.ms-outlook", number), default) { ContentType = "application/vnd.ms-outlook", Inner = document, IsInline = inline };
         }
         var data = attachment.Binary(0x3701);
@@ -104,17 +101,19 @@ internal static class MsgReader
     public static IReadOnlyList<Block> Body(string? html, byte[]? packed, string? plain, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)>? attached)
     {
         var rtf = html is null && packed is { Length: > 0 } ? new RtfText(CompressedRtf.Unpack(packed, context), context) : null;
-        if ((html ?? rtf?.Html()) is { } text && new HtmlPage(context, mail: true, attached).Read(text) is var read && read.Any(b => b is not Picture)) return read;
-        if (rtf is { IsPlain: false, IsHtml: false } && rtf.Blocks() is { Count: > 0 } rich && (plain is null || rich.Exists(b => b is Table))) return rich;
+        var page = (html ?? rtf?.Html()) is { } text ? new HtmlPage(context, mail: true, attached).Read(text) : [];
+        if (page.Any(b => b is not Picture)) return page;
+        if (rtf is { IsPlain: false, IsHtml: false } && rtf.Blocks() is { Count: > 0 } rich && (plain is null || rich.Exists(b => b is Table))) return [.. rich, .. page];
         var blocks = new List<Block>();
         if (plain is not null) MailText.Read(plain, false, false, blocks, context);
+        blocks.AddRange(page); // pictures without a word of text
         return blocks;
     }
 
     public static string? PageCharset(int? page) => Charsets.Page(page ?? 0)?.WebName;
 
     /// <summary>What meetings and contacts say in their properties and not in their text.</summary>
-    private static List<Block> Details(MsgProperties message, MsgNames names)
+    private static List<Block> Details(MsgProperties message, MsgNames names, ReadContext context)
     {
         var kind = message.String(0x001A) ?? "";
         var lines = new List<string>();
@@ -138,7 +137,13 @@ internal static class MsgReader
         }
         return lines.Count == 0 ? [] : [new Paragraph(string.Join('\n', lines))];
 
-        void Add(string label, string? value) { if (value is not null) lines.Add($"{label}: {value.Trim().ReplaceLineEndings(", ")}"); }
+        void Add(string label, string? value)
+        {
+            if (value is null) return;
+            lines.Add($"{label}: {value.Trim().ReplaceLineEndings(", ")}");
+            context.Characters(lines[^1].Length);
+        }
+
         static string? Moment(DateTimeOffset? time) => time?.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
     }
 

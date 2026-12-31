@@ -24,6 +24,24 @@ internal static class Inline
         to.Append(text, at, text.Length - at);
     }
 
+    /// <summary>A text without the space around it, and its spans moved with it.</summary>
+    public static (string Text, IReadOnlyList<TextSpan> Spans) Trimmed(string text, IReadOnlyList<TextSpan> spans)
+    {
+        var body = text.Trim();
+        if (body.Length == text.Length || spans.Count == 0) return (body, spans);
+        var from = text.Length - text.AsSpan().TrimStart().Length;
+        var moved = new List<TextSpan>();
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (!Fits(span, at, text)) continue;
+            at = span.Start + span.Length;
+            int start = Math.Max(0, span.Start - from), end = Math.Min(body.Length, at - from);
+            if (end > start) moved.Add(span with { Start = start, Length = end - start });
+        }
+        return (body, moved);
+    }
+
     public static void Markdown(StringBuilder to, string text, IReadOnlyList<TextSpan> spans, bool styles, bool cell = false)
     {
         var at = 0;
@@ -34,7 +52,7 @@ internal static class Inline
             Span(to, text.AsSpan(span.Start, span.Length), span, styles, cell);
             at = span.Start + span.Length;
         }
-        Escaped(to, text.AsSpan(at), cell);
+        Escaped(to, text.AsSpan(at), cell, isLast: true);
     }
 
     /// <summary>The text as HTML, with the same marks that Markdown gets.</summary>
@@ -94,13 +112,13 @@ internal static class Inline
     {
         // Marks must touch the letters: "** x**" is not bold.
         var body = text.Trim();
-        if (body.IsEmpty) { to.Append(text); return; }
+        if (body.IsEmpty) { Escaped(to, text, cell); return; }
         var lead = text.IndexOf(body[0]);
-        to.Append(text[..lead]);
+        Escaped(to, text[..lead], cell);
         var style = styles ? span.Style : span.Style & (TextStyle.Superscript | TextStyle.Subscript);
         var link = styles ? Address(span) : null;
         if (link is not null) to.Append('[');
-        if (style.HasFlag(TextStyle.Code)) to.Append('`').Append(body).Append('`');
+        if (style.HasFlag(TextStyle.Code)) Code(to, body, cell);
         else
         {
             var marks = (style.HasFlag(TextStyle.Bold) ? "**" : "") + (style.HasFlag(TextStyle.Italic) ? "*" : "") + (style.HasFlag(TextStyle.Strikethrough) ? "~~" : "");
@@ -115,7 +133,29 @@ internal static class Inline
             for (var i = marks.Length - 1; i >= 0; i--) to.Append(marks[i]);
         }
         if (link is not null) to.Append("](").Append(link.Replace("(", "%28").Replace(")", "%29").Replace(" ", "%20").Replace("<", "%3C").Replace("|", "%7C")).Append(')');
-        to.Append(text[(lead + body.Length)..]);
+        Escaped(to, text[(lead + body.Length)..], cell);
+    }
+
+    /// <summary>Code between more ticks than there are together in it, or it would end early and the rest would be read as tags.</summary>
+    private static void Code(StringBuilder to, ReadOnlySpan<char> text, bool cell)
+    {
+        var ticks = LongestRun(text, '`') + 1;
+        var apart = text[0] == '`' || text[^1] == '`';
+        to.Append('`', ticks);
+        if (apart) to.Append(' ');
+        foreach (var c in text)
+            if (cell && c == '|') to.Append("\\|");
+            else to.Append(c is '\n' or '\r' ? ' ' : c);
+        if (apart) to.Append(' ');
+        to.Append('`', ticks);
+    }
+
+    /// <summary>How many of this character stand together, at most.</summary>
+    public static int LongestRun(ReadOnlySpan<char> text, char of)
+    {
+        int longest = 0, run = 0;
+        foreach (var c in text) longest = Math.Max(longest, run = c == of ? run + 1 : 0);
+        return longest;
     }
 
     private static bool Digits(StringBuilder to, ReadOnlySpan<char> text, TextStyle style)
@@ -126,16 +166,22 @@ internal static class Inline
         return true;
     }
 
-    /// <summary>Text that can neither start a tag of HTML nor end a cell.</summary>
-    private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell)
+    /// <summary>Text that can neither start a tag of HTML, nor end a cell, nor be a link: where links lead is looked at, and a text must not get around it.</summary>
+    private static void Escaped(StringBuilder to, ReadOnlySpan<char> text, bool cell, bool isLast = false)
     {
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            if (c == '<' && i + 1 < text.Length && (char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?')) to.Append("&lt;");
+            // What follows may lie in the next span, and a return is left out.
+            if (c == '<' && (i + 1 == text.Length ? !isLast : char.IsAsciiLetter(text[i + 1]) || text[i + 1] is '/' or '!' or '?' or '\r')) to.Append("&lt;");
             else if (cell && c == '|') to.Append("\\|");
+            else if (c == '(' && to.Length > 0 && to[^1] == ']') to.Append("\\(");
             else if (c == '\n' && cell) to.Append("<br>");
-            else if (c == '\n') to.Append("  \n");
+            else if (c == '\n')
+            {
+                to.Append("  \n");
+                if (i + 1 < text.Length && text[i + 1] == '#') to.Append('\\'); // a line of a text is no heading either
+            }
             else if (c != '\r') to.Append(c);
         }
     }

@@ -51,9 +51,8 @@ internal static class MarkdownWriter
                 Inline.Markdown(to, item.Text, item.Spans, options.Styles);
                 break;
             case Code code:
-                var fence = "```";
-                while (code.Text.Contains(fence, StringComparison.Ordinal) && fence.Length < 64) fence += "`";
-                to.Append(fence).Append('\n').Append(code.Text.TrimEnd('\n')).Append('\n').Append(fence);
+                var fence = Math.Max(3, Inline.LongestRun(code.Text, '`') + 1);
+                to.Append('`', fence).Append('\n').Append(code.Text.TrimEnd('\n')).Append('\n').Append('`', fence);
                 break;
             case TextBlock text:
                 if (block.Role == BlockRole.Comment) to.Append("> ");
@@ -119,7 +118,8 @@ internal static class MarkdownWriter
             to.Append(' ');
             if (cell < table.Cells.Count && table.Cells[cell] is var c && c.Row == row && shape.Column(c.Column) == column)
             {
-                Inline.Markdown(to, c.Text.Trim(), c.Text.Length == c.Text.Trim().Length ? c.Spans : [], options.Styles, cell: true);
+                var (text, spans) = Inline.Trimmed(c.Text, c.Spans);
+                Inline.Markdown(to, text, spans, options.Styles, cell: true);
                 cell++;
             }
             to.Append(" |");
@@ -128,6 +128,8 @@ internal static class MarkdownWriter
         return cell;
     }
 
+    public static string Address(TableCell cell) => cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}");
+
     /// <summary>A cell on each line, with its address, when there is hardly anything in a table but room.</summary>
     private static void Scattered(StringBuilder to, Table table, MarkdownOptions options)
     {
@@ -135,8 +137,8 @@ internal static class MarkdownWriter
         foreach (var cell in table.Cells)
         {
             if (cell.Text.Length == 0) continue;
-            to.Append(isFirst ? "- " : "\n- ").Append(cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}")).Append(": ");
-            Inline.Markdown(to, cell.Text.ReplaceLineEndings(" "), cell.Spans, options.Styles);
+            to.Append(isFirst ? "- " : "\n- ").Append(Address(cell)).Append(": ");
+            Inline.Markdown(to, cell.Text.Replace('\n', ' '), cell.Spans, options.Styles); // one sign for one, or the spans would point elsewhere
             isFirst = false;
         }
     }
@@ -163,7 +165,7 @@ internal static class MarkdownWriter
             if (!shape.IsScattered) for (; column < at; column++) if (free[column] <= row) to.Append('<').Append(tag).Append("></").Append(tag).Append('>');
             int down = shape.Row(End(cell.Row, cell.RowSpan)) - row, across = shape.Column(End(cell.Column, cell.ColumnSpan)) - at;
             to.Append('<').Append(tag);
-            if (shape.IsScattered) to.Append(" title=\"").Append(cell.Address ?? string.Create(CultureInfo.InvariantCulture, $"{cell.Row + 1}, {cell.Column + 1}")).Append('"');
+            if (shape.IsScattered) to.Append(" title=\"").Append(Address(cell)).Append('"');
             if (down > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{down}\"");
             if (across > 1) to.Append(CultureInfo.InvariantCulture, $" colspan=\"{across}\"");
             to.Append('>');
@@ -210,6 +212,9 @@ internal static class MarkdownWriter
     private static void Plain(StringBuilder to, Table table)
     {
         if (table.Name is { Length: > 0 } name) to.Append(name).Append('\n');
+        var shape = new TableShape(table);
+        // A million rows with a word in the last column of a sheet must not become gigabytes of tabs: then only columns in which something begins are counted.
+        var isWide = (long)shape.Rows * table.ColumnCount > 10_000_000;
         int row = -1, column = 0;
         foreach (var cell in table.Cells)
         {
@@ -218,7 +223,8 @@ internal static class MarkdownWriter
                 if (row >= 0) to.Append('\n');
                 (row, column) = (cell.Row, 0);
             }
-            for (; column < cell.Column; column++) to.Append('\t');
+            else if (shape.IsScattered && isWide) to.Append('\t');
+            if (!shape.IsScattered || !isWide) for (var place = isWide ? shape.Column(cell.Column) : cell.Column; column < place; column++) to.Append('\t');
             var from = to.Length;
             Inline.Plain(to, cell.Text, cell.Spans);
             to.Replace('\n', ' ', from, to.Length - from).Replace('\t', ' ', from, to.Length - from);

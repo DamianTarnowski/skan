@@ -61,7 +61,7 @@ internal sealed class DocFile
         _context = context;
         var file = new CompoundFile(data, context);
         var streams = file.Children(file.Root).Where(e => e.IsStream).ToList();
-        if (streams.Exists(e => e.Name is "EncryptedPackage" or "EncryptionInfo")) throw Encrypted();
+        if (streams.Exists(e => e.Is("EncryptedPackage") || e.Is("EncryptionInfo"))) throw Encrypted();
         _word = Stream("WordDocument") ?? throw ReadStopped.Unsupported("The file holds no Word document.");
         var kind = U16(_word, 0);
         if (kind is not (0xA5EC or 0xA5DC)) throw ReadStopped.Damaged("The file does not begin as a Word document does.");
@@ -85,7 +85,7 @@ internal sealed class DocFile
         ReadStyles();
         Numbering = ReadLists();
 
-        byte[]? Stream(string name) => streams.Find(e => e.Name == name) is { } entry ? file.Read(entry) : null;
+        byte[]? Stream(string name) => streams.Find(e => e.Is(name)) is { } entry ? file.Read(entry) : null;
         static ReadStopped Encrypted() => new(ReadRejection.Password, "The file is encrypted with a password; save it without one.");
     }
 
@@ -112,6 +112,7 @@ internal sealed class DocFile
         if (part.Length < 4) return ([], []);
         var count = (part.Length - 4) / (4 + size);
         _context.Work(count);
+        _context.Held(part.Length);
         var places = new int[count + 1];
         for (var i = 0; i <= count; i++) places[i] = I32(part, i * 4);
         return (places, part[(places.Length * 4)..].ToArray());
@@ -192,7 +193,7 @@ internal sealed class DocFile
                     style = U16(page, at);
                     (at, length) = (at + 2, Math.Max(0, length - 2));
                 }
-                runs.Add(new(from, to, (int)start + at, at + length < PageSize ? length : 0, style));
+                runs.Add(at + length < PageSize ? new(from, to, (int)start + at, length, style) : new(from, to, 0, 0, style));
             }
         }
         if (!sorted) runs.Sort((a, b) => a.From.CompareTo(b.From));
@@ -219,7 +220,7 @@ internal sealed class DocFile
         setting.Style = run.Style;
         Set(_word.AsSpan(run.At, run.Length), ref setting, false);
         if (piece.ChangesLength > 0) Set(Changes(piece), ref setting, true);
-        _context.Work(1 + run.Length / 16);
+        _context.Work(1 + (run.Length + piece.ChangesLength) / 4); // the changes of a piece are gone through anew for every paragraph in it
         return setting;
     }
 
@@ -234,7 +235,7 @@ internal sealed class DocFile
         var letter = new Letter { Look = below };
         Dress(_word.AsSpan(run.At, run.Length), ref letter, below);
         if (piece.ChangesLength > 0) Dress(Changes(piece), ref letter, below);
-        _context.Work(1 + run.Length / 16);
+        _context.Work(1 + (run.Length + piece.ChangesLength) / 4);
         _last = (index, style, piece.Changes, letter);
         return letter;
     }
@@ -300,6 +301,7 @@ internal sealed class DocFile
                     (setting.Edges, setting.Merged) = (edges, merged);
                     break;
                 case 0xD62B when value.Length > 2 && setting.Merged is { } cellsMerged && value[1] < cellsMerged.Length: // up and down, bits 5 and 6
+                    _context.Work(4);
                     setting.Merged = [.. cellsMerged];
                     setting.Merged[value[1]] = cellsMerged[value[1]] & ~0x60 | (value[2] & 3) << 5;
                     break;

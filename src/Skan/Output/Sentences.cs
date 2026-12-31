@@ -25,9 +25,12 @@ internal static class Sentences
             if (c is '。' or '！' or '？') return Skip(text, end, stop);
             if (end == stop) return stop;
             var next = Skip(text, end, stop);
-            if (next == end) continue;
             if (next == stop) return stop;
-            if (char.IsLower(text[next]) || c == '.' && end == i + 1 && Shortened(text, start, i)) continue;
+            if (next == end || char.IsLower(text[next]) || c == '.' && end == i + 1 && Shortened(text, start, i))
+            {
+                i = end - 1; // a line of a million dots is gone through once
+                continue;
+            }
             return next;
         }
         return stop;

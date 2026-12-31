@@ -8,7 +8,7 @@ namespace Skan.Quotes;
 /// </summary>
 internal sealed class AreaFinder(Document document)
 {
-    private const int MostPagesOfOneBlock = 100;
+    private const int MostPagesOfOneBlock = 100, PagesToLookAhead = 3;
 
     // Looking up which words lie in a block goes through the page. A page of a million words with ten thousand blocks would take too long, so in the end whole blocks are given.
     private long _steps = 200_000_000;
@@ -27,7 +27,8 @@ internal sealed class AreaFinder(Document document)
         var whole = document.Blocks[block];
         var part = cell is { } index ? ((Table)whole).Cells[index] : null;
         if ((part?.Page ?? whole.Page) is not { } page) return;
-        var bounds = part is null ? whole.Bounds : part.Bounds ?? whole.Bounds;
+        // The place of the table is on its first page and says nothing about a cell on another.
+        var bounds = part is null ? whole.Bounds : part.Bounds ?? (page == whole.Page ? whole.Bounds : null);
         _pages ??= ByNumber();
         if (_pages.TryGetValue(page, out var known) && known.Words.Count > 0 && Lines(to, block, cell, page, bounds, text, start, stop)) return;
         if (bounds is { } area) to.Add(new(page, area));
@@ -57,6 +58,15 @@ internal sealed class AreaFinder(Document document)
         _steps -= _last.OnPage.Text.Length;
         // Otherwise the nearest place is taken, because the same words may stand in the block twice.
         if (Nearest(_last.OnPage, wanted, fallback, from) is { } inBlock) return Add(to, page, _last.OnPage, inBlock, wanted.Length);
+        // All of it may stand on one of the next pages, when the block began on this one. This is asked first, because its first words may be the first words of another sentence here.
+        for (var at = page; at < page + PagesToLookAhead && _pages!.ContainsKey(at) && _steps > 0; at++)
+        {
+            var letters = OfPage(at);
+            _steps -= letters.Text.Length;
+            int? found = null;
+            QuoteSearch.Find(letters.Text, wanted, fallback, i => { found ??= i; return true; });
+            if (found is { } i) return Add(to, at, letters, i, wanted.Length);
+        }
         var done = 0;
         var first = to.Count;
         for (var at = page; at < page + MostPagesOfOneBlock && _pages!.ContainsKey(at) && _steps > 0; at++)
@@ -64,6 +74,7 @@ internal sealed class AreaFinder(Document document)
             var letters = OfPage(at);
             _steps -= letters.Text.Length + wanted.Length - done;
             var rest = wanted[done..];
+            if (done > 0 && rest.Length < 4) return true; // two or three letters, or the number of a footnote, stand on any page
             var table = done == 0 ? fallback : QuoteSearch.Fallback(rest);
             int? found = null;
             var (length, last) = QuoteSearch.Find(letters.Text, rest, table, i => { found ??= i; return true; });
@@ -100,6 +111,7 @@ internal sealed class AreaFinder(Document document)
     {
         if (_letters.TryGetValue(number, out var known)) return known;
         if (_letters.Count > 8) _letters.Clear();
+        _steps -= _pages![number].Words.Count;
         return _letters[number] = Of(_pages![number].Words);
     }
 

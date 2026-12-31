@@ -84,6 +84,8 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         if (tokens <= _limit)
         {
             if (!string.IsNullOrWhiteSpace(text[piece.From..piece.To])) to.Add(piece with { Tokens = tokens });
+            // An empty line of code goes with the one before it, or it would be lost and the code would fall into two.
+            else if (to.Count > 0 && document.Blocks[piece.Block] is Code && to[^1] is var before && before.Block == piece.Block && before.To == piece.From && before.Tokens + (long)tokens <= _limit) to[^1] = before with { To = piece.To, Tokens = before.Tokens + tokens };
             return;
         }
         var parts = Slices(text, piece.From, piece.To, tokens == int.MaxValue ? length / LongestCounted + 1 : Parts(tokens), document.Blocks[piece.Block] is Code);
@@ -133,9 +135,13 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var rows = Math.Max(cells[0].Row + 1, table.HeaderRows);
         var header = 0;
         while (header < cells.Count && cells[header].Row < rows) header++;
-        var plan = new TablePlan(table, header, rows, cells.Max(c => c.Column) + 1);
-        var wide = plan.Shape.Columns > _limit; // the marks between the columns alone would not fit
-        plan.HeaderTokens = wide ? int.MaxValue : Count(Written(new(index, header, header) { Table = plan }));
+        var scattered = new TableShape(table).IsScattered;
+        if (scattered) header = 0; // each cell says where it stands
+        var plan = new TablePlan(table, header, rows, cells.Max(c => c.Column) + 1) { IsScattered = scattered };
+        var wide = !scattered && plan.Shape.Columns > _limit; // the marks between the columns alone would not fit
+        var headers = 0L;
+        for (var i = 0; i < header; i++) headers += cells[i].Text.Length;
+        plan.HeaderTokens = wide || scattered || headers > LongestCounted ? int.MaxValue : Count(Written(new(index, header, header) { Table = plan }));
         if (plan.HeaderTokens > _limit / 2)
         {
             (plan.Repeats, plan.HeaderTokens) = (false, 0);
@@ -152,8 +158,8 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             while (at < cells.Count)
             {
                 var end = at;
-                var row = plan.Shape.Columns * 2;
-                for (; end < cells.Count && cells[end].Row == cells[at].Row; end++) row += cells[end].Text.Length;
+                var row = scattered ? 0 : plan.Shape.Columns * 2;
+                for (; end < cells.Count && cells[end].Row == cells[at].Row; end++) row += cells[end].Text.Length + (scattered ? 8 : 0);
                 if (at > start && length + row > step) break;
                 (length, at) = (length + row, end);
             }
@@ -171,15 +177,17 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     private void Rows(List<ChunkPiece> to, ChunkPiece piece, bool wide, int room)
     {
         var cells = piece.Table!.Table.Cells;
-        if (!wide)
+        var characters = 0L;
+        for (var i = piece.From; i < piece.To; i++) characters += cells[i].Text.Length;
+        if (!wide && characters <= LongestCounted)
         {
             var tokens = Count(RowsWritten(piece));
             if (tokens <= room) { to.Add(piece with { Tokens = tokens }); return; }
         }
-        if (cells[piece.From].Row == cells[piece.To - 1].Row) { Narrow(to, piece with { Narrow = true, Header = true }); return; }
+        if (piece.Table.IsScattered ? piece.To - piece.From == 1 : cells[piece.From].Row == cells[piece.To - 1].Row) { Narrow(to, piece with { Narrow = true, Header = true }); return; }
         for (int start = piece.From, at = start + 1; at <= piece.To; at++)
         {
-            if (at < piece.To && cells[at].Row == cells[start].Row) continue;
+            if (at < piece.To && cells[at].Row == cells[start].Row && !piece.Table.IsScattered) continue;
             Rows(to, piece with { From = start, To = at }, wide, room);
             start = at;
         }
@@ -193,6 +201,17 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var characters = 0L;
         for (var i = piece.From; i < piece.To; i++) characters += cells[i].Text.Length + 2;
         if (piece.Characters is { } part) characters = part.To - part.From;
+        if (piece.Header)
+        {
+            // The header is the same for every row, so what is over the limit alone is not written above each of them to be counted.
+            int left = cells[piece.From].Column, right = cells[piece.To - 1].Column;
+            if (count == 1 && HeaderCost(piece) > _limit) { Narrow(to, piece with { Header = false }); return; }
+            foreach (var column in piece.Table.Headed(left, right))
+            {
+                foreach (var cell in piece.Table.Header[column]) characters += cell.Text.Length;
+                if (characters > LongestCounted) break;
+            }
+        }
         var tokens = characters > LongestCounted || piece.Table.Shape.Column(cells[piece.To - 1].Column) - piece.Table.Shape.Column(cells[piece.From].Column) > _limit ? int.MaxValue : Count(Written(piece));
         if (tokens <= _limit) { to.Add(piece with { Tokens = tokens }); return; }
         if (count > 1)
@@ -202,12 +221,23 @@ internal sealed class Chunker(Document document, ChunkOptions options)
             Narrow(to, piece with { From = middle });
             return;
         }
-        if (piece.Header && Count(Written(piece with { Characters = (0, 0) })) > _limit / 3) { Narrow(to, piece with { Header = false }); return; }
+        if (piece.Header && HeaderCost(piece) > _limit / 3) { Narrow(to, piece with { Header = false }); return; }
         var text = cells[piece.From].Text;
         var (from, end) = piece.Characters ?? (0, text.Length);
         var parts = Slices(text, from, end, tokens == int.MaxValue ? (int)(characters / LongestCounted) + 1 : Parts(tokens), lines: false);
         if (parts.Count == 1) to.Add(piece with { Tokens = tokens });
         else foreach (var slice in parts) Narrow(to, piece with { Characters = slice });
+    }
+
+    /// <summary>Tokens of a part of a row with the header above it and no text.</summary>
+    private int HeaderCost(ChunkPiece piece)
+    {
+        var plan = piece.Table!;
+        var cell = plan.Table.Cells[piece.From];
+        var place = (cell.Column, Math.Min(cell.Row, plan.RowsOfHeader)); // rows of the header have less above them
+        if (plan.HeaderCosts.TryGetValue(place, out var known)) return known;
+        var characters = plan.Header[cell.Column].Sum(c => (long)c.Text.Length);
+        return plan.HeaderCosts[place] = characters > LongestCounted ? int.MaxValue : Count(Written(piece with { Characters = (0, 0) }));
     }
 
     // ---- Writing pieces
@@ -217,7 +247,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     private string RowsWritten(ChunkPiece piece)
     {
         var table = piece.Table!.Table;
-        if (piece.Table.Shape.IsScattered || options.Markdown.Tables == TableStyle.Html || options.Markdown.Tables == TableStyle.HtmlWhenMerged && piece.Table.IsMerged) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false } });
+        if (piece.Table.Shape.IsScattered || options.Markdown.Tables == TableStyle.Html || options.Markdown.Tables == TableStyle.HtmlWhenMerged && piece.Table.IsMerged) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false, IsScattered = piece.Table.IsScattered } });
         var to = new StringBuilder();
         for (var at = piece.From; at < piece.To; to.Append('\n')) at = MarkdownWriter.Row(to, table, piece.Table.Shape, at, options.Markdown);
         return to.ToString();
@@ -273,8 +303,8 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         for (var i = 0; i < plan.HeaderCells; i++) cells.Add(Lower(table.Cells[i], plan.HeaderRows));
         var up = from < to ? table.Cells[from].Row - plan.HeaderRows : 0;
         var end = from < to ? table.Cells[to - 1].Row + 1 : 0;
-        for (var i = from; i < to; i++) cells.Add(Lower(table.Cells[i], end) with { Row = table.Cells[i].Row - up });
-        return table with { Name = plan.Repeats ? table.Name : null, Cells = cells, RowCount = cells.Count == 0 ? 0 : cells[^1].Row + 1, ColumnCount = plan.Columns, HeaderRows = Math.Min(table.HeaderRows, plan.HeaderRows), Page = from < to ? table.Cells[from].Page ?? table.Page : table.Page };
+        for (var i = from; i < to; i++) cells.Add(Lower(table.Cells[i], end) with { Row = table.Cells[i].Row - up, Address = plan.IsScattered ? MarkdownWriter.Address(table.Cells[i]) : table.Cells[i].Address });
+        return table with { IsScattered = plan.IsScattered, Name = plan.Repeats ? table.Name : null, Cells = cells, RowCount = cells.Count == 0 ? 0 : cells[^1].Row + 1, ColumnCount = plan.Columns, HeaderRows = Math.Min(table.HeaderRows, plan.HeaderRows), Page = from < to ? table.Cells[from].Page ?? table.Page : table.Page };
     }
 
     /// <summary>A merged cell that ends with the part of the table it is written in.</summary>
@@ -286,7 +316,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var (left, right) = (table.Cells[piece.From].Column, table.Cells[piece.To - 1].Column);
         List<TableCell> cells = [];
         if (piece.Header && table.Cells[piece.From] is { } start)
-            for (var column = left; column <= right; column++)
+            foreach (var column in plan.Headed(left, right))
                 foreach (var cell in plan.Header[column])
                     if (cell.Row < start.Row && column == Math.Max(cell.Column, left)) cells.Add(cell with { Column = column - left, ColumnSpan = Math.Clamp(cell.Column + Math.Min(cell.ColumnSpan, plan.Columns) - column, 1, right - column + 1) });
         cells.Sort((a, b) => a.Row != b.Row ? a.Row.CompareTo(b.Row) : a.Column.CompareTo(b.Column));
@@ -434,6 +464,11 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         {
             var cells = piece.Table.Table.Cells;
             if (piece.To <= piece.From) return [];
+            if (piece.Table.IsScattered && piece.To - piece.From > 1)
+            {
+                var half = (piece.From + piece.To) / 2;
+                return [piece with { To = half, Tokens = piece.Tokens / 2 + 1 }, piece with { From = half, Tokens = piece.Tokens / 2 + 1 }];
+            }
             // One row, or rows that fit without the headings above and the table around them: rare enough to go straight to parts of a row.
             var parts = new List<ChunkPiece>();
             for (int start = piece.From, at = start + 1; at <= piece.To; at++)
@@ -545,8 +580,9 @@ internal sealed class Chunker(Document document, ChunkOptions options)
                 from = from is null ? areas[k].Page : Math.Min(from.Value, areas[k].Page);
                 to = to is null ? areas[k].Page : Math.Max(to.Value, areas[k].Page);
             }
-            page ??= from;
-            last = to ?? last;
+            // Notes and columns may go back to a page before.
+            page = page is null || from < page ? from ?? page : page;
+            last = last is null || to > last ? to ?? last : last;
         }
         return new(index, draft.Text)
         {
@@ -577,17 +613,19 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     {
         var known = to.Count;
         int? page = null, last = null;
+        var paged = false;
         for (var i = from; i < end; i++)
         {
             var cell = table.Cells[i];
             var here = cell.Page ?? table.Page;
-            page ??= here;
-            last = here ?? last;
+            page = page is null || here < page ? here ?? page : page;
+            last = last is null || here > last ? here ?? last : last;
+            paged |= cell.Page is not null;
             if (here is not { } number || cell.Bounds is not { } bounds) continue;
             if (to.Count > known && to[^1].Page == number) to[^1] = to[^1] with { Bounds = to[^1].Bounds.Union(bounds) };
             else to.Add(new(number, bounds));
         }
         if (to.Count == known && table is { Page: { } only, Bounds: { } whole }) to.Add(new(only, whole));
-        return (page ?? table.Page, last ?? table.Page);
+        return (page ?? table.Page, !paged && end == table.Cells.Count && table.LastPage is not null ? table.LastPage : last ?? table.Page);
     }
 }

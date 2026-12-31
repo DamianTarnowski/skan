@@ -61,6 +61,7 @@ internal sealed class OdtStyles
     /// <summary>Reads the styles under the current element.</summary>
     public void Read(XmlPart xml, ReadContext context)
     {
+        _styles.Clear(); // the part with the text gives other styles the names that headers and footers have used
         for (var at = xml.Enter(); xml.Next(at);)
         {
             context.Work(8);
@@ -86,7 +87,7 @@ internal sealed class OdtStyles
         var heading = xml.Int("default-outline-level") is >= 1 and <= Levels and var level ? level : name == "Title" ? 1 : (int?)null;
         for (var at = xml.Enter(); xml.Next(at);)
             if (xml.Name == "text-properties") look = Letters(xml);
-            else if (xml.Name == "paragraph-properties" && family == "p:" || xml.Name == "table-cell-properties") behind = Colour(xml["background-color"]);
+            else if (xml.Name == "paragraph-properties" && family == "p:" || xml.Name == "table-cell-properties") behind = Fill(xml["background-color"]);
             else if (xml.Name is "table-properties" or "drawing-page-properties") look.Hidden = xml["display"] is "false" || xml["visibility"] is "hidden";
             else if (xml.Name == "map") behind = Look.Unknown; // the cell looks otherwise when some rule holds
         _written[family + name] = new(below, look, behind, heading, name);
@@ -101,8 +102,8 @@ internal sealed class OdtStyles
         Hidden = xml["display"] is { } display ? display == "none" : null,
         // Letters drawn as outlines are seen in front of their own colour too.
         Colour = xml.Is("use-window-font-color") || xml.Is("text-outline") ? Look.Unknown : Colour(xml["color"]),
-        Behind = Colour(xml["background-color"]),
-        Size = xml["font-size"] is { } size && size.EndsWith("pt", StringComparison.Ordinal) && double.TryParse(size.AsSpan(0, size.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var points) ? points : null,
+        Behind = Fill(xml["background-color"]),
+        Size = Points(xml["font-size"]),
     };
 
     // Either a word or by how much of the size of the letters, as in "33% 58%".
@@ -115,7 +116,7 @@ internal sealed class OdtStyles
         _ => TextStyle.None,
     };
 
-    /// <summary>A length such as 1.5cm in points.</summary>
+    /// <summary>A length such as 1.5cm in points; null for a part of another, such as "58%".</summary>
     public static double? Points(string? length)
     {
         if (length is not { Length: > 2 } || !double.TryParse(length.AsSpan(0, length.Length - 2), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return null;
@@ -124,6 +125,8 @@ internal sealed class OdtStyles
     }
 
     private static int? Colour(string? text) => text is ['#', .. var digits] ? Look.Rgb(digits) : null;
+
+    private static int? Fill(string? text) => text is "transparent" ? Look.Clear : Colour(text);
 
     private static Level?[] Numbers(XmlPart xml)
     {
