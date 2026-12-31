@@ -9,6 +9,15 @@ namespace Skan;
 public sealed partial record Document
 {
     /// <summary>
+    /// The document cut into its pages (slides, sheets): one document for each of <see cref="Pages"/>, in their order, for programs that keep or show text by the page. Each has the blocks, hidden texts,
+    /// warnings, changes and comments of its page, and everything else can be done with it as with the whole one.
+    /// <para>A paragraph or a note that goes on over a page is cut where the page ends, and stands on the next one under its head, or before its foot. Of a table each page has its own rows, with the header repeated when
+    /// it is not longer than they are; the cells of the header keep the page on which they are printed. Attachments, and warnings that belong to no page, stay with the whole document.</para>
+    /// </summary>
+    /// <returns>The document itself, alone, when its format has no pages, such as Word.</returns>
+    public IReadOnlyList<Document> ByPage() => Pages.Count == 0 ? [this] : new PageSplit(this).Split();
+
+    /// <summary>
     /// The document as Markdown, meant for a language model: headings, lists and tables as such, without what is printed on every page. Letters that Markdown would take for
     /// its own marks are only guarded where they would change the structure, so it is not meant to be turned back into the same document.
     /// </summary>

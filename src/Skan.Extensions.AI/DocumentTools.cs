@@ -22,7 +22,7 @@ public static class DocumentTools
     }
 
     /// <summary>
-    /// Tools for several documents. Each tool then takes the name of the document as well, and the model is told which names there are.
+    /// Tools for several documents. Each tool then takes the name of the document as well, and the model is told which names there are. One more tool says what changed between two of them.
     /// </summary>
     /// <param name="documents">The documents by the names the model is to know them by, such as "umowa.pdf". The names are told to the model, so do not take them unseen from a stranger.</param>
     /// <exception cref="ArgumentException">There are no documents, or one has no name.</exception>
@@ -36,15 +36,15 @@ public static class DocumentTools
             ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(documents));
             own[name] = document ?? throw new ArgumentException("One of the documents is null.", nameof(documents));
         }
-        return [.. Answers.Definitions.Select(d => new DocumentTool(d, own, null))];
+        return [.. (own.Count > 1 ? [.. Answers.Definitions, Answers.Comparison] : Answers.Definitions).Select(d => new DocumentTool(d, own, null))];
     }
 }
 
 /// <summary>One tool. Its answer is a string also when it holds JSON, because clients send a string to the model as it is and would write other values again, with every "ł" as six characters.</summary>
 internal sealed class DocumentTool : AIFunction
 {
-    private const string Which = "document";
-    private static readonly Answers Answers = new();
+    private const string Which = "document", Older = "older", Newer = "newer";
+    private static readonly Answers _answers = new();
 
     private readonly ToolDefinition _definition;
     private readonly IReadOnlyDictionary<string, Document> _documents;
@@ -53,8 +53,14 @@ internal sealed class DocumentTool : AIFunction
     public DocumentTool(ToolDefinition definition, IReadOnlyDictionary<string, Document> documents, Document? only)
     {
         (_documents, _only) = (documents, only);
+        string[] names = [.. documents.Keys];
         _definition = only is not null ? definition
-            : definition with { Parameters = [new(Which, "string", "Name of the document.", Required: true) { Choices = [.. documents.Keys] }, .. definition.Parameters] };
+            : definition with
+            {
+                Parameters = IsComparison(definition)
+                    ? [new(Older, "string", "Name of the older document.", Required: true) { Choices = names }, new(Newer, "string", "Name of the newer document.", Required: true) { Choices = names }, .. definition.Parameters]
+                    : [new(Which, "string", "Name of the document.", Required: true) { Choices = names }, .. definition.Parameters],
+            };
         using var schema = JsonDocument.Parse(Json.Bytes(_definition.WriteSchema));
         JsonSchema = schema.RootElement.Clone();
     }
@@ -67,10 +73,12 @@ internal sealed class DocumentTool : AIFunction
     {
         ArgumentNullException.ThrowIfNull(arguments);
         cancellationToken.ThrowIfCancellationRequested();
-        return new(Answer(arguments));
+        return new(Answer(arguments, cancellationToken));
     }
 
-    private string Answer(AIFunctionArguments arguments)
+    private static bool IsComparison(ToolDefinition definition) => definition.Name == Answers.Comparison.Name;
+
+    private string Answer(AIFunctionArguments arguments, CancellationToken cancel)
     {
         ToolValues values;
         try
@@ -81,8 +89,11 @@ internal sealed class DocumentTool : AIFunction
         {
             return "The arguments are not valid JSON.";
         }
-        if (_only is not { } document && !_documents.TryGetValue(values.Text(Which)!, out document)) return $"There is no such document. There are: {string.Join(", ", _documents.Keys.Take(50))}.";
-        return string.Join('\n', Answers.Give(Name, document, values).Contents.Select(c => c.Text));
+        var isComparison = IsComparison(_definition);
+        if (Named(isComparison ? Older : Which) is not { } document || (isComparison ? Named(Newer) : document) is not { } newer) return $"There is no such document. There are: {string.Join(", ", _documents.Keys.Take(50))}.";
+        return string.Join('\n', (isComparison ? Answers.Compared(document, newer, values, cancel) : _answers.Give(Name, document, values)).Contents.Select(c => c.Text));
+
+        Document? Named(string parameter) => _only ?? _documents.GetValueOrDefault(values.Text(parameter)!);
     }
 
     /// <summary>The arguments as JSON again: clients give them as JsonElement, and a program that calls a tool itself as strings and numbers.</summary>

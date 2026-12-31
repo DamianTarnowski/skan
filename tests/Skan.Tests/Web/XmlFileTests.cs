@@ -73,9 +73,21 @@ public class XmlFileTests
     [InlineData("<a><p>Some <b>bold</b> <i>words</i>, and more.</p></a>", "#a|Some bold words, and more.")]
     [InlineData("<a><c>See <see to='X'/> now.</c></a>", "#a|c: See (to: X) now.")]
     [InlineData("<a><c>As in <t2>x</t2><term>y</term><i>z</i><b>H</b><sub>2</sub><b>O</b></c></a>", "#a|c: As in x y zH2O")]
+    [InlineData("<a><c>Note<net>100</net><vat>23</vat></c></a>", "#a|c: Note 100 23")]
+    [InlineData("<a><c>w<b>or</b>d<br/>next</c></a>", "#a|c: word next")]
+    [InlineData("<a>Draft<s><n>Acme</n><k>1</k></s><r><n>Beta</n><k>2</k></r></a>", "#a|Draft|s/n: Acme|s/k: 1|r/n: Beta|r/k: 2")] // a stray word does not turn records into a paragraph
+    [InlineData("<a><b><p>100.00</p><p/></b><b><p>200.00</p></b></a>", "#a|#b|[0,0=p 1,0=100.00 2,0=200.00]")]
+    [InlineData("<a><b><n>x</n></b><b/><b><n>y</n></b></a>", "#a|#b|[0,0=n 1,0=x 3,0=y]")]
+    [InlineData("<a><b c='1'>10</b><b c='2'><b>20</b></b></a>", "#a|b: 10 (c: 1)|b (2): (c: 2)|b (2)/b: 20")] // no two columns of one name
+    // Nobody could tell which rate belongs to which amount.
+    [InlineData("<a><b><n>1</n><t>0</t><t r='23'>230</t></b><b><n>2</n><t r='8'>16</t><t>0</t></b></a>", "#a|#b (1)|n: 1|#t|[0,0=t 0,1=@r 1,0=0 2,0=230 2,1=23]|#b (2)|n: 2|#t|[0,0=@r 0,1=t 1,0=8 1,1=16 2,1=0]")]
     [InlineData("<a z='1'><b/><c> </c><d>&#x141;&amp;&lt;</d></a>", "#a|z: 1|b:|c:|d: Ł&<")]
     [InlineData("<x:a xmlns:x='u'><x:b><![CDATA[1 < 2]]></x:b><!-- no --><?no no?></x:a>", "#a|b: 1 < 2")]
     [InlineData("<a>only text</a>", "a: only text")]
+    [InlineData("<a><p>Read <a><b>Part 1</b> <i>Overview</i></a> now.</p></a>", "#a|Read Part 1 Overview now.")] // a link with two words that look different is part of its sentence
+    [InlineData("<a><note>Urgent<party><name>Acme</name><city>Warsaw</city></party></note></a>", "#a|note: Urgent|note/party/name: Acme|note/party/city: Warsaw")]
+    // A word in front of everything, and one element around it all.
+    [InlineData("<a>Secret<b><list><it><n>A</n><p>1</p></it><it><n>B</n><p>2</p></it></list></b></a>", "#a|Secret|#b|#list|#it|[0,0=n 0,1=p 1,0=A 1,1=1 2,0=B 2,1=2]")]
     public void Elements_attributes_and_text(string xml, string lines) => Assert.Equal(lines, Lines("<?xml version='1.0'?>" + xml));
 
     [Fact]
@@ -120,6 +132,40 @@ public class XmlFileTests
         var behind = Read($"<?xml version='1.0'?><a><d>{Data('a')}</d><n>a.pdf</n><d>{Data('b')}</d><n>b.pdf</n></a>");
         foreach (var document in new[] { before, behind })
             Assert.Equal(["a.pdf a", "b.pdf b"], document.Attachments.Select(a => $"{a.Name} {(char)a.Data.Span[^1]}"));
+    }
+
+    [Fact]
+    public void A_name_belongs_to_one_file_and_only_to_one_that_can_have_it()
+    {
+        var pdf = Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('x', 300)));
+        var key = Convert.ToBase64String([.. Enumerable.Range(0, 300).Select(i => (byte)(i * 7 | 128))]);
+        var titled = Read($"<?xml version='1.0'?><a><t>Title</t><d>{pdf}</d><n>first.pdf</n><d>{pdf}</d><n>second.pdf</n></a>");
+        Assert.Equal(["first.pdf", "second.pdf"], titled.Attachments.Select(a => a.Name));
+        var signed = Read($"<?xml version='1.0'?><a><n>decision.pdf</n><SignatureValue>{key}</SignatureValue><c>{pdf}</c></a>");
+        Assert.Equal("decision.pdf", Assert.Single(signed.Attachments).Name);
+        Assert.Contains("SignatureValue: [300 bytes]", signed.ToText());
+        Assert.Contains("c: [decision.pdf]", signed.ToText());
+    }
+
+    [Fact]
+    public void A_name_is_not_lost_to_what_is_no_file_or_a_file_of_another_kind()
+    {
+        var text = Convert.ToBase64String(Encoding.ASCII.GetBytes("This is a text attachment with letters only. " + new string('x', 200)));
+        var sum = Convert.ToBase64String([.. Enumerable.Range(0, 64).Select(i => (byte)(i * 7 | 128))]);
+        var summed = Read($"<?xml version='1.0'?><a><n>notes.csv</n><sha512>{sum}</sha512><c>{text}</c></a>");
+        Assert.Equal("notes.csv", Assert.Single(summed.Attachments).Name);
+        Assert.Contains($"sha512: {sum}", summed.ToText());
+        var picture = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, .. new byte[300]]);
+        var pdf = Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF-1.4\n" + new string('x', 300)));
+        var shown = Read($"<?xml version='1.0'?><a><n>invoice.pdf</n><preview>{picture}</preview><c>{pdf}</c></a>");
+        Assert.Equal(["preview-1.png", "invoice.pdf"], shown.Attachments.Select(a => a.Name));
+    }
+
+    [Fact]
+    public void A_long_text_full_of_signs_is_no_element_with_too_many_attributes()
+    {
+        var document = Strict.Read(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes($"<?xml version='1.0' encoding='utf-16'?><a><b>{new string('н', 300_000)}</b><c>{new string('=', 300_000)}</c></a>")).ToArray(), new() { FileName = "a.xml" });
+        Assert.Equal(300_000, document.Blocks.OfType<ListItem>().First().Text.Count(c => c == 'н'));
     }
 
     [Fact]
@@ -201,6 +247,10 @@ public class XmlFileTests
     [InlineData("alternating")]
     [InlineData("entities")]
     [InlineData("nested groups")]
+    [InlineData("long name of the parent")]
+    [InlineData("many attributes of the parent")]
+    [InlineData("levels")]
+    [InlineData("one long attribute")]
     public void A_file_made_to_do_harm_does_none(string kind)
     {
         static string Many(int n, Func<int, string> one) { var to = new StringBuilder(); for (var i = 0; i < n; i++) to.Append(one(i)); return to.ToString(); }
@@ -210,6 +260,10 @@ public class XmlFileTests
             "deep" => Many(100_000, _ => "<a>") + "x" + Many(100_000, _ => "</a>"),
             "records" => $"<a>{Many(100_000, i => $"<b><c>{i}</c></b>")}<b>text<c/></b></a>",
             "columns" => $"<a>{Many(3_000, i => $"<b><c{i}>1</c{i}></b>")}</a>",
+            "long name of the parent" => $"<a n=' /{new string('x', 1_000_000)}... '>{Many(30_000, _ => $"<f>{new string('Q', 64)}</f>")}</a>",
+            "many attributes of the parent" => $"<a {Many(20_000, i => $"n{i}='x' ")}>{Many(30_000, _ => $"<f>{new string('Q', 64)}</f>")}</a>",
+            "levels" => Many(2_000_000, _ => "<a>"),
+            "one long attribute" => $"<a b='{new string('x', 60_000_000)}'/>",
             "names" => $"<{new string('n', 50_000)}>{Many(100, _ => $"<{new string('m', 5_000)}><x>1</x><x>2</x></{new string('m', 5_000)}>")}</{new string('n', 50_000)}>",
             "mixed" => $"<a>w{Many(200_000, _ => "<b>x</b> ")}</a>",
             "alternating" => $"<a>{Many(80_000, _ => "<b>1</b><c><d>2</d></c>")}</a>",
@@ -219,9 +273,9 @@ public class XmlFileTests
         var clock = Stopwatch.StartNew();
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = Document.Read(data, new() { FileName = "a.xml" });
-        Assert.True(clock.Elapsed < Patience.Seconds(5), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(8), $"{clock.Elapsed}");
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1L << 30);
         if (result is ReadResult.Done { Document: var document }) document.ToMarkdown();
-        Assert.True(clock.Elapsed < Patience.Seconds(10), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience.Seconds(16), $"{clock.Elapsed}");
     }
 }

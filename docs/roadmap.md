@@ -8,9 +8,12 @@ Goal: a document from a stranger becomes text that a program or a language model
 | PDF: pictures as JPEG, JPEG 2000 or PNG, scans packed as fax or JBIG2 | done |
 | PDF: pages taken out into a file of their own | done |
 | Word, Excel, PowerPoint, also the files of Word and Excel 97–2003; OpenDocument texts, spreadsheets and presentations; RTF and EPUB | done |
-| Mail, HTML, CSV, Markdown, text | done |
+| Mail, HTML, XML, CSV, Markdown, text | done |
+| Tracked changes and comments; numbers and dates with their place; tables as records | done |
+| Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English and German only on texts we made up |
+| Text of a program for OCR put back into its pages | done |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
-| Command line tool and MCP server, reader for `Microsoft.Extensions.DataIngestion` | done |
+| Command line tool and MCP server, tools for `Microsoft.Extensions.AI`, reader for `Microsoft.Extensions.DataIngestion` | done |
 | Package on NuGet | previews |
 | Use in real programs | under way |
 
@@ -112,6 +115,19 @@ PdfPig, PDFium, OfficeIMO.Pdf and Skan on 150 PDFs of up to 60 pages, drawn at r
 
 Every fax picture (282 files) and every JBIG2 picture (260 files) that Poppler, PDFium or MuPDF could decode came out the same, bit by bit.
 
+Pages that have a scan beside their text: on 10,099 pages of files that are not ours Skan names 24, and each of the 24, looked at one by one, does hold a scan. Of 117 pages that we put together from text and a scan it finds all.
+
+The text of a program for OCR, put back into its pages with `Document.WithRecognized`, measured on the 100 pages of opendataloader-bench with even numbers:
+
+| Where the words come from | Order | Tables | Headings |
+|---|---|---|---|
+| The PDF itself, read as usual | 0.925 | 0.873 | 0.875 |
+| The words of the PDF with their exact boxes and lines, handed over as if from OCR | 0.917 | 0.836 | 0.508 |
+| The same, each box off by up to a point, the page turned by half a degree, 2% of the words missing | 0.906 | 0.805 | 0.472 |
+| The OCR of Windows, from clean pictures of the pages | 0.925 | 0.597 | 0.490 |
+
+Programs for OCR seldom say what is bold, so headings that differ only by weight become paragraphs, and without the drawn lines of a table (`RecognizedPage.Lines`) one table in three or so is lost or cut wrongly.
+
 ### Office, books, mail, HTML and CSV
 
 Files from the tests of other programs (Apache POI and Tika, LibreOffice, MimeKit and more), books of Project Gutenberg and Wolne Lektury, and web pages of Polish acts. For Office files, a short Python program takes the words straight out of the XML (for DOC, out of the pieces of the text), and we count how many of them Skan gave back.
@@ -155,6 +171,75 @@ Which text the sender wrote and which is quoted, forwarded or a signature has no
 
 22,185 sentences cut out of 4,401 documents, with their spaces, line ends and quotation marks changed: `Locate` found all of them. In 327 of them, all in PDFs, a rectangle holds a little more or less than the sentence, mostly raised figures and formulas. The 99,406 chunks of these documents all keep to their limit, and each document that went to JSON and back was the same.
 
+### Numbers and dates
+
+A cell of a workbook holds the number behind what it shows. We took the numbers away, read the shown texts as if the table were printed, and compared: in 501 workbooks 1,239,450 numbers are the same, none is another one, 66 are shown in thousands, 123 are left open because they can be read in two ways, and 13,574 cells show more than a number, such as a unit.
+
+For PDFs, MuPDF gave the words, and a small program of its own drew 505 dates and 1,851 numbers from 72 Polish acts and 100 pages of opendataloader-bench. `LocateDate` finds all 505 dates. `LocateNumber` is sure of 1,632 numbers and unsure of 60; 139 are the number of an item of a list, which is no part of the text and is not searched, 7 it gives only at other places, and 13 it does not find. Of the 11,495 places it gave, that program doubted four. We looked at them, and all four are right: the 6 in "nr 6⁸⁾", the 12 in "nr 12¹¹⁾", and twice a date that is printed up the margin.
+
+### Provisions of acts
+
+The official web pages of Polish acts mark every article, section, paragraph, point and letter. For 48 of 72 acts we compared these marks with what `Document.Provisions` found in the PDF: the same address, and the text that ends in the same place.
+
+| Provisions | In the web page | Found | Found, though there is none | With the right end |
+|---|---|---|---|---|
+| Acts used while the rules were made: their own provisions | 9,292 | 9,232 | 79 | 9,148 |
+| Acts kept aside: their own provisions | 1,706 | 1,692 | 17 | 1,677 |
+| Acts used: provisions quoted in acts that change others | 1,131 | 1,018 | 86 | 1,008 |
+| Acts kept aside: the same | 159 | 110 | 40 | 109 |
+
+The first count of the acts kept aside said 473 where it says 17 now. Half of it was a fault of the program that counted, which did not see the parts "I." and "A." of annexes; the rest were two real mistakes in two long acts, which had to be looked into and so belong to the first half since then. In texts that are no acts a tree that is none came up in 1 of 100 publications and in none of 575 mails. Rules for English and German contracts were checked on texts we made up, not on real contracts.
+
+### Two versions of a document
+
+A program changed one paragraph in twenty of real documents and wrote down what it did, and we counted what `DocumentComparison` found. Half of the files were used while the rules were made; these are the totals of the other half.
+
+| Found | 35 acts, PDF against PDF | 41 Word files | 10 acts, web page against PDF |
+|---|---|---|---|
+| A word | 520 of 521 | 99 of 99 | 238 of 238 |
+| "Not" put in or taken out | 510 of 510 | 107 of 107 | 230 of 230 |
+| A number | 448 of 454 | 60 of 60 | 248 of 253 |
+| A sentence | 591 of 606 | 109 of 109 | 228 of 228 |
+| A new paragraph | 598 of 598 | 133 of 133 | 236 of 236 |
+| A paragraph taken out | 555 of 579 | 101 of 101 | 215 of 218 |
+| A paragraph moved | 392 of 419 | 101 of 102 | 214 of 217 |
+| A row of a table | 11 of 12 | 46 of 46 |  |
+| A cell of a table | 14 of 14 | 12 of 12 |  |
+| **Together** | 3,639 of 3,713 | 768 of 769 | 1,609 of 1,620 |
+| Together, when one paragraph in three is changed | 15,001 of 15,207 | 2,451 of 2,474 | 7,940 of 7,995 |
+| Given though nobody made them | 203, in a third 644 | 2, in a third 5 | 49, in a third 179 |
+
+On the half that we looked into, the numbers that are missed stand in front of a paragraph ("§ 3." that became "§ 8."): such a change is counted (`Renumbered`), but not given as a difference. A moved paragraph is missed when the same words stand elsewhere too. An act of 30,000 words takes 0.1 s, and two texts of 20 MB with nothing in common 5.8 s.
+
+### XML
+
+A short Python program takes every text and every value of an attribute out of the file, and we count which of its words Skan gave back.
+
+| Files | Words | Missing |
+|---|---|---|
+| Electronic invoices: 352 examples of EN 16931 | 49,219 | 0 |
+| Electronic invoices: 107 of XRechnung and of the Polish system | 31,033 | 0 |
+| Results of a competition on tables, 142 files | 251,783 | 0 |
+| Documentation of .NET libraries, 150 files | 5,876,830 | 324, letters that stand against each other as a raised or lowered part of a word |
+
+### Questions to a language model
+
+Does it matter to a model what reads the document? 262 questions about 21 Polish acts ("which provision says that …"), written by a model from the official web pages of the acts and not from Skan. An answer is right when it names the provision or a part of it. One cheap model (gpt-6-luna, low effort) answered all of them:
+
+| What the model gets | Right, of 262 | Tokens for a question |
+|---|---|---|
+| The whole act as Markdown | 229 | 24,000 |
+| Only the tools of the MCP server, with `search_document` and `read_provision` | 226 | 8,600 |
+| Only the tools of preview.2, which could read and check quotations | 203 | 19,200 |
+| The best pieces of 1,800 characters found by words (BM25), each with the address of its provision | 214 | 2,950 |
+| The same pieces without the address | 200 | 2,900 |
+| The text of Poppler, cut every 1,800 characters | 204 | 3,100 |
+
+- The address in front of a piece helps (21 questions better, 7 worse; such a difference comes by chance once in 80 times). Cutting between provisions and not anywhere does not help by itself.
+- The questions came in two sets, and the gain is mostly from the first: the tools went from 108 to 127 of 141 there, and from 95 to 99 of 121 in the second. That they take less than half the tokens is true of both.
+- With the whole act in front of it the model does as well with the text of Poppler: 120 of 141, and 122 with that of Skan. The same is true of copying a provision word for word (55 provisions: 47 with Skan, 45 with Poppler, 44 with the PDF itself) and of finding a value in a table of the competition above (169 questions: 169, 166 and 167). None of these differences is more than chance.
+- For these questions about tables we first took the wrong half by mistake: eight of the 16 files kept aside went to the model, and single questions about four of them were on the screen. The answers were thrown away unread, and no rule was changed for them.
+
 ## Files made to do harm
 
 22 files, each in a process of its own with 1 GB of memory and 20 seconds: packed bombs of 2 and 4 GB, a hundred thousand tables in each other, forms that draw each other, lists that run in circles, entities of XML, one text used a hundred thousand times. A program passes when it gives text or an ordinary error; it fails when it is killed for time or memory, or takes the process down with it. Only the files of formats that a program reads are counted.
@@ -190,6 +275,11 @@ A program compiled ahead of time (NativeAOT) that reads all the formats has 11.0
 ## Known gaps
 
 - Letters in pictures are not recognised, and tables that are pictures are not found.
+- Text from a program for OCR has no bold, so headings that differ only by weight become paragraphs, and tables without drawn lines come out clearly worse unless `RecognizedPage.Lines` is given. A grey or colour scan on only a part of a page, or under a form filled in all over, is not noticed; a full-page photo with a small caption may be taken for one. With `RecognizedPage.Text` alone, a stamp that the file has as text may come twice.
+- Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. Contracts numbered only "1.", "2." without sections or 1.1, and UK Acts with bare numbers, give no tree; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
+- Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
+- Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
+- Numbers: "1.2 million" is found as 1.2 and not as 1,200,000. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
 - In tables without lines whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
 - PDF: signs that are drawn among the letters instead of written are not recognised. U+FFFD stands in their place, with a warning; a sign drawn as a small picture is not noticed.
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.

@@ -78,7 +78,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
 {
     /// <summary>Room for a comment such as "&lt;!-- forwarded --&gt;" and the empty lines around it.</summary>
     private const int LongestMark = 30;
-    private const int DefaultCharacters = 40_000, SearchCharacters = 9_000, LeastCharacters = 1_000, MostCharacters = 200_000;
+    private const int DefaultCharacters = 40_000, SearchCharacters = 9_000, ComparisonCharacters = 20_000, LeastCharacters = 1_000, MostCharacters = 200_000;
     private const int MostMatches = 20, MostHidden = 20, HiddenLength = 500, MostWarnings = 5, MostAreas = 50;
     public const int MostListed = 200, TitleLength = 300;
 
@@ -147,6 +147,28 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
                 new("first", "integer", "Number of the change and of the comment to start with, when they did not all fit.", Least: 1)
             ]),
     ];
+
+    /// <summary>The tool that takes two documents, without the parameters that name them.</summary>
+    public static readonly ToolDefinition Comparison = new("compare_documents", "Compare two versions of a document",
+        "Says what changed between two versions of a document, such as a draft in Word and the PDF that came back: a line for each changed place, with its pages and, in a law or a contract, the address of the provision. "
+        + "<del> is only in the older document, <ins> only in the newer one, and **number** marks places where an amount, a date or another number differs. How lines, pages and paragraphs are divided is not a difference. "
+        + "Use it instead of reading both and looking for changes yourself.",
+        [
+            new("max_characters", "integer", $"Most text to return. {ComparisonCharacters} when left out; places where numbers differ go first, and the answer says what was left out.", Least: LeastCharacters, Most: MostCharacters),
+            new("exact", "boolean", "Also tell other quotation marks and dashes, other ways to write the same number, and other numbers in front of paragraphs.")
+        ]);
+
+    /// <summary>The answer of <see cref="Comparison"/>.</summary>
+    public static ToolResult Compared(Document older, Document newer, ToolValues values, CancellationToken cancel)
+    {
+        var text = DocumentComparison.Compare(older, newer, new() { Exact = values.Flag("exact") }, cancel).ToMarkdown(new() { MaxCharacters = values.Number("max_characters") ?? ComparisonCharacters });
+        foreach (var (which, document) in new[] { ("older", older), ("newer", newer) })
+        {
+            if (document.Changes.Count > 0) text += $"The {which} document holds tracked changes that nobody has accepted yet. It was compared as if all were accepted; list_changes shows them.\n";
+            if (document.Hidden.Count > 0) text += $"The {which} document holds text that people would not see ({document.Hidden.Count}). It was not compared; document_info tells more.\n";
+        }
+        return new([text]);
+    }
 
     /// <summary>The answer of one of the <see cref="Definitions"/>.</summary>
     public ToolResult Give(string name, Document document, ToolValues values) => name switch
@@ -252,6 +274,10 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     {
         int[] Of(PageContent content) => [.. document.Pages.Where(p => p.Content == content && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (Of(PageContent.Scan) is { Length: > 0 } scans) yield return $"Only pictures, without text: page {Ranges(scans)}. {(scannedPages is null ? "They need OCR." : $"If you can look at pictures, {scannedPages} shows them; otherwise they need OCR.")}";
+        int[] parts = [.. document.Pages.Where(p => p.Content is not (PageContent.Scan or PageContent.Drawing or PageContent.Unreadable) && p.NeedsOcr && p.Number >= first && p.Number <= last).Select(p => p.Number)];
+        if (parts.Length > 0) yield return $"With text and with a scan beside it, whose writing is missing here: page {Ranges(parts)}. {(scannedPages is null ? "It needs OCR." : $"If you can look at pictures, {scannedPages} shows it; otherwise it needs OCR.")}";
+        int[] recognized = [.. document.Pages.Where(p => p.IsRecognized && p.Number >= first && p.Number <= last).Select(p => p.Number)];
+        if (recognized.Length > 0) yield return $"Text that a program read off a picture, which may hold mistakes: page {Ranges(recognized)}.";
         if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";
         if (Of(PageContent.Unreadable) is { Length: > 0 } unreadable) yield return $"{noLetters} Page {Ranges(unreadable)}.";
         var hidden = document.Hidden.Count(h => h.Page is not { } p || p >= first && p <= last);

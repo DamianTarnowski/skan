@@ -101,7 +101,7 @@ public class HostileOfficeTests(ITestOutputHelper log)
         var around = Read(Xlsx([$"<sheetData>{Many(1_000, "<row>" + Many(400, "<c t=\"inlineStr\" s=\"1\"><is><t>a</t></is></c>") + "</row>")}</sheetData>"],
             ("xl/styles.xml", $"<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\";;;&quot;{new string('X', 1_000)}&quot;@\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>")));
         Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(around).Reason);
-        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 20);
+        Assert.True(clock.Elapsed < Patience.Seconds(20), clock.Elapsed.ToString());
     }
 
     /// <summary>Each of these is a megabyte or less, and used to take gigabytes in the reader of XML or in the lists made of it.</summary>

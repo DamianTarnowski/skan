@@ -73,7 +73,7 @@ public sealed class McpTests : IDisposable
         Assert.Equal("2026-07-28", discovered.GetProperty("supportedVersions")[0].GetString());
         Assert.Equal("skan", discovered.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         var listed = (await AskAsync($$$$"""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{ {{{{Meta}}}} }}""")).GetProperty("result");
-        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
+        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "compare_documents", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
         Assert.True(listed.GetProperty("ttlMs").GetInt64() > 0);
         Assert.Equal("public", listed.GetProperty("cacheScope").GetString());
         var other = await AskAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}""");
@@ -315,6 +315,14 @@ public sealed class McpTests : IDisposable
         Assert.Equal(("Anna Nowak", "Termin zapłaty wynosi 14 dni."), (change.GetProperty("author").GetString(), change.GetProperty("where").GetString()));
         Assert.Contains("2 tracked changes that nobody has accepted", TextOf(await CallAsync("read_document", """{"path":"umowa.docx"}""")));
         Assert.Equal(2, (await DataAsync("document_info", """{"path":"umowa.docx"}""")).GetProperty("trackedChanges").GetInt32());
+
+        _folder.Add("docs/nowa.html", "<p>Termin zapłaty wynosi 21 dni.</p>"u8.ToArray());
+        var compared = TextOf(await CallAsync("compare_documents", """{"older":"umowa.docx","newer":"nowa.html"}"""));
+        Assert.Contains("wynosi <del>14</del><ins>21</ins> dni", compared);
+        Assert.Contains("The older document holds tracked changes", compared);
+        var wrong = await CallAsync("compare_documents", """{"older":"umowa.docx","newer":"no.html"}""");
+        Assert.True(wrong.GetProperty("isError").GetBoolean());
+        Assert.StartsWith("The newer document: ", TextOf(wrong));
     }
 
     private static string[] Kinds(JsonElement result) => [.. result.GetProperty("content").EnumerateArray().Select(c => c.GetProperty("type").GetString() is "image" ? c.GetProperty("mimeType").GetString()! : "text")];
@@ -369,6 +377,24 @@ public sealed class McpTests : IDisposable
         Assert.Contains("only 6 pages", TextOf(await CallAsync("view_scanned_pages", """{"path":"scan.pdf","first_page":7}""")));
         Assert.Contains("page 2-6. If you can look at pictures, view_scanned_pages shows them", TextOf(await CallAsync("read_document", """{"path":"scan.pdf"}""")));
         Assert.Contains("view_scanned_pages", (await CallAsync("document_info", """{"path":"scan.pdf"}""")).GetProperty("structuredContent").GetProperty("warnings")[0].GetString());
+    }
+
+    [Fact]
+    public async Task A_scan_beside_text_is_shown_without_the_logo()
+    {
+        var pdf = PdfBuilder.With(b =>
+        {
+            var scan = b.Stream("/Type/XObject/Subtype/Image/Width 4100/Height 4600/ColorSpace/DeviceGray/BitsPerComponent 1/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 4100>>", FaxWriter.Group4(Drawing.Make(4100, 4600, 5)));
+            var logo = b.Stream("/Type/XObject/Subtype/Image/Width 80/Height 100/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/DCTDecode", Jpeg(3));
+            b.PageResources = $"/XObject<</Scan {scan} 0 R/Logo {logo} 0 R>>";
+            b.Page(PdfBuilder.Lines(60, 780, 14, [.. Enumerable.Range(0, 8).Select(i => $"This is line {i} of the text that the office wrote itself and that is in the file.")])
+                + "q 495 0 0 560 50 60 cm /Scan Do Q q 40 0 0 50 540 785 cm /Logo Do Q");
+        });
+        _folder.Add("docs/half.pdf", pdf);
+        Assert.Contains("With text and with a scan beside it, whose writing is missing here: page 1. If you can look at pictures, view_scanned_pages shows it", TextOf(await CallAsync("read_document", """{"path":"half.pdf"}""")));
+        var shown = await CallAsync("view_scanned_pages", """{"path":"half.pdf"}""");
+        Assert.Equal(["text", "text", "image/png"], Kinds(shown));
+        Assert.StartsWith("Page 1, 4100 x 4600 pixels", shown.GetProperty("content")[1].GetProperty("text").GetString());
     }
 
     [Fact]

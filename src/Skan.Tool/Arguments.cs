@@ -40,10 +40,11 @@ internal sealed record Arguments
     public const string HelpText = """
         skan reads a document and writes its text to the standard output, as Markdown unless told otherwise.
 
-          skan <file> [options]        PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, mail, text
+          skan <file> [options]        PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML, mail, text
           skan - [options]             the same from the standard input
           skan <file.pdf> --take 2,5-7 -o pages.pdf
                                        these pages as a new, small PDF, for example those that need OCR
+          skan compare <older> <newer> what changed between two versions; skan compare --help says more
           skan mcp [--root <folder>]   an MCP server for AI assistants, over standard input and output
 
         What to write

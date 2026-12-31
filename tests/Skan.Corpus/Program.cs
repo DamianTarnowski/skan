@@ -30,12 +30,64 @@ string Value(string name, string otherwise) => Array.IndexOf(args, name) is >= 0
 var (mode, input, output) = (args[0], args[1], args[2]);
 Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
-if (mode is not ("glyphs" or "tagged")) Directory.CreateDirectory(output);
+if (mode is not ("glyphs" or "tagged" or "two")) Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 if (mode == "ai")
 {
     AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
     return;
+}
+if (mode is "compare" or "same" or "two")
+{
+    var part = Value("--part", "work");
+    if (mode == "compare") CompareChecks.Plant(files, output, part, args.Contains("--cross"), int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
+    return;
+}
+if (mode == "pages")
+{
+    // A document cut into its pages: every letter of it stands on one of them, and what is on a page are the words that the page has.
+    long letters = 0, cut = 0, words = 0, strange = 0;
+    int documents = 0, pages = 0, unequal = 0;
+    foreach (var path in files)
+    {
+        if (Document.Read(File.ReadAllBytes(path), new() { FileName = Path.GetFileName(path) }) is not ReadResult.Done { Document: { Pages.Count: > 0 } whole }) continue;
+        documents++;
+        long full = Letters(whole.Blocks, null).Values.Sum(), here = 0;
+        foreach (var one in whole.ByPage())
+        {
+            pages++;
+            var number = one.Pages[0].Number;
+            var own = Letters(one.Blocks, number);
+            here += own.Values.Sum();
+            if (one.Pages[0].Words.Count == 0) continue;
+            var printed = new Dictionary<Rune, long>();
+            foreach (var word in one.Pages[0].Words) Count(word.Text, printed);
+            var missing = own.Sum(l => Math.Max(0, l.Value - printed.GetValueOrDefault(l.Key)));
+            words += own.Values.Sum();
+            strange += missing;
+            if (missing > 20) Console.WriteLine($"{Path.GetFileName(path)} page {number}: {missing} of {own.Values.Sum()} letters are not among its words");
+        }
+        letters += full;
+        cut += here;
+        if (full != here && ++unequal <= 20) Console.WriteLine($"{Path.GetFileName(path)}: {full} letters, {here} on its pages");
+    }
+    Console.WriteLine($"{documents} documents, {pages} pages, {letters} letters, {cut} on the pages, {unequal} documents where they differ; {strange} of {words} letters are not among the words of their page");
+    return;
+
+    static void Count(string text, Dictionary<Rune, long> to)
+    {
+        foreach (var rune in text.EnumerateRunes()) if (Rune.IsLetterOrDigit(rune)) to[rune] = to.GetValueOrDefault(rune) + 1;
+    }
+
+    // The header that is repeated on a page keeps the page on which it is printed, and does not count.
+    static Dictionary<Rune, long> Letters(IEnumerable<Block> blocks, int? page)
+    {
+        var to = new Dictionary<Rune, long>();
+        foreach (var block in blocks)
+            if (block is TextBlock text) Count(text.Text, to);
+            else if (block is Table table) foreach (var cell in table.Cells) if (page is null || (cell.Page ?? table.Page) is not { } own || own == page) Count(cell.Text, to);
+        return to;
+    }
 }
 if (mode is "values" or "locate")
 {

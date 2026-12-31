@@ -21,7 +21,9 @@ internal sealed class XmlNode(string name, XmlNode? parent)
     public string Text { get; set; } = "";
 
     /// <summary>Whether words stand between its elements, as in a paragraph with a word in bold.</summary>
-    public bool IsMixed { get; private set; }
+    public bool IsMixed => _hasWords && !_hasParts;
+
+    private bool _hasWords, _hasParts, _hasNames; // _hasNames: an element in it is there for more than its look
 
     /// <summary>Whether there is a space or a line end between it and what comes next.</summary>
     public bool HasSpace { get; private set; }
@@ -34,7 +36,17 @@ internal sealed class XmlNode(string name, XmlNode? parent)
     {
         if (_last is null) First = child; else (_last.Next, child.Previous) = (child, _last);
         _last = child;
+        _hasNames |= !child.IsLook;
     }
+
+    /// <summary>To be called when it ends. One that holds several elements and no words of its own is more than a word set in another way, and what stands around it, however far out, is then no paragraph.</summary>
+    public void Close()
+    {
+        if (_hasParts || !_hasWords && First is not null && First != _last && (_hasNames || !IsLook && Name != "a")) Parent?._hasParts = true;
+    }
+
+    /// <summary>Whether its name says no more than how the words in it look, as in many formats for texts.</summary>
+    public bool IsLook => Name is "" or "b" or "i" or "u" or "s" or "em" or "strong" or "sub" or "sup" or "tt" or "span" or "hi" or "r" or "t";
 
     /// <summary>Takes the text that was read since the last element in it began or ended.</summary>
     public void Take(StringBuilder text, bool isEnd)
@@ -43,7 +55,7 @@ internal sealed class XmlNode(string name, XmlNode? parent)
         if (isEnd && _last is null) Text = text.ToString();
         else if (!Blank(text))
         {
-            IsMixed = true;
+            _hasWords = true;
             Add(new("", this) { Text = text.ToString() });
         }
         else _last?.HasSpace = true;
@@ -90,11 +102,7 @@ internal static class XmlTree
                 context.Work();
                 source.Step();
                 if (!xml.Read()) break;
-                if (xml.Depth > XmlSource.MostDepth)
-                {
-                    context.Warn(WarningKind.LeftOut, $"The rest of the file was left out, because something in it is nested deeper than {XmlSource.MostDepth} levels.");
-                    break;
-                }
+                if (xml.Depth > XmlSource.MostDepth) throw new ReadStopped(ReadRejection.TooLarge, $"Elements of the document are nested deeper than {XmlSource.MostDepth} levels.");
                 if (xml.Depth > skipped) continue;
                 var isOver = xml.Depth == skipped && xml.NodeType == XmlNodeType.EndElement;
                 skipped = int.MaxValue;
@@ -138,6 +146,7 @@ internal static class XmlTree
                         break;
                     case XmlNodeType.EndElement when open is not null:
                         open.Take(text, true);
+                        open.Close();
                         open = open.Parent;
                         if (signature?.Content == xml.Depth) signature.Content = -1;
                         break;
