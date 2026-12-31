@@ -1,6 +1,7 @@
 using System.Text;
 using Skan.Office;
 using Skan.Output;
+using Skan.Values;
 
 namespace Skan;
 
@@ -69,6 +70,28 @@ public sealed partial record Table
         }
         return to.ToString();
     }
+
+    /// <summary>
+    /// The value of each of the <see cref="Cells"/>, in their order: of a sheet the number that the file holds, without the noise a double brings, and of any other table what the text says,
+    /// read as numbers are written in this table. 12% is 0.12, (5,00) alone in a cell is -5, and a currency may stand beside the number. Null where the text is not simply a number (a date,
+    /// a time, "12 kg", the number of an account), and where it can be read in two ways: "1,234" when no other number tells.
+    /// </summary>
+    /// <param name="otherwise">How to read the numbers when the table itself does not tell: best what <see cref="Document.FindDecimalMark"/> gives.</param>
+    public IReadOnlyList<decimal?> Values(DecimalMark otherwise = DecimalMark.Unknown) => TableNumbers.Of(this, otherwise);
+
+    /// <summary>
+    /// The rows under the header as records: what the row is about, and its cells with the names of their columns. A header of several rows becomes a path, "2026 / change %". Without a
+    /// header the columns are called by their numbers, from 1.
+    /// </summary>
+    /// <param name="otherwise">See <see cref="Values"/>.</param>
+    public IReadOnlyList<TableRecord> Records(DecimalMark otherwise = DecimalMark.Unknown) => TableRecords.Of(this, otherwise);
+
+    /// <summary>
+    /// The <see cref="Records"/> as JSON for a language model: an array with an object for each row, <c>{"Item":"Rent","2026 / amount":1234.5,"2026 / change %":"5,2%"}</c>. A number
+    /// that stands alone is a number; one with a percent mark, a currency or a doubt is the text as printed. Empty cells are left out.
+    /// </summary>
+    /// <param name="otherwise">See <see cref="Values"/>.</param>
+    public string ToRecordsJson(DecimalMark otherwise = DecimalMark.Unknown) => TableRecords.Json(this, otherwise);
 
     private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
 }

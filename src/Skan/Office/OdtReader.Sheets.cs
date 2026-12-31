@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Skan.Output;
 using Skan.Reading;
+using Skan.Values;
 
 namespace Skan.Office;
 
@@ -208,7 +209,7 @@ internal sealed partial class OdtReader
         switch (said[0])
         {
             case "float" or "percentage" or "currency":
-                if (double.TryParse(said[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)) cell.Number = number;
+                if (double.TryParse(said[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)) (cell.Number, cell.Exact) = (number, ExactNumber.Beyond(said[1], number));
                 if (said[0] == "percentage" && cell.Number is { } share) shown = NumberFormat.General(share * 100) + "%";
                 break;
             case "date":

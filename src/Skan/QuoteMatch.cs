@@ -14,6 +14,12 @@ public enum QuoteMatchKind
 
     /// <summary>As <see cref="Normalized"/>, but some letters are large in one and small in the other. Only with <see cref="LocateOptions.IgnoreCase"/>.</summary>
     IgnoringCase,
+
+    /// <summary>
+    /// Only from <see cref="Document.LocateNumber"/> and <see cref="Document.LocateDate"/>: what stands here may say the value that was asked for and may say another, as "1,234" or
+    /// "03/04/2026" do where nothing in the document tells how they are meant. Not a confirmation, but a place to show to a person.
+    /// </summary>
+    Uncertain,
 }
 
 /// <summary>How <see cref="Document.Locate"/> searches.</summary>

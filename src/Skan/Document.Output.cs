@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Skan.Output;
 using Skan.Quotes;
+using Skan.Values;
 
 namespace Skan;
 
@@ -88,6 +89,40 @@ public sealed partial record Document
         options.Validate();
         return QuoteIndex.Of(this).Locate(quote, options);
     }
+
+    /// <summary>
+    /// Finds where a number stands in the document, however it is written there: 1234.5 is found in "1 234,50 zł", "1.234,50", "$1,234.50" and "1'234.5", and -5 also in "(5,00)" and "5,00-".
+    /// It is never found in a part of a longer number, of a date or of the number of an account, nor where the sign is another. An empty list means that the number is not there,
+    /// at least not in digits: "1.2 million" is found as 1.2.
+    /// <para><see cref="QuoteMatchKind.Exact"/> says this value and no other. A percentage is found by both of its values, 12 and 0.12. <see cref="QuoteMatchKind.Normalized"/> is a cell of a sheet
+    /// that holds the value and shows it rounded or in thousands. <see cref="QuoteMatchKind.Uncertain"/> can be read in two ways, and neither the table nor the rest of the document
+    /// tells in which. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign and percent mark but without a currency.</para>
+    /// </summary>
+    /// <param name="value">The number.</param>
+    /// <param name="maxMatches">Most places to give of each <see cref="QuoteMatchKind"/>.</param>
+    public IReadOnlyList<QuoteMatch> LocateNumber(decimal value, int maxMatches = 100)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
+        return ValueIndex.Of(this).Locate(value, maxMatches);
+    }
+
+    /// <summary>
+    /// Finds where a date stands in the document, in digits (31.12.2026, 2026-12-31, 12/31/2026) or with the name of the month in Polish, English, German, French, Spanish, Italian or Czech.
+    /// <see cref="QuoteMatchKind.Uncertain"/> marks years of two digits, and dates such as 03/04/2026 when no other date in the document tells whether the day or the month comes first.
+    /// </summary>
+    /// <param name="value">The date.</param>
+    /// <param name="maxMatches">Most places to give of each <see cref="QuoteMatchKind"/>.</param>
+    public IReadOnlyList<QuoteMatch> LocateDate(DateOnly value, int maxMatches = 100)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
+        return ValueIndex.Of(this).Locate(value, maxMatches);
+    }
+
+    /// <summary>
+    /// How the numbers of the document are written, as those tell that can be read in one way only. It is what <see cref="Table.Values"/> and <see cref="Table.Records"/> take for a table
+    /// that does not tell itself. The country of the computer has no say in it.
+    /// </summary>
+    public DecimalMark FindDecimalMark() => ValueIndex.Of(this).Mark;
 
     /// <summary>
     /// The document as JSON, to be kept or sent to another program: text, structure and places, without the bytes of pictures and attachments. The shape is described in docs/json.md

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Skan.Output;
 using Skan.Reading;
+using Skan.Values;
 
 namespace Skan.Office;
 
@@ -398,7 +399,7 @@ internal sealed class XlsxReader
                     case "v":
                         var written = xml.Short();
                         if (written.IsEmpty) break;
-                        (text, value, cell.Spans, cell.Parts, cell.IsCounted) = (null, null, [], null, false); // whatever stood before it
+                        (text, value, cell.Exact, cell.Spans, cell.Parts, cell.IsCounted) = (null, null, null, [], null, false); // whatever stood before it
                         switch (type)
                         {
                             case "s":
@@ -413,7 +414,7 @@ internal sealed class XlsxReader
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
                             case "d" when NumberFormat.OfIso(written.ToString(), book._since1904, out isTime) is { } date: (value, iso) = (date, true); break;
                             default:
-                                if (double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)) value = parsed;
+                                if (double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)) (value, cell.Exact) = (parsed, ExactNumber.Beyond(written, parsed));
                                 else text = written.ToString();
                                 break;
                         }

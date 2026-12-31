@@ -147,7 +147,10 @@ internal sealed class JsonOut
         Text("text", cell.Text);
         if (cell.RowSpan != 1) _to.WriteNumber("rowSpan", cell.RowSpan);
         if (cell.ColumnSpan != 1) _to.WriteNumber("columnSpan", cell.ColumnSpan);
-        if (cell.Number is { } number && double.IsFinite(number)) _to.WriteNumber("number", number);
+        if (cell.Number is { } number && double.IsFinite(number))
+        {
+            if (cell.Exact is decimal exact && (double)exact == number) _to.WriteNumber("number", exact); else _to.WriteNumber("number", number);
+        }
         Text("formula", cell.Formula);
         Text("address", cell.Address);
         Place(cell.Page, cell.Bounds);

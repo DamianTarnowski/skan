@@ -12,7 +12,7 @@ internal static class SheetTables
 
     internal readonly record struct Area(int Top, int Left, int Bottom, int Right);
 
-    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, string? Formula, HiddenReason? Unseen);
+    internal readonly record struct Cell(int Row, int Column, string Text, IReadOnlyList<TextSpan> Spans, double? Number, object? Exact, string? Formula, HiddenReason? Unseen);
 
     /// <summary>Cells that follow one another.</summary>
     private readonly record struct Run(PieceList<Cell> Cells, int From, int Count)
@@ -125,7 +125,7 @@ internal static class SheetTables
             while (rows[row] != cell.Row) row++;
             if ((i & 0xFFF) == 0) cells.Cells.Leave(cells.From + i); // the tables are made in the order of the cells, and hold millions of them once more
             var column = columns.BinarySearch(cell.Column);
-            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Formula = cell.Formula, Address = SheetCells.Address(cell.Row, cell.Column), Spans = cell.Spans, Page = null };
+            var one = new TableCell(row, column, cell.Text) { Number = cell.Number, Exact = cell.Exact, Formula = cell.Formula, Address = SheetCells.Address(cell.Row, cell.Column), Spans = cell.Spans, Page = null };
             if (spans.Count > 0 && spans.TryGetValue((cell.Row, cell.Column), out var area)) one = one with { RowSpan = Upto(rows, area.Bottom) - row, ColumnSpan = Upto(columns, area.Right) - column };
             made.Add(one);
         }

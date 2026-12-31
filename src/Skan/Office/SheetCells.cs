@@ -31,6 +31,8 @@ internal record struct CellValue()
     /// <summary>The parts of the text, when some of them may be seen and some not.</summary>
     public List<TextPart>? Parts { get; set; }
     public double? Number { get; set; }
+    /// <summary>See <see cref="TableCell.Exact"/>.</summary>
+    public object? Exact { get; set; }
     public string? Formula { get; set; }
     /// <summary>Whether <see cref="Text"/> is already as people see it, so that no format is put on it.</summary>
     public bool IsShown { get; set; }
@@ -133,7 +135,7 @@ internal sealed class SheetCells(ReadContext context, int number)
         if (parts is not null) _parts[(row, column)] = (parts, style); else if (_parts.Count > 0) _parts.Remove((row, column));
         var unseen = style.Look.Unseen(0xFFFFFF);
         _anyUnseen |= unseen is not null;
-        _cells.Add(new(row, column, shown, spans, value, formula, unseen));
+        _cells.Add(new(row, column, shown, spans, value, cell.Exact, formula, unseen));
     }
 
     /// <summary>The parts of a text where a format has put it, with what the format writes around it.</summary>

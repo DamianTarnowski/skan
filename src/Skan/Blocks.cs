@@ -162,8 +162,11 @@ public sealed record TableCell(int Row, int Column, string Text)
     /// <summary>How many columns it covers.</summary>
     public int ColumnSpan { get; init; } = 1;
 
-    /// <summary>The number behind the text, unrounded, when the cell of a sheet holds one.</summary>
+    /// <summary>The number behind the text, unrounded, when the cell of a sheet holds one. <see cref="Table.Values"/> gives it as a decimal, and reads the numbers that other tables have only as text.</summary>
     public double? Number { get; init; }
+
+    /// <summary>A decimal: <see cref="Number"/> with the digits that a double cannot hold. Null when there are none, which is nearly always.</summary>
+    internal object? Exact { get; init; }
 
     /// <summary>The formula, when the cell of a sheet has one.</summary>
     public string? Formula { get; init; }

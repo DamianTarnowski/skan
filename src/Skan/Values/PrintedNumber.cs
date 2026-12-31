@@ -1,0 +1,97 @@
+namespace Skan.Values;
+
+/// <summary>What the marks around a number say about its sign.</summary>
+internal enum Sign : byte
+{
+    Plus,
+    Minus,
+    /// <summary>In brackets inside a sentence, which are nearly always only brackets.</summary>
+    PlusInBrackets,
+    /// <summary>It cannot be told: (12) alone in a cell, a dash apart from the number.</summary>
+    Unsure,
+}
+
+/// <summary>A number as it is printed at characters <paramref name="Start"/> to <paramref name="End"/> of a text, with its sign and percent mark.</summary>
+/// <param name="Start">Where it starts.</param>
+/// <param name="End">Where it ends.</param>
+/// <param name="Value">Its value without the sign, as printed: 12 for 12%. With <paramref name="Doubt"/> the one with groups: 1234 for "1,234".</param>
+/// <param name="Doubt">The mark that may be either one of groups or that of decimals; 0 when there is no such.</param>
+internal readonly record struct PrintedNumber(int Start, int End, decimal Value, char Doubt)
+{
+    public Sign Sign { get; init; }
+    /// <summary>100 for a percentage, 1000 for ‰, otherwise 1.</summary>
+    public short Of { get; init; } = 1;
+    /// <summary>Whether something else than the marks makes the number doubtful, such as the end of a line in its middle.</summary>
+    public bool IsLoose { get; init; }
+    /// <summary>Whether nothing but the number and its currency stands in the text.</summary>
+    public bool IsAll { get; init; }
+    /// <summary>The mark of decimals that this number proves, and how well (0 to 3).</summary>
+    public DecimalMark Proves { get; init; }
+    public byte Proof { get; init; }
+    /// <summary>The power of ten that the last digit counts: -2 for 1.25.</summary>
+    public short LastDigit { get; init; }
+    /// <summary>The number behind the text of a cell, when the cell shows it rounded or in thousands.</summary>
+    public decimal? Behind { get; init; }
+
+    /// <summary>The other reading of a doubtful one: 1.234 for "1,234". It always has three decimals.</summary>
+    public decimal Other => Value * 0.001m;
+
+    /// <summary>The number once it is known how numbers are written here.</summary>
+    public PrintedNumber In(DecimalMark mark) => Doubt == 0 || mark == DecimalMark.Unknown ? this
+        : (Doubt == ',') == (mark == DecimalMark.Comma) ? this with { Value = Other, Doubt = '\0', LastDigit = -3 } : this with { Doubt = '\0' };
+
+    /// <summary>The value with its sign and as a part of one when it is a percentage; null when there is any doubt.</summary>
+    public decimal? Settled => Doubt != 0 || IsLoose || Sign == Sign.Unsure ? null : (Sign == Sign.Minus ? -Value : Value) / Of;
+
+    /// <summary>Whether it says this value: 0 when not, 1 when it surely does, 2 when it may.</summary>
+    public int Says(decimal value)
+    {
+        var size = Math.Abs(value);
+        if (value != 0 && Sign is not Sign.Unsure && (value < 0 ? Sign == Sign.Plus : Sign == Sign.Minus)) return 0;
+        var other = Doubt != 0 && Is(Other, size);
+        if (!other && !Is(Value, size)) return 0;
+        return Doubt != 0 && Value != 0 || IsLoose || value != 0 && (Sign == Sign.Unsure || Sign == Sign.PlusInBrackets && value < 0) ? 2 : 1;
+    }
+
+    /// <summary>The number as the one behind the cell decides it, when the text shows that one, rounded or in thousands; otherwise null.</summary>
+    public PrintedNumber? Showing(decimal exact)
+    {
+        foreach (var one in (ReadOnlySpan<PrintedNumber>)(Doubt == 0 ? [this] : [In(DecimalMark.Point), In(DecimalMark.Comma)]))
+        {
+            var (size, printed, room) = (Math.Abs((double)exact), (double)one.Value / Of, 0.5000001 * Math.Pow(10, one.LastDigit) / Of);
+            if (exact != 0 && one.Value != 0 && Sign != Sign.Unsure && exact < 0 != (Sign == Sign.Minus)) return null;
+            for (var thousands = 1.0; thousands <= 1e9; thousands *= 1000)
+                if (Math.Abs(printed * thousands - size) <= room * thousands + 1e-12 * size)
+                    return one with
+                    {
+                        Sign = exact < 0 && one.Value != 0 ? Sign.Minus : Sign.Plus, IsLoose = false, Behind = exact,
+                        Proves = Doubt == 0 ? Proves : (Doubt == ',') == (one.LastDigit == 0) ? DecimalMark.Point : DecimalMark.Comma, Proof = Doubt == 0 ? Proof : (byte)3,
+                    };
+                else if (one.Value == 0) break;
+        }
+        return null;
+    }
+
+    /// <summary>12% is both 12 and 0.12.</summary>
+    private bool Is(decimal printed, decimal wanted) => printed == wanted || Of != 1 && printed / Of == wanted;
+}
+
+/// <summary>Adds up what the numbers of a table or a document prove about how they are written.</summary>
+internal struct Habit
+{
+    private const int Enough = 3, Times = 4;
+    private int _comma, _point;
+
+    public void Add(in PrintedNumber number)
+    {
+        if (number.Proves == DecimalMark.Comma) _comma += number.Proof; else if (number.Proves == DecimalMark.Point) _point += number.Proof;
+    }
+
+    public void Add(DecimalMark mark, int proof)
+    {
+        if (mark == DecimalMark.Comma) _comma += proof; else if (mark == DecimalMark.Point) _point += proof;
+    }
+
+    /// <summary>One plain proof is enough when hardly anything speaks against it.</summary>
+    public readonly DecimalMark Mark => _comma >= Enough && _comma >= (long)Times * _point ? DecimalMark.Comma : _point >= Enough && _point >= (long)Times * _comma ? DecimalMark.Point : DecimalMark.Unknown;
+}

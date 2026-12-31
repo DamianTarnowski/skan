@@ -1,0 +1,134 @@
+using System.Runtime.CompilerServices;
+using Skan.Quotes;
+
+namespace Skan.Values;
+
+/// <summary>All numbers and dates of a document. Made at the first question about one and kept as long as the document is.</summary>
+internal sealed class ValueIndex
+{
+    private const int Name = -2, Whole = -1, Times = 10;
+    private static readonly ConditionalWeakTable<Document, ValueIndex> Known = [];
+
+    public static ValueIndex Of(Document document) => Known.GetValue(document, d => new(d));
+
+    private readonly record struct Place(int Block, int Cell);
+
+    private readonly Document _document;
+    private readonly List<(Place Place, PrintedNumber Number)> _numbers = [];
+    private readonly List<(Place Place, PrintedDate Date)> _dates = [];
+
+    /// <summary>The mark of decimals in most of the document.</summary>
+    public DecimalMark Mark { get; }
+
+    private ValueIndex(Document document)
+    {
+        _document = document;
+        var habit = new Habit();
+        var tables = new Dictionary<int, DecimalMark>();
+        var reader = new TextValues();
+        var (dayFirst, monthFirst) = (0, 0);
+        for (var i = 0; i < document.Blocks.Count; i++)
+        {
+            if (document.Blocks[i] is not Table table)
+            {
+                reader.Read(QuoteIndex.TextOf(document.Blocks[i]), false);
+                Keep(new(i, Whole), null);
+                continue;
+            }
+            var own = new TableHabit();
+            reader.Read(table.Name ?? "", false);
+            Keep(new(i, Name), null);
+            for (var c = 0; c < table.Cells.Count; c++)
+            {
+                reader.Read(table.Cells[c]);
+                foreach (var number in reader.Numbers) own.Add(table.Cells[c].Column, number);
+                Keep(new(i, c), table.Cells[c].Number);
+            }
+            if (own.Mark is var mark && mark == DecimalMark.Unknown) continue;
+            tables[i] = mark;
+            habit.Add(mark, 3);
+        }
+        Mark = habit.Mark;
+        for (var i = 0; i < _numbers.Count; i++)
+            if (_numbers[i] is { Number.Doubt: not '\0' } doubtful) _numbers[i] = (doubtful.Place, doubtful.Number.In(tables.GetValueOrDefault(doubtful.Place.Block, Mark)));
+        bool isDayFirst = dayFirst > 0 && dayFirst >= Times * monthFirst, isMonthFirst = monthFirst > 0 && monthFirst >= Times * dayFirst;
+        if (!isDayFirst && !isMonthFirst) return;
+        for (var i = 0; i < _dates.Count; i++)
+            if (_dates[i] is { Date.CanSwap: true } unsure) _dates[i] = (unsure.Place, Settled(unsure.Date, isMonthFirst));
+
+        void Keep(Place place, double? behind)
+        {
+            foreach (var number in reader.Numbers)
+            {
+                habit.Add(number);
+                _numbers.Add((place, number));
+            }
+            foreach (var printed in reader.Dates)
+            {
+                var date = printed;
+                // A sheet counts days, and so knows which of the two it is.
+                if (date.CanSwap && behind is > 61 and < 1_000_000 and var days && new DateOnly(1899, 12, 30).AddDays((int)days) is var known && known.Year == date.Year)
+                {
+                    if (known.Month == date.Month && known.Day == date.Day) date = Settled(date, false); else if (known.Month == date.Day && known.Day == date.Month) date = Settled(date, true);
+                }
+                if (date.Order > 0) dayFirst++; else if (date.Order < 0) monthFirst++;
+                _dates.Add((place, date));
+            }
+        }
+    }
+
+    private static PrintedDate Settled(PrintedDate date, bool isMonthFirst) =>
+        isMonthFirst ? date with { CanSwap = false, Month = date.Day, Day = date.Month, Order = -1 } : date with { CanSwap = false, Order = 1 };
+
+    public IReadOnlyList<QuoteMatch> Locate(decimal value, int most)
+    {
+        var found = new Found(this, most);
+        foreach (var (place, number) in _numbers)
+        {
+            var says = number.Says(value);
+            if (says == 0 && number.Behind != value) continue;
+            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End);
+        }
+        return found.Matches;
+    }
+
+    public IReadOnlyList<QuoteMatch> Locate(DateOnly value, int most)
+    {
+        var found = new Found(this, most);
+        foreach (var (place, date) in _dates)
+        {
+            if (date.ShortYear ? value.Year is < 1900 or >= 2100 || date.Year % 100 != value.Year % 100 : date.Year != value.Year) continue;
+            if ((date.Month != value.Month || date.Day != value.Day) && !(date.CanSwap && date.Month == value.Day && date.Day == value.Month)) continue;
+            found.Add(date.ShortYear || date.CanSwap ? QuoteMatchKind.Uncertain : QuoteMatchKind.Exact, place, date.Start, date.End);
+        }
+        return found.Matches;
+    }
+
+    /// <summary>The places found so far, those that are sure first.</summary>
+    private sealed class Found(ValueIndex index, int most)
+    {
+        private readonly List<QuoteMatch> _sure = [], _behind = [], _unsure = [];
+        private readonly AreaFinder _finder = new(index._document);
+
+        public IReadOnlyList<QuoteMatch> Matches => [.. _sure, .. _behind, .. _unsure];
+
+        public void Add(QuoteMatchKind kind, Place place, int start, int end)
+        {
+            var list = kind switch { QuoteMatchKind.Exact => _sure, QuoteMatchKind.Normalized => _behind, _ => _unsure };
+            if (list.Count >= most) return;
+            var block = index._document.Blocks[place.Block];
+            var cell = place.Cell >= 0 ? ((Table)block).Cells[place.Cell] : null;
+            var text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);
+            var areas = new List<PageArea>();
+            if (place.Cell != Name) _finder.Find(areas, place.Block, cell is null ? null : place.Cell, text, start, end);
+            var here = cell?.Page ?? block.Page;
+            list.Add(new(kind, text[start..end])
+            {
+                Ranges = [place.Cell == Name ? new(place.Block, 0, 0) : new(place.Block, start, end - start) { Cell = cell is null ? null : place.Cell }],
+                Areas = areas,
+                Page = areas.Count > 0 ? areas[0].Page : here,
+                LastPage = areas.Count > 0 ? areas[^1].Page : here,
+            });
+        }
+    }
+}

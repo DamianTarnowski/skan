@@ -212,7 +212,7 @@ internal ref struct JsonIn
                 case "text": cell = cell with { Text = Text() }; break;
                 case "rowSpan": cell = cell with { RowSpan = Whole() }; break;
                 case "columnSpan": cell = cell with { ColumnSpan = Whole() }; break;
-                case "number": cell = cell with { Number = Real() }; break;
+                case "number": cell = cell with { Number = Real(), Exact = Beyond() }; break;
                 case "formula": cell = cell with { Formula = Text() }; break;
                 case "address": cell = cell with { Address = Text() }; break;
                 case "page": cell = cell with { Page = PageNumber() }; break;
@@ -541,6 +541,13 @@ internal ref struct JsonIn
     private readonly int PageNumber() => Whole() is var page and > 0 ? page : throw Wrong("Pages are counted from 1.");
 
     private readonly double Real() => _from.TokenType == JsonTokenType.Number && _from.TryGetDouble(out var value) && double.IsFinite(value) ? value : throw Wrong("A number was expected.");
+
+    private readonly object? Beyond()
+    {
+        if (_from.ValueSpan.Length is <= 17 or > 60) return null;
+        Span<char> written = stackalloc char[60];
+        return Skan.Values.ExactNumber.Beyond(written[..System.Text.Encoding.ASCII.GetChars(_from.ValueSpan, written)], _from.GetDouble());
+    }
 
     private readonly double Size() => Real() is var size and >= 0 ? size : throw Wrong("A size is negative.");
 
