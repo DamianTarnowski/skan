@@ -19,9 +19,13 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         public double Size, CharSpace, WordSpace, Scale, Leading, Rise, LineWidth;
         public int Mode, Fill, Stroke;
         public Space FillSpace, StrokeSpace;
-        public bool IsFaint; // so transparent that nothing is seen
+        public double Opacity; // of what is filled, letters too
 
-        public static State At(Matrix ctm) => new() { Ctm = ctm, Size = 1, Scale = 1, LineWidth = 1 };
+        /// <summary>The colour that is seen; not known when what lies under it shines through.</summary>
+        public readonly int Seen => Opacity < 0.9 ? Unknown : Fill;
+        public readonly bool IsFaint => Opacity < 0.02;
+
+        public static State At(Matrix ctm) => new() { Ctm = ctm, Size = 1, Scale = 1, LineWidth = 1, Opacity = 1 };
     }
 
     private readonly Dictionary<Dict, PdfFont> _fonts = new(ReferenceEqualityComparer.Instance);
@@ -306,11 +310,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     Paint(false, true);
                     break;
                 case Op.Fill or Op.FillOld or Op.FillEvenOdd:
-                    Paint(true, false);
+                    Paint(true, false, op == Op.FillEvenOdd);
                     break;
                 case Op.FillStroke or Op.FillStrokeEvenOdd or Op.CloseFillStroke or Op.CloseFillStrokeEvenOdd:
                     if (_path.Count > 0 && op is Op.CloseFillStroke or Op.CloseFillStrokeEvenOdd) AddPoint(begin);
-                    Paint(true, true);
+                    Paint(true, true, op is Op.FillStrokeEvenOdd or Op.CloseFillStrokeEvenOdd);
                     break;
                 case Op.PathEnd:
                     _path.Clear();
@@ -324,11 +328,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     private void Set(Dict settings)
     {
         if (file.Get(settings["Font"]) is List<object?> { Count: >= 2 } font) (_s.Font, _s.Size) = (FontOf(file.DictOf(font[0])), file.NumberOf(font[1], 1));
-        if (file.Get(settings["ca"]) is double opacity)
-        {
-            _s.IsFaint = opacity < 0.02;
-            if (opacity < 0.9) _s.Fill = Unknown;
-        }
+        if (file.Get(settings["ca"]) is double opacity) _s.Opacity = opacity;
         if (file.Get(settings["LW"]) is double width) _s.LineWidth = width;
     }
 
@@ -472,7 +472,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
                     context.Characters(glyph.Text.Length);
                     _page.Glyphs.Add(new()
                     {
-                        Text = glyph.Text, X0 = x, Y0 = y, X1 = x1, Y1 = y1, Size = size, Font = font, Colour = _s.Fill, Mark = _mark, Angle = angle, IsInvisible = !isVisible, IsInHiddenLayer = _hiddenDepth > 0,
+                        Text = glyph.Text, X0 = x, Y0 = y, X1 = x1, Y1 = y1, Size = size, Font = font, Colour = _s.Seen, Mark = _mark, Angle = angle, IsInvisible = !isVisible, IsInHiddenLayer = _hiddenDepth > 0,
                     });
                 }
             }
@@ -509,20 +509,25 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     }
 
     /// <summary>Keeps what of a path may be a line of a table, and what may lie under a text.</summary>
-    private void Paint(bool fill, bool stroke)
+    private void Paint(bool fill, bool stroke, bool evenOdd = false)
     {
         if (_hiddenDepth > 0) _path.Clear();
         var thickness = _s.LineWidth * Math.Sqrt(Math.Abs(_s.Ctm.A * _s.Ctm.D - _s.Ctm.B * _s.Ctm.C));
+        fill &= !_s.IsFaint;
+        var isDark = _s.Seen is Unknown or < 0xFEFEFE;
+        (Bounds Box, double Area)? outer = null; // the figure before, when it is still not known whether the next one is a hole in it
         for (var i = 0; i < _path.Count;)
         {
             var end = i + 1;
             var hasCurve = false;
             for (; end < _path.Count && !_path[end].IsMove; end++) hasCurve |= _path[end].IsCurve;
             context.Work((end - i) / 4);
-            double x0 = double.MaxValue, y0 = x0, x1 = double.MinValue, y1 = x1;
+            double x0 = double.MaxValue, y0 = x0, x1 = double.MinValue, y1 = x1, area = 0;
             for (var k = i; k < end; k++)
             {
                 var (x, y, _, isCurve) = _path[k];
+                var next = _path[k + 1 < end ? k + 1 : i];
+                area += (x * next.Y - next.X * y) / 2;
                 (x0, y0, x1, y1) = (Math.Min(x0, x), Math.Min(y0, y), Math.Max(x1, x), Math.Max(y1, y));
                 if (!stroke || k == i || isCurve) continue;
                 var (px, py) = (_path[k - 1].X, _path[k - 1].Y);
@@ -533,14 +538,47 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             if (fill && end - i >= 3)
             {
                 double w = x1 - x0, h = y1 - y0;
-                var isDark = _s.Fill is Unknown or < 0xFEFEFE;
+                var box = new Bounds(x0, y0, x1, y1);
+                // A frame painted as a figure with a hole: what is inside it is not painted.
+                if (outer is var (around, was) && x0 >= around.Left && x1 <= around.Right && y0 >= around.Top && y1 <= around.Bottom && (evenOdd || Math.Sign(was) != Math.Sign(area)))
+                {
+                    Frame(around);
+                    if (x0 - around.Left > 3 || y0 - around.Top > 3) Frame(box);
+                    outer = null;
+                    i = end;
+                    continue;
+                }
+                Settle();
                 if (h < 2.5 && w > 4 && !hasCurve) { if (isDark) AddRule(x0, (y0 + y1) / 2, x1, (y0 + y1) / 2); }
                 else if (w < 2.5 && h > 4 && !hasCurve) { if (isDark) AddRule((x0 + x1) / 2, y0, (x0 + x1) / 2, y1); }
-                else if (w > 2.5 && h > 2.5) AddFill(new(x0, y0, x1, y1), hasCurve && _s.Fill == 0xFFFFFF ? Unknown : _s.Fill);
+                else if (w > 2.5 && h > 2.5)
+                {
+                    if (hasCurve) AddFill(box, _s.Seen == 0xFFFFFF ? Unknown : _s.Seen);
+                    else if (Math.Abs(area) > 0.5 * w * h) outer = (box, area);
+                    else if (isDark) // a thin figure that goes around, or an L
+                        for (var k = i + 1; k < end; k++)
+                            if (Math.Abs(_path[k].X - _path[k - 1].X) < 0.5 != Math.Abs(_path[k].Y - _path[k - 1].Y) < 0.5) AddRule(_path[k - 1].X, _path[k - 1].Y, _path[k].X, _path[k].Y);
+                }
             }
             i = end;
         }
+        Settle();
         _path.Clear();
+
+        void Settle()
+        {
+            if (outer is var (box, _)) AddFill(box, _s.Seen);
+            outer = null;
+        }
+
+        void Frame(Bounds b)
+        {
+            if (!isDark) return;
+            AddRule(b.Left, b.Top, b.Right, b.Top);
+            AddRule(b.Left, b.Bottom, b.Right, b.Bottom);
+            AddRule(b.Left, b.Top, b.Left, b.Bottom);
+            AddRule(b.Right, b.Top, b.Right, b.Bottom);
+        }
     }
 
     private void AddRule(double x0, double y0, double x1, double y1)

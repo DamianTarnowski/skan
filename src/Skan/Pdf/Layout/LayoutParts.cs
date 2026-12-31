@@ -23,6 +23,10 @@ internal sealed class LayoutWord
     /// <summary>Whether it touches the word before it, as the ² in 109².</summary>
     public bool IsJoined { get; set; }
 
+    /// <summary>The same word with something in front of it.</summary>
+    public LayoutWord With(string text, double left) =>
+        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link };
+
     public double Middle => (Left + Right) / 2;
     public double Height => Bottom - Top;
     public Bounds Bounds => new(Left, Top, Right, Bottom);
@@ -40,6 +44,9 @@ internal sealed class LayoutLine
     public double Size { get; private set; }
     public short Angle { get; private set; }
     public BlockRole Role { get; set; }
+
+    /// <summary>Whether it has a wide gap in it, as a title and its page number in a table of contents.</summary>
+    public bool IsSpread { get; set; }
 
     private string? _text;
 
@@ -60,9 +67,36 @@ internal sealed class LayoutLine
         if (word.Size > Size || Words.Count == 1) (Size, Base, Angle) = (word.Size, word.Base, word.Angle);
     }
 
+    /// <summary>The dots that lead the eye from a title to its page number stand for nothing, and there may be a hundred of them: one sign is left.</summary>
+    private void LeaveOutDots()
+    {
+        for (var i = 0; i < Words.Count; i++)
+        {
+            var end = i;
+            var dots = 0;
+            for (; end < Words.Count && !Words[end].Text.AsSpan().ContainsAnyExcept(".…_·"); end++) dots += Words[end].Text.Length;
+            if (dots >= 4)
+            {
+                Words.RemoveRange(i, end - i);
+                IsSpread = true;
+                i--;
+            }
+            else if (Words[i].Text is { Length: > 5 } text && text.IndexOf(".....", StringComparison.Ordinal) is > 0 and var at) // "Introduction........3"
+            {
+                IsSpread = true;
+                var rest = text[at..].TrimStart('.');
+                var size = Words[i].Size;
+                Words[i] = Words[i].With(text[..at], Words[i].Left);
+                if (rest.Length > 0) Words.Insert(i + 1, Words[i].With(rest, Math.Max(Words[i].Left, Words[i].Right - rest.Length * size / 2)));
+            }
+            else i = Math.Max(i, end - 1);
+        }
+    }
+
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()
     {
+        LeaveOutDots();
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];

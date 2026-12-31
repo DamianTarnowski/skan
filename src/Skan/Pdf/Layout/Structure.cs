@@ -57,13 +57,13 @@ internal sealed class Structure(ReadContext context)
     private void Measure(List<PageParts> pages)
     {
         var styles = new Dictionary<(double Size, bool Bold), int>();
-        foreach (var page in pages)
-            foreach (var region in page.Regions)
-                foreach (var line in region.Lines)
-                {
-                    context.Work(line.Words.Count);
-                    foreach (var word in line.Words) styles[(Rounded(word.Size), word.IsBold)] = styles.GetValueOrDefault((Rounded(word.Size), word.IsBold)) + word.Text.Length;
-                }
+        void Count(List<LayoutWord> words)
+        {
+            context.Work(words.Count);
+            foreach (var word in words) styles[(Rounded(word.Size), word.IsBold)] = styles.GetValueOrDefault((Rounded(word.Size), word.IsBold)) + word.Text.Length;
+        }
+        foreach (var page in pages) foreach (var region in page.Regions) foreach (var line in region.Lines) Count(line.Words);
+        if (styles.Values.Sum() < 200) foreach (var page in pages) foreach (var region in page.Regions) if (region.Table is not null) Count(region.Table.Words); // hardly anything but tables
         if (styles.Count == 0) return;
         var bySize = styles.GroupBy(s => s.Key.Size).OrderByDescending(g => g.Sum(s => s.Value)).ThenBy(g => g.Key).First();
         _body = Math.Max(1, bySize.Key);
@@ -159,7 +159,7 @@ internal sealed class Structure(ReadContext context)
     {
         var p = part[^1];
         var gap = line.Base - p.Base;
-        if (gap > step * 1.35 || gap < 0 || line.Angle != p.Angle || line.Role != p.Role) return true;
+        if (gap > step * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (Lists.Mark(line.Text, out _) > 0) return true;
         var isShort = p.Right < right - 3 * _body;
@@ -201,8 +201,17 @@ internal sealed class Structure(ReadContext context)
         foreach (var c in text) if (char.IsLetter(c)) letters++;
         if (letters < 2 || letters * 3 < text.Length) return false;
         if (text[^1] is ',' or ';' || text[^1] == '.' && draft.Size < 1.5 * _body && draft.Mark == 0) return false;
+        if (IsCaption(text)) return false;
         if (draft.Size > 1.15 * _body) return true;
         return draft.IsBold && !_bodyIsBold && draft.Lines.Count <= 2 && draft.Size >= 0.95 * _body;
+    }
+
+    /// <summary>"Figure 2.1: …", "Tabela 3. …": a text that belongs to a picture or a table.</summary>
+    private static bool IsCaption(string text)
+    {
+        var space = text.IndexOf(' ');
+        if (space is < 3 or > 11 || space + 1 >= text.Length || !char.IsAsciiDigit(text[space + 1])) return false;
+        return text.AsSpan(0, space).TrimEnd('.').ToString().ToLowerInvariant() is "figure" or "fig" or "table" or "tab" or "chart" or "exhibit" or "rysunek" or "rys" or "tabela" or "wykres" or "abbildung" or "abb" or "tabelle" or "figura" or "tabla" or "tableau";
     }
 
     // ---- joining over columns and pages ----
