@@ -17,11 +17,13 @@ internal record struct Look
     public int? Behind { get; set; }
     /// <summary>Size of the letters in points.</summary>
     public double? Size { get; set; }
+    /// <summary>Size of the letters of Hebrew, Arabic and other scripts that Word sets apart.</summary>
+    public double? ComplexSize { get; set; }
 
     public readonly Look Over(in Look below) => new()
     {
         Bold = Bold ?? below.Bold, Italic = Italic ?? below.Italic, Strike = Strike ?? below.Strike, Hidden = Hidden ?? below.Hidden, Raised = Raised ?? below.Raised,
-        Colour = Colour ?? below.Colour, Behind = Behind ?? below.Behind, Size = Size ?? below.Size,
+        Colour = Colour ?? below.Colour, Behind = Behind ?? below.Behind, Size = Size ?? below.Size, ComplexSize = ComplexSize ?? below.ComplexSize,
     };
 
     public readonly TextStyle Style => (Bold == true ? TextStyle.Bold : 0) | (Italic == true ? TextStyle.Italic : 0) | (Strike == true ? TextStyle.Strikethrough : 0) | (Raised ?? 0);

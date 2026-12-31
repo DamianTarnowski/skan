@@ -29,7 +29,7 @@ internal sealed class DocxStyles
     private static readonly Style Plain = new(null, null, null, null, default);
 
     private readonly Dictionary<string, Written> _written = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Style> _whole = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Id, string Type), Style> _whole = [];
     private Look _defaults;
     private string? _usual;
 
@@ -76,7 +76,7 @@ internal sealed class DocxStyles
         if (type == "numbering" && paragraph.List is { } list) Lists.TryAdd(id, list);
     }
 
-    public Style OfParagraph(string? id) => Whole(id is not null && _written.ContainsKey(id) ? id : _usual, "paragraph");
+    public Style OfParagraph(string? id) => Whole(id is not null && _written.TryGetValue(id, out var style) && style.Type == "paragraph" ? id : _usual, "paragraph");
 
     /// <summary>How a run looks: what it says itself, over the style of its letters, over the style of the paragraph.</summary>
     /// <remarks>Bold and the like come only from the run and the style of its letters: in a paragraph that is bold as a whole nothing stands out.</remarks>
@@ -87,6 +87,7 @@ internal sealed class DocxStyles
         look.Colour ??= paragraph.Look.Colour ?? _defaults.Colour;
         look.Behind ??= paragraph.Look.Behind ?? _defaults.Behind;
         look.Size ??= paragraph.Look.Size ?? _defaults.Size;
+        look.ComplexSize ??= paragraph.Look.ComplexSize ?? _defaults.ComplexSize;
         // Hiding twice shows again (17.7.3), but not when the text says it itself.
         look.Hidden = own.Hidden ?? (letters.Hidden == true ^ paragraph.Look.Hidden == true || _defaults.Hidden == true);
         return look;
@@ -95,20 +96,22 @@ internal sealed class DocxStyles
     private Style Whole(string? id, string type)
     {
         if (id is null) return Plain;
-        if (_whole.TryGetValue(id, out var known)) return known;
+        if (_whole.TryGetValue((id, type), out var known)) return known;
         int? heading = null, level = null, behind = null;
+        var ranked = false;
         string? list = null;
         var look = default(Look);
         var next = id;
         for (var i = 0; i < LongestChain && next is not null && _written.TryGetValue(next, out var style) && style.Type == type; i++, next = style.BasedOn)
         {
-            heading ??= Heading(style.Name) ?? style.Paragraph.Outline + 1;
+            // A style may be based on a heading and yet say that it is ordinary text, as the title of a table of contents does.
+            if (!ranked && (Heading(style.Name) ?? style.Paragraph.Outline + 1) is { } rank) (heading, ranked) = (rank is >= 1 and <= 9 ? rank : null, true);
             list ??= style.Paragraph.List;
             level ??= style.Paragraph.Level;
             behind ??= style.Paragraph.Behind;
             look = look.Over(style.Look);
         }
-        return _whole[id] = new(heading, list, level, behind, look);
+        return _whole[(id, type)] = new(heading, list, level, behind, look);
     }
 
     // Word writes the names of its own styles in English in every language; the Polish ones come from other programs.
@@ -166,8 +169,7 @@ internal sealed class DocxStyles
                 case "szCs": complex = xml.Int("val") / 2.0; break;
                 case "lang" when language is not null && xml.Val is { } name: language(name); break;
             }
-        // Letters of Hebrew or Arabic have a size of their own; the text is tiny only when both are.
-        if (look.Size <= 2 && complex > 2 && complex <= 2 * 72) look.Size = complex;
+        look.ComplexSize = complex;
         return look;
     }
 

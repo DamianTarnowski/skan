@@ -10,6 +10,9 @@ internal sealed class DocxNumbering
 {
     private const int Levels = 9;
 
+    /// <summary>Longest text of a level. Word allows a few dozen signs, and one of millions would be written anew for every paragraph.</summary>
+    private const int LongestText = 200;
+
     private sealed record Level(int Start, string Format, string Text, string? Style, int? Restart, bool Legal);
 
     private sealed class Definition
@@ -47,7 +50,7 @@ internal sealed class DocxNumbering
     public void Define(string id, int level, int start, string format, string text, int? restart, bool legal)
     {
         if (!_definitions.TryGetValue(id, out var definition)) _definitions[id] = definition = new();
-        if (level is >= 0 and < Levels) definition.Levels[level] = new(start, format, text, null, restart, legal);
+        if (level is >= 0 and < Levels) definition.Levels[level] = new(start, format, Short(text), null, restart, legal);
     }
 
     /// <summary>Adds a list that is numbered as its definition says.</summary>
@@ -96,7 +99,7 @@ internal sealed class DocxNumbering
             {
                 "start" => level with { Start = xml.Int("val") ?? 1 },
                 "numFmt" => level with { Format = xml.Val ?? "decimal" },
-                "lvlText" => level with { Text = xml.Val ?? "" },
+                "lvlText" => level with { Text = Short(xml.Val ?? "") },
                 "pStyle" => level with { Style = xml.Val },
                 "lvlRestart" => level with { Restart = xml.Int("val") },
                 "isLgl" => level with { Legal = xml.On },
@@ -104,6 +107,8 @@ internal sealed class DocxNumbering
             };
         to[index] = level;
     }
+
+    private static string Short(string text) => text.Length > LongestText ? text[..LongestText] : text;
 
     private Definition? DefinitionOf(Instance instance)
     {
@@ -120,7 +125,11 @@ internal sealed class DocxNumbering
     }
 
     /// <summary>Counts one more paragraph of a list. Bullet: true with no mark; false when the paragraph gets nothing in front.</summary>
-    public bool Next(string list, int level, out string? mark)
+    /// <param name="list">The list.</param>
+    /// <param name="level">The level in it, from 0.</param>
+    /// <param name="mark">What stands in front of the paragraph.</param>
+    /// <param name="written">False for a paragraph that is only counted, because it is empty.</param>
+    public bool Next(string list, int level, out string? mark, bool written = true)
     {
         mark = null;
         if (level is < 0 or >= Levels || !_instances.TryGetValue(list, out var instance) || DefinitionOf(instance) is not { } definition) return false;
@@ -136,7 +145,7 @@ internal sealed class DocxNumbering
         // A level starts anew after any higher one, or only after the one it names; 0 is never.
         for (var deeper = level + 1; deeper < Levels; deeper++)
             if ((instance.Levels[deeper] ?? definition.Levels[deeper])?.Restart is not { } after || after > level) counts[deeper] = null;
-        if (own.Format == "bullet") return true;
+        if (own.Format == "bullet" || !written) return true;
         var text = new StringBuilder();
         for (var i = 0; i < own.Text.Length; i++)
         {

@@ -53,6 +53,19 @@ internal sealed class TableBuilder(ReadContext context)
         else Add("", [], columns);
     }
 
+    /// <summary>A cell that only goes on with the one to its left.</summary>
+    public void Beside(int columns)
+    {
+        if (_slots.Count == 0 || _slots[^1] is var left && left.Row != _row)
+        {
+            Add("", [], columns);
+            return;
+        }
+        columns = Math.Clamp(columns, 1, WidestCell);
+        _slots[^1] = left with { Columns = left.Columns + columns };
+        (_merged, _column) = (true, _column + columns);
+    }
+
     /// <summary>The table, or null when there is no text in it.</summary>
     public Table? Build(string? name = null, int headers = 0, int? page = null, BlockRole role = BlockRole.Body, Bounds? bounds = null)
     {

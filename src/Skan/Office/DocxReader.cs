@@ -70,6 +70,8 @@ internal sealed class DocxReader
         public Stack<(StringBuilder? Code, string? Outer)> Fields { get; } = new();
         public string? Description { get; set; }
         public bool Drawn { get; set; }
+        /// <summary>Whether the drawing that is being read is hidden as a whole.</summary>
+        public bool Concealed { get; set; }
     }
 
     private Document Read()
@@ -134,7 +136,7 @@ internal sealed class DocxReader
         line.Style = _styles.OfParagraph(style);
         line.Look = _styles.OfRun(default, null, line.Style);
         line.Behind = line.Style.Behind ?? place.Behind;
-        (line.Link, line.Description, line.Drawn) = (null, null, false);
+        (line.Link, line.Description, line.Drawn, line.Concealed) = (null, null, false, false);
         return line;
     }
 
@@ -180,7 +182,7 @@ internal sealed class DocxReader
         if (!(text.Length == 0 && look.Deleted) && (look.List ?? line.Style.List) is { } list && list != "0")
         {
             var level = look.Level ?? _numbering.LevelOf(list, look.Style) ?? line.Style.Level ?? 0;
-            item = _numbering.Next(list, level, out mark);
+            item = _numbering.Next(list, level, out mark, text.Length > 0);
             look.Level = level;
         }
         if (text.Length > 0)
@@ -210,6 +212,8 @@ internal sealed class DocxReader
     /// <summary>Reads an element inside a paragraph.</summary>
     private void Inline(Line line, Place place)
     {
+        // Text is judged piece by piece; everything else that hangs in a hidden run, or in the code of a field, is hidden with it.
+        var hidden = place.Hidden || line.Concealed || line.Look.Hidden == true || line.Fields.TryPeek(out var open) && open.Code is not null;
         switch (_xml.Name)
         {
             case "r":
@@ -248,9 +252,9 @@ internal sealed class DocxReader
             case "instrText":
                 if (line.Fields.TryPeek(out var field) && field.Code is { Length: < 4_096 } code) _xml.CopyText(code);
                 break;
-            case "footnoteReference": Reference(line, place, _footnotes, static n => ListNumbers.Plain(n)); break;
-            case "endnoteReference": Reference(line, place, _endnotes, static n => ListNumbers.Roman(n)); break;
-            case "commentReference":
+            case "footnoteReference": if (!hidden) Reference(line, _footnotes, static n => ListNumbers.Plain(n)); break;
+            case "endnoteReference": if (!hidden) Reference(line, _endnotes, static n => ListNumbers.Roman(n)); break;
+            case "commentReference" or "commentRangeStart":
                 if (_xml["id"] is { } comment) _comments.Add(comment);
                 break;
             case "del" or "moveFrom": Deleted(); break;
@@ -260,7 +264,7 @@ internal sealed class DocxReader
                 Judge(line, place, from);
                 break;
             case "ruby": Ruby(line, place); break;
-            case "p" or "tbl" or "txbxContent": Hanging(line, place); break;
+            case "p" or "tbl" or "txbxContent": Hanging(line, place with { Hidden = hidden }); break;
             case "drawing" or "pict" or "object": Drawing(line, place); break;
             case "anchor": // a picture that floats may lie behind any text of its page
                 _floating = true;
@@ -270,20 +274,20 @@ internal sealed class DocxReader
                 Described(line, place);
                 break;
             case "blip" or "imagedata":
-                if (place.Hidden) break;
+                if (hidden) break;
                 line.Drawn = true;
                 line.After.Add(_embedded.Picture(Related(_xml.Prefixed("embed") ?? _xml.Prefixed("id")), line.Description, role: place.Role));
                 break;
             case "textpath" when _xml["string"] is { Length: > 0 } art: // WordArt of old
                 line.Drawn = true;
                 _context.Characters(art.Length);
-                if (place.Hidden) _context.Hide(art, HiddenReason.Marked); else line.After.Add(new Paragraph(art) { Role = place.Role });
+                if (hidden) _context.Hide(art, HiddenReason.Marked); else line.After.Add(new Paragraph(art) { Role = place.Role });
                 break;
-            case "chart" when !place.Hidden:
+            case "chart" when !hidden:
                 line.Drawn = true;
                 _embedded.Chart(Related(_xml.Prefixed("id")), line.After, role: place.Role);
                 break;
-            case "relIds" when !place.Hidden:
+            case "relIds" when !hidden:
                 line.Drawn = true;
                 _embedded.Diagram(Related(_xml.Prefixed("dm")), line.After, role: place.Role);
                 break;
@@ -296,14 +300,17 @@ internal sealed class DocxReader
                 });
                 break;
             case "sectPr": Section(); break;
-            case "pPr" or "delText" or "delInstrText" or "sdtPr" or "sdtEndPr" or "smartTagPr" or "customXmlPr" or "rt" or "extLst" or "bookmarkStart" or "bookmarkEnd" or "proofErr": break;
+            case "pPr" or "delText" or "delInstrText" or "sdtPr" or "sdtEndPr" or "smartTagPr" or "customXmlPr" or "rt" or "extLst" or "chart" or "relIds" or "bookmarkStart" or "bookmarkEnd" or "proofErr": break;
             default: Pieces(line, place); break;
         }
     }
 
     private void Pieces(Line line, Place place)
     {
+        // What names a shape also says whether it is hidden, and stands beside its text or, for pictures, one level deeper.
+        var (concealed, names) = (line.Concealed, _xml.Name.StartsWith("nv", StringComparison.Ordinal));
         for (var at = _xml.Enter(); _xml.Next(at);) Inline(line, place);
+        if (!names) line.Concealed = concealed;
     }
 
     private Relation? Related(string? id) => id is not null && _relations.TryGetValue(id, out var relation) ? relation : null;
@@ -337,27 +344,28 @@ internal sealed class DocxReader
             text.Length = from; // the code of a field, not what it shows
             return;
         }
-        var reason = place.Hidden ? HiddenReason.Marked : line.Look.Unseen(_floating && place.Role == BlockRole.Body ? Look.Unknown : line.Behind ?? Look.Unknown);
-        if (reason is { } why && (why == HiddenReason.Marked || !Blank(text, from)))
+        var behind = _floating && place.Role == BlockRole.Body ? Look.Unknown : line.Behind ?? Look.Unknown;
+        var reason = place.Hidden || line.Concealed ? HiddenReason.Marked : line.Look.Unseen(behind);
+        // Letters of Hebrew or Arabic have a size of their own.
+        if (reason == HiddenReason.TooSmall && line.Look.ComplexSize > 2 && HasComplex(text, from)) reason = (line.Look with { Size = null }).Unseen(behind);
+        if (reason is { } why && (why == HiddenReason.Marked || !line.Text.IsBlank(from)))
         {
             if (line.Unseen.Length > 0 && line.Reason != why) Reveal(line);
             line.Reason = why;
-            for (var i = from; i < text.Length; i++) line.Unseen.Append(text[i]);
+            line.Unseen.Append(text, from, text.Length - from);
             if (!_context.KeepHidden)
             {
                 text.Length = from;
                 return;
             }
         }
-        else if (line.Unseen.Length > 0 && !Blank(text, from)) Reveal(line);
+        else if (line.Unseen.Length > 0 && !line.Text.IsBlank(from)) Reveal(line);
         line.Text.Mark(from, line.Look.Style, line.Link);
     }
 
-    private static bool Blank(StringBuilder text, int from)
-    {
-        for (var i = from; i < text.Length; i++) if (!char.IsWhiteSpace(text[i])) return false;
-        return true;
-    }
+    /// <summary>Whether there are letters of the scripts that Word writes from right to left or puts together from parts.</summary>
+    private static bool HasComplex(StringBuilder text, int from) =>
+        text.ToString(from, text.Length - from).AsSpan().IndexOfAnyInRange('\u0590', '\u109F') >= 0 || text.ToString(from, text.Length - from).AsSpan().IndexOfAnyInRange('\uFB1D', '\uFEFC') >= 0;
 
     private void Reveal(Line line)
     {
@@ -402,9 +410,9 @@ internal sealed class DocxReader
         }
     }
 
-    private void Reference(Line line, Place place, Dictionary<string, string> notes, Func<int, string> format)
+    private void Reference(Line line, Dictionary<string, string> notes, Func<int, string> format)
     {
-        if (_xml["id"] is not { } id || place.Hidden) return;
+        if (_xml["id"] is not { } id) return;
         // With a mark of its own the note has no number, and the mark follows as text.
         if (_xml.Is("customMarkFollows")) { notes.TryAdd(id, ""); return; }
         if (!notes.TryGetValue(id, out var number)) notes[id] = number = format(notes.Count + 1);
@@ -415,11 +423,17 @@ internal sealed class DocxReader
     /// <summary>Letters with their reading above them: the reading follows in brackets.</summary>
     private void Ruby(Line line, Place place)
     {
-        var reading = new StringBuilder();
+        var reading = Start(null, place);
+        (reading.Style, reading.Look, reading.Behind, reading.Concealed) = (line.Style, line.Look, line.Behind, line.Concealed);
         for (var at = _xml.Enter(); _xml.Next(at);)
             if (_xml.Name == "rubyBase") Pieces(line, place);
-            else if (_xml.Name == "rt") _xml.CopyText(reading);
-        if (reading.ToString().Trim() is { Length: > 0 } text) Put(line, place, "(" + text + ")");
+            else if (_xml.Name == "rt") Pieces(reading, place);
+        Reveal(reading);
+        reading.Fields.Clear();
+        line.After.AddRange(reading.After);
+        reading.After.Clear();
+        if (reading.Text.Take().Text is { Length: > 0 } text) Put(line, place, "(" + text + ")");
+        _spare.Push(reading);
     }
 
     /// <summary>Paragraphs and tables inside a paragraph: text boxes, mostly. What is behind their text cannot be told, unless they say so.</summary>
@@ -435,15 +449,19 @@ internal sealed class DocxReader
         (line.Description, line.Drawn) = (null, false);
         Pieces(line, place);
         // A drawing that gave nothing else may still say what it shows.
-        if (!line.Drawn && line.Description is not null && !place.Hidden) line.After.Add(_embedded.Picture(null, line.Description, role: place.Role));
+        if (!line.Drawn && line.Description is not null && !place.Hidden && line.Look.Hidden != true) line.After.Add(_embedded.Picture(null, line.Description, role: place.Role));
         (line.Description, line.Drawn) = (description, drawn);
     }
 
     private void Described(Line line, Place place)
     {
-        if ((_xml["descr"] ?? _xml["alt"]) is { } text && text.Trim() is { Length: > 0 } description) line.Description = description;
-        if (_xml["style"] is { } style && style.Contains("position:absolute", StringComparison.Ordinal)) _floating = true;
+        var (before, shape, style) = (line.Concealed, _xml.Name == "shape", _xml["style"]);
+        line.Concealed |= _xml.Is("hidden") || style is not null && (style.Contains("visibility:hidden", StringComparison.Ordinal) || style.Contains("display:none", StringComparison.Ordinal));
+        if ((_xml["descr"] ?? _xml["alt"]) is { } text && text.Trim() is { Length: > 0 } description)
+            if (line.Concealed) _context.Hide(description, HiddenReason.Marked); else line.Description = description;
+        if (style is not null && style.Contains("position:absolute", StringComparison.Ordinal)) _floating = true;
         Pieces(line, place);
+        if (shape) line.Concealed = before; // a drawing in new files is named beside its content, an old one holds it
     }
 
     private void Table(List<Block> to, Place place)
@@ -521,7 +539,7 @@ internal sealed class DocxReader
         void Cell(Place place)
         {
             var columns = 1;
-            var below = false;
+            bool below = false, beside = false;
             var blocks = new List<Block>();
             for (var at = _xml.Enter(); _xml.Next(at);)
                 if (_xml.Name == "tcPr")
@@ -530,12 +548,16 @@ internal sealed class DocxReader
                         {
                             case "gridSpan": columns = _xml.Int("val") ?? 1; break;
                             case "vMerge": below = _xml.Val is not "restart"; break;
-                            case "hMerge": below |= _xml.Val is not "restart"; break;
+                            case "hMerge": beside = _xml.Val is not "restart"; break;
                             case "shd": place = place with { Behind = DocxStyles.Shade(_xml) ?? place.Behind }; break;
                         }
                 else Flow(blocks, place);
             // Text in a cell that goes on with the one above is not shown, and Word leaves none there.
-            if (below && blocks.Count == 0) { table.Below(columns); return; }
+            if ((below || beside) && blocks.Count == 0)
+            {
+                if (beside) table.Beside(columns); else table.Below(columns);
+                return;
+            }
             only = blocks;
             var (text, spans) = TableBuilder.Flat(blocks, _context, after);
             table.Add(text, spans, columns);
@@ -553,7 +575,7 @@ internal sealed class DocxReader
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var texts = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (id, header) in _headers)
+        foreach (var (id, header) in _headers.ToArray()) // a header may hold the end of a section, which makes no sense
         {
             if (!_mainRelations.TryGetValue(id, out var relation) || relation.External || !seen.Add(relation.Target)) continue;
             var blocks = new List<Block>();
@@ -605,7 +627,7 @@ internal sealed class DocxReader
         Other(path, () =>
         {
             for (var at = _xml.Enter(); _xml.Next(at);)
-                if (_xml.Name == "comment" && _xml["id"] is { } id && (_comments.Count == 0 || _comments.Contains(id))) Children(to, new(BlockRole.Comment, 0xFFFFFF));
+                if (_xml.Name == "comment") Children(to, new(BlockRole.Comment, 0xFFFFFF, !_comments.Contains(_xml["id"] ?? ""))); // Word shows only those the text refers to
         });
     }
 }
