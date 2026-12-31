@@ -13,6 +13,7 @@ internal sealed class OdtReader
     private readonly List<Block> _notes = [], _comments = [];
     private readonly Dictionary<string, int?[]> _counts = new(StringComparer.Ordinal); // how far the lists of each style have counted
     private readonly HashSet<string> _objects = new(StringComparer.Ordinal);
+    private readonly StringBuilder _raw = new();
     private XmlPart _xml = null!;
     private string? _mark; // the number of a note, until its first paragraph takes it
 
@@ -42,6 +43,8 @@ internal sealed class OdtReader
         public string? Link { get; set; }
         public bool Space { get; set; } = true; // whether white space here adds nothing, because some stands before
         public List<Block> After { get; } = [];
+        /// <summary>Whether a field in the paragraph hides all of it.</summary>
+        public bool Concealed { get; set; }
     }
 
     private OdtReader(ReadOnlyMemory<byte> data, ReadContext context)
@@ -126,7 +129,7 @@ internal sealed class OdtReader
             case "p" or "h": Paragraph(to, place); break;
             case "list": List(to, place); break;
             case "table": Table(to, place); break;
-            case "section": Children(to, place with { Hidden = place.Hidden || _xml["display"] is "none" }); break;
+            case "section": Children(to, place with { Hidden = place.Hidden || _xml["display"] is "none" || _xml["display"] is "condition" && _xml.Is("is-hidden") }); break;
             case "tracked-changes": Changes(); break;
             case "annotation": Comment(place); break;
             case "frame" or "image" or "object" or "g" or "custom-shape" or "rect" or "ellipse" or "circle" or "line" or "polyline" or "polygon" or "path" or "regular-polygon" or "connector" or "caption" or "measure":
@@ -171,6 +174,8 @@ internal sealed class OdtReader
             mark = Count(own.Style, own.Level, own.Start);
         }
         else if (level is { } depth && counted && place.Item is null && depth <= OdtStyles.Levels) mark = Count(OdtStyles.Outline, depth - 1, null);
+        var outer = to;
+        if (line.Concealed) to = [];
         if (text.Length > 0)
         {
             _context.Work(8);
@@ -185,6 +190,7 @@ internal sealed class OdtReader
             else to.Add(new Paragraph(text) { Spans = spans, Role = place.Role });
         }
         to.AddRange(line.After);
+        if (line.Concealed) _embedded.Conceal(to, HiddenReason.Marked, outer);
     }
 
     /// <summary>Counts one more item and gives its number.</summary>
@@ -213,6 +219,8 @@ internal sealed class OdtReader
     /// <summary>Reads what is inside a paragraph.</summary>
     private void Inline(Line line, Place place)
     {
+        // Text is judged by its look; notes and frames that hang in hidden text are hidden with it.
+        var around = line.Look.Hidden == true ? place with { Hidden = true } : place;
         for (var at = _xml.Enter(); _xml.NextNode(at);)
         {
             if (_xml.AtText)
@@ -241,22 +249,24 @@ internal sealed class OdtReader
                     break;
                 case "tab": Put(line, place, "\t"); line.Space = false; break;
                 case "line-break": Put(line, place, "\n"); break;
-                case "note": Note(line, place); break;
-                case "annotation": Comment(place); break;
+                case "note": Note(line, around); break;
+                case "annotation": Comment(around); break;
                 case "ruby":
                     for (var ruby = _xml.Enter(); _xml.Next(ruby);)
                         if (_xml.Name == "ruby-base") Inline(line, place);
                         else if (_xml.Name == "ruby-text" && _xml.Value() is { } reading) Put(line, place, "(" + reading + ")");
                     break;
-                case "hidden-text" or "hidden-paragraph":
+                case "hidden-paragraph": line.Concealed |= _xml.Is("is-hidden"); break;
+                case "hidden-text" when !_xml.Is("is-hidden") && _xml["is-hidden"] is not null: Inline(line, place); break; // its condition does not hold, so it is shown
+                case "hidden-text":
                     if (_xml["string-value"] is { } unseen && !string.IsNullOrWhiteSpace(unseen)) _context.Hide(unseen.Trim(), HiddenReason.Marked);
                     break;
                 case "p" or "h" or "list" or "table" or "frame" or "g" or "custom-shape" or "rect" or "ellipse" or "circle" or "line" or "polyline" or "polygon" or "path" or "regular-polygon" or "connector" or "caption" or "measure":
-                    Flow(line.After, place with { Item = null });
+                    Flow(line.After, around with { Item = null });
                     break;
                 case "script" or "annotation-end" or "change" or "change-start" or "change-end" or "bookmark" or "bookmark-start" or "bookmark-end" or "event-listeners" or "soft-page-break" or "alphabetical-index-mark"
                     or "toc-mark" or "reference-mark": break;
-                default: Inline(line, place); break;
+                default: Inline(line, _xml["display"] is "none" ? place with { Hidden = true } : place); break; // a field may set a value and not show it
             }
         }
     }
@@ -274,17 +284,17 @@ internal sealed class OdtReader
     private void Text(Line line, Place place)
     {
         var from = line.Text.Length;
-        _xml.CopyText(line.Text);
-        var to = from;
-        for (var i = from; i < line.Text.Length; i++)
-        {
-            var sign = line.Text[i];
-            var space = sign is ' ' or '\t' or '\r' or '\n';
-            if (space && line.Space) continue;
-            line.Text[to++] = space ? ' ' : sign;
-            line.Space = space;
-        }
-        line.Text.Length = to;
+        _raw.Clear();
+        _xml.CopyText(_raw);
+        // Piece by piece: looking up single signs of a long text by their numbers takes ever longer.
+        foreach (var piece in _raw.GetChunks())
+            foreach (var sign in piece.Span)
+            {
+                var space = sign is ' ' or '\t' or '\r' or '\n';
+                if (space && line.Space) continue;
+                line.Text.Append(space ? ' ' : sign);
+                line.Space = space;
+            }
         line.Seen.Judge(from, line.Look, line.Behind, place.Hidden, line.Link);
     }
 
@@ -299,7 +309,7 @@ internal sealed class OdtReader
             }
             else if (_xml.Name == "note-body")
             {
-                _mark = number;
+                _mark = place.Hidden ? null : number;
                 var blocks = new List<Block>(); // apart, since a note may hold another one
                 Children(blocks, new(BlockRole.Footnote, 0xFFFFFF, place.Hidden));
                 _notes.AddRange(blocks);

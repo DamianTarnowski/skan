@@ -49,4 +49,31 @@ public class OdtTests
     [Fact]
     public void An_encrypted_file_is_told_apart() => Assert.Equal(ReadRejection.Password, Refused(Odt("", "", ("META-INF/manifest.xml",
         "<manifest:manifest xmlns:manifest=\"m\"><manifest:file-entry manifest:full-path=\"content.xml\"><manifest:encryption-data/></manifest:file-entry></manifest:manifest>"))).Reason);
+
+    [Fact]
+    public void What_hangs_in_hidden_text_is_hidden_with_it()
+    {
+        const string note = "<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>quiet note</text:p></text:note-body></text:note>";
+        var document = Read(Odt($"<text:p>seen<text:span text:style-name=\"H\">secret{note}<draw:frame><draw:text-box><text:p>quiet box</text:p></draw:text-box></draw:frame></text:span></text:p>",
+            "<style:style style:name=\"H\" style:family=\"text\"><style:text-properties text:display=\"none\"/></style:style>"));
+        Assert.Equal("seen", ((Paragraph)Assert.Single(document.Blocks)).Text);
+        Assert.Equal(["quiet box", "quiet note", "secret"], document.Hidden.Select(h => h.Text.Replace("1 ", "")).Order());
+    }
+
+    [Fact]
+    public void Fields_say_whether_they_hide_something()
+    {
+        var document = Read(Odt("<text:p>a <text:hidden-text text:is-hidden=\"false\" text:string-value=\"shown\">shown</text:hidden-text></text:p><text:p>b<text:hidden-text text:is-hidden=\"true\" text:string-value=\"one\"/></text:p>"
+            + "<text:p>two<text:hidden-paragraph text:is-hidden=\"true\"/> words</text:p><text:p>c<text:hidden-paragraph text:is-hidden=\"false\"/></text:p><text:p>d<text:variable-set text:display=\"none\">three</text:variable-set></text:p>"
+            + "<text:section text:display=\"condition\" text:is-hidden=\"true\"><text:p>four</text:p></text:section>"));
+        Assert.Equal(["a shown", "b", "c", "d"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Equal(["one", "two words", "three", "four"], document.Hidden.Select(h => h.Text));
+    }
+
+    [Fact]
+    public void A_very_long_paragraph_is_read_in_one_go()
+    {
+        var text = ((Paragraph)Assert.Single(Read(Odt("<text:p>" + string.Concat(Enumerable.Repeat("word  \n", 1_000_000)) + "</text:p>")).Blocks)).Text;
+        Assert.Equal(5_000_000 - 1, text.Length);
+    }
 }
