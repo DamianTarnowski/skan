@@ -28,6 +28,7 @@ public class CompareTests
     [InlineData("strony nie zależne od siebie", "strony niezależne od siebie", "~nie zależne|niezależne")]
     [InlineData("w Umowie", "w umowie", "~Umowie|umowie")]
     [InlineData("3. Najemca płaci.", "Punkt 4. Najemca płaci.", "~3|Punkt 4!")]
+    [InlineData("„3. Najemca płaci.", "„4. Najemca płaci.", "~3|4!")]
     [InlineData("pkt 1 2 umowy", "pkt 12 umowy", "~1 2|12!")]
     public void A_changed_word_is_given_alone_and_a_number_whole(string older, string newer, params string[] expected) => Assert.Equal(expected, Short(Compare(older, newer)));
 
@@ -223,7 +224,6 @@ public class CompareTests
     [InlineData("1. Najemca płaci.\n2. Najemca sprząta.", "Najemca płaci.\nNajemca sprząta.")]
     [InlineData("- Najemca płaci.", "• Najemca płaci.")]
     [InlineData("a) Najemca płaci.", "1) Najemca płaci.")]
-    [InlineData("„3. Najemca płaci.", "4. Najemca płaci.")]
     [InlineData("Art. 5.¹) Najemca płaci.", "Art. 5¹). Najemca płaci.")]
     public void Another_way_to_write_it_is_no_difference(string older, string newer)
     {

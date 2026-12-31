@@ -114,7 +114,7 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
         for (int i = own, end = own + LabelLength(own, segment.Text); i < end; i++) _words[i] = _words[i] with { Marks = _words[i].Marks | WordMarks.Label };
     }
 
-    /// <summary>How many of the first words of a paragraph are its number: "1.", "2a)", "(iv)", "§ 3.", "–". A paragraph that is nothing but "§ 3" is one too, but one that is only "3." may be anything.</summary>
+    /// <summary>How many of the first words of a paragraph are its number: "1.", "2a)", "(iv)", "§ 3.", "–". A paragraph that is nothing but "§ 3" is one too, but one that is only "3." may be anything, and „3. is what an act puts into another one and nobody's list.</summary>
     private int LabelLength(int first, string text)
     {
         var count = 0;
@@ -123,7 +123,6 @@ internal sealed class WordList(Document document, WordNames names, bool exact, E
             var at = first + count;
             if (at >= _words.Count) break;
             if ((Is(at, "-") && !IsNumber(at + 1) || Is(at, "·") || Is(at, "*") || names.Key(_words[at].Id) is [var sign] && IsBullet(sign)) && EndsWord(_words[at].End)) { count++; continue; }
-            if (labels == 0 && Is(at, "\"")) at++; // „3. in an act that changes another
             var hasSign = Is(at, "§");
             if (hasSign) at++;
             var isOpen = Is(at, "(");
