@@ -86,6 +86,35 @@ public class SignalsTests
     }
 
     [Fact]
+    public void Pages_are_counted_without_reading_one()
+    {
+        var data = With(b => { for (var i = 0; i < 30; i++) b.Page(At(72, 700, "page")); });
+        var document = Strict.Read(data, new() { FirstPage = int.MaxValue });
+        Assert.Equal((30, 0, 0), (document.PageCount, document.Pages.Count, document.Blocks.Count));
+        Assert.Empty(document.Warnings);
+        // Not one step of work for what is on the pages.
+        Assert.IsType<ReadResult.Done>(Document.Read(data, new() { FirstPage = int.MaxValue }, new() { MaxWork = 2_000 }));
+    }
+
+    [Fact]
+    public void A_small_file_packed_twice_is_refused_before_it_takes_much_memory()
+    {
+        var data = With(b =>
+        {
+            var stream = b.Stream("/Filter[/FlateDecode/FlateDecode]", Zip(Zip(new byte[120 << 20])));
+            b.PageEntries = $"/Contents {stream} 0 R";
+            b.Page("");
+        });
+        Assert.InRange(data.Length, 0, 20_000);
+        Document.Read(data);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Document.Read(data)).Reason);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 48 << 20);
+        // Packed twice and honest.
+        Assert.Equal("Two wrappings", Strict.Read(With(b => b.Adopt(b.Add($"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {b.Stream("/Filter[/FlateDecode/FlateDecode]", Zip(Zip(Bytes(At(72, 700, "Two wrappings")))))} 0 R/Resources<</Font {b.Fonts()} 0 R>>>>")))).ToText().Trim());
+    }
+
+    [Fact]
     public void Names_that_number_the_letters_are_decimal_until_something_says_otherwise()
     {
         // Codes from 1 up, as a program numbers the letters it uses; one of them happens to be the hexadecimal number in its own name.

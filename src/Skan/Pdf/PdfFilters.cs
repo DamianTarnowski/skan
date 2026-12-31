@@ -9,21 +9,28 @@ internal static class PdfFilters
     private const int MostFilters = 8;
 
     /// <summary>
+    /// The most that Deflate can make out of one byte, and what any stream may take besides. Packing twice is allowed and rare, and gains next to nothing; a thousand times a thousand is a trap,
+    /// and it should not cost a hundred megabytes to find out.
+    /// </summary>
+    private const int BestRatio = 1032, Freely = 16 << 20;
+
+    /// <summary>
     /// Runs the filters up to the first that packs a picture (DCTDecode and the like), whose name comes back in <paramref name="picture"/> with its parameters.
     /// </summary>
     public static ReadOnlyMemory<byte> Decode(ReadOnlyMemory<byte> data, List<(string Filter, Dict? Parameters)> chain, ReadContext context, out (string Filter, Dict? Parameters)? picture)
     {
         picture = null;
         if (chain.Count > MostFilters) throw ReadStopped.Damaged("A stream goes through too many filters.");
+        var most = (int)Math.Min(context.LargestPart, Math.Max(Freely, (long)data.Length * BestRatio));
         foreach (var (filter, parameters) in chain)
         {
             switch (filter)
             {
                 case "FlateDecode" or "Fl":
-                    data = Predictor(Inflate(data, context), parameters, context);
+                    data = Predictor(Inflate(data, most, context), parameters, context);
                     break;
                 case "LZWDecode" or "LZW":
-                    data = Predictor(Lzw(data.Span, parameters?["EarlyChange"] is not 0.0, context), parameters, context);
+                    data = Predictor(Lzw(data.Span, parameters?["EarlyChange"] is not 0.0, most, context), parameters, context);
                     break;
                 case "ASCII85Decode" or "A85":
                     data = Ascii85(data.Span, context);
@@ -35,7 +42,7 @@ internal static class PdfFilters
                     data = hex.ToArray();
                     break;
                 case "RunLengthDecode" or "RL":
-                    data = RunLength(data.Span, context);
+                    data = RunLength(data.Span, most, context);
                     break;
                 case "Crypt":
                     break;
@@ -47,17 +54,17 @@ internal static class PdfFilters
         return data;
     }
 
-    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, ReadContext context)
+    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, int most, ReadContext context)
     {
         // Two bytes of header, but some files leave them out, and some have a stray line break in front.
-        var result = Inflate(data, 2, context, out var isBroken);
+        var result = Inflate(data, 2, most, context, out var isBroken);
         if (!result.IsEmpty || data.Length <= 4)
         {
             if (isBroken || IsCut(data, result.Span, context)) context.Warn(WarningKind.Damaged, "Something packed in the file is damaged, and what comes after the damage could not be read.");
             return result;
         }
-        result = Inflate(data, 0, context, out _);
-        if (result.IsEmpty && data.Span[0] is 10 or 13) result = Inflate(data, data.Span[1] is 10 ? 4 : 3, context, out _);
+        result = Inflate(data, 0, most, context, out _);
+        if (result.IsEmpty && data.Span[0] is 10 or 13) result = Inflate(data, data.Span[1] is 10 ? 4 : 3, most, context, out _);
         if (result.IsEmpty && isBroken) context.Warn(WarningKind.Damaged, "Something packed in the file is damaged and could not be read.");
         return result;
     }
@@ -92,11 +99,11 @@ internal static class PdfFilters
         catch (InvalidDataException) { return true; }
     }
 
-    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, int skip, ReadContext context, out bool isBroken)
+    private static ReadOnlyMemory<byte> Inflate(ReadOnlyMemory<byte> data, int skip, int most, ReadContext context, out bool isBroken)
     {
         isBroken = false;
         if (data.Length <= skip) return default;
-        var output = new Growing(Math.Max(1024, (int)Math.Min(data.Length * 4L, 1 << 20)), context);
+        var output = new Growing(Math.Max(1024, (int)Math.Min(data.Length * 4L, 1 << 20)), context, most);
         using (var deflate = new DeflateStream(new ReadOnlyMemoryStream(data[skip..]), CompressionMode.Decompress))
         {
             try
@@ -118,10 +125,10 @@ internal static class PdfFilters
         return output.Result;
     }
 
-    private static ReadOnlyMemory<byte> Lzw(ReadOnlySpan<byte> data, bool early, ReadContext context)
+    private static ReadOnlyMemory<byte> Lzw(ReadOnlySpan<byte> data, bool early, int most, ReadContext context)
     {
         const int Clear = 256, Stop = 257, Most = 4096;
-        var output = new Growing(data.Length * 3, context);
+        var output = new Growing((int)Math.Min(data.Length * 3L, most), context, most);
         // Each code is an earlier piece of the output and one byte more, so it is enough to remember where the piece starts.
         int[] starts = new int[Most], lengths = new int[Most];
         int next = 258, bits = 9, have = 0, previousStart = -1, previousLength = 0;
@@ -196,9 +203,9 @@ internal static class PdfFilters
         return output.Result;
     }
 
-    private static ReadOnlyMemory<byte> RunLength(ReadOnlySpan<byte> data, ReadContext context)
+    private static ReadOnlyMemory<byte> RunLength(ReadOnlySpan<byte> data, int most, ReadContext context)
     {
-        var output = new Growing(data.Length * 2, context);
+        var output = new Growing((int)Math.Min(data.Length * 2L, most), context, most);
         for (var i = 0; i < data.Length;)
         {
             int count = data[i++];
@@ -281,9 +288,10 @@ internal static class PdfFilters
 }
 
 /// <summary>Bytes whose number is not known beforehand, counted against the limits as they come.</summary>
-internal sealed class Growing(int expected, ReadContext context)
+internal sealed class Growing(int expected, ReadContext context, int most = int.MaxValue)
 {
-    private byte[] _bytes = new byte[Math.Clamp(expected, 256, context.LargestPart)];
+    private readonly int _most = Math.Min(most, context.LargestPart);
+    private byte[] _bytes = new byte[Math.Clamp(expected, 256, Math.Max(256, Math.Min(most, context.LargestPart)))];
 
     public int Length { get; private set; }
 
@@ -335,8 +343,8 @@ internal sealed class Growing(int expected, ReadContext context)
     private void Reserve(int count)
     {
         if (Length + (long)count <= _bytes.Length) return;
-        if (Length + (long)count > context.LargestPart) throw new ReadStopped(ReadRejection.TooLarge, $"A part of the document takes more than {context.LargestPart} bytes when unpacked.");
-        Array.Resize(ref _bytes, (int)Math.Min(context.LargestPart, Math.Max(_bytes.Length * 2L, Length + (long)count)));
+        if (Length + (long)count > _most) throw new ReadStopped(ReadRejection.TooLarge, $"A part of the document takes more than {_most} bytes when unpacked.");
+        Array.Resize(ref _bytes, (int)Math.Min(_most, Math.Max(_bytes.Length * 2L, Length + (long)count)));
     }
 }
 

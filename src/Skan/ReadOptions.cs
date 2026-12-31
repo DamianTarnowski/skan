@@ -16,7 +16,10 @@ public sealed record ReadOptions
     /// <summary>Password of an encrypted PDF. Files that open without one need nothing here, even when they are encrypted.</summary>
     public string? Password { get; init; }
 
-    /// <summary>First page (slide, sheet) to read, counted from 1.</summary>
+    /// <summary>
+    /// First page (slide, sheet) to read, counted from 1. When the document ends before it, no page is read and <see cref="Document.PageCount"/> still says how many there are:
+    /// <see cref="int.MaxValue"/> is the cheapest way to count them.
+    /// </summary>
     public int FirstPage { get; init; } = 1;
 
     /// <summary>Last page (slide, sheet) to read; null reads to the end.</summary>
@@ -78,7 +81,8 @@ public sealed record ReadLimits
     public int MaxPages { get; init; } = 5_000;
 
     /// <summary>Most bytes that everything packed in the file may take when unpacked. This is what stops a "bomb": a small file
-    /// that unpacks to gigabytes. They are never in memory together; one part alone may take a quarter of it.
+    /// that unpacks to gigabytes. They are never in memory together; one part alone may take a quarter of it, and what is packed several times over no more than
+    /// packing once could give, or 16 MB.
     /// The objects a file is made of, which are kept while it is read, may take as much again.</summary>
     public long MaxUnpackedBytes { get; init; } = 512L * 1024 * 1024;
 
@@ -86,7 +90,8 @@ public sealed record ReadLimits
     public int MaxCharacters { get; init; } = 20_000_000;
 
     /// <summary>
-    /// Most steps of work, such as an operator on a page, a glyph or a cell. A full page takes about 40,000. Counted and not timed, so the same file always ends the same way.
+    /// Most steps of work, such as an operator on a page, a glyph or a cell. A full page takes about 40,000, so the default is enough for
+    /// some 6,000 of them; give more for longer documents that you trust. Counted and not timed, so the same file always ends the same way.
     /// </summary>
     public long MaxWork { get; init; } = 250_000_000;
 
