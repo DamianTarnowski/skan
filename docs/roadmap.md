@@ -127,6 +127,8 @@ The text of a program for OCR, put back into its pages with `Document.WithRecogn
 | The same, each box off by up to a point, the page turned by half a degree, 2% of the words missing | 0.906 | 0.805 | 0.472 |
 | The OCR of Windows, from clean pictures of the pages | 0.925 | 0.597 | 0.490 |
 
+A page that had text already, and is read again with all of its words, comes out as good as one that had none (0.826 overall, and 0.825). With boxes that are off and 2% of the words missing it is 0.810 against 0.806: there the old text often stays, because it stays wherever the new words may not be the whole of it.
+
 Programs for OCR seldom say what is bold, so headings that differ only by weight become paragraphs, and without the drawn lines of a table (`RecognizedPage.Lines`) one table in three or so is lost or cut wrongly.
 
 ### Office, books, mail, HTML and CSV
@@ -281,6 +283,8 @@ Damage at random (bytes changed, cut out, doubled) in 5,238 files of all formats
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
+Before preview.3 the same was done with 14 parts of the changes since preview.2, and brought 164 remarks. What was right in them is mended; of the 35 about signed files and about scans in their last rounds that was all of them, two only in part.
+
 ## Speed and size
 
 One thread, a warmed-up process, a laptop with an Intel Core i7-12700H: an act of parliament of 203 pages takes 0.48 s, a report of 343 pages 0.6 s (a fifth more than in preview.1, which is what the tables and the true shape of what covers a text cost), a book of 352 scanned pages with all its pictures 6.5 s, a web page of 4.7 MB 0.14 s, a CSV file of 13.6 MB 1.0 s.
@@ -290,7 +294,8 @@ A program compiled ahead of time (NativeAOT) that reads all the formats has 11.0
 ## Known gaps
 
 - Letters in pictures are not recognised, and tables that are pictures are not found.
-- Text from a program for OCR has no bold, so headings that differ only by weight become paragraphs, and tables without drawn lines come out clearly worse unless `RecognizedPage.Lines` is given. A grey or colour scan on only a part of a page, or under a form filled in all over, is not noticed; a full-page photo with a small caption may be taken for one. With `RecognizedPage.Text` alone, a stamp that the file has as text may come twice.
+- Text from a program for OCR has no bold, so headings that differ only by weight become paragraphs, and tables without drawn lines come out clearly worse unless `RecognizedPage.Lines` is given. A grey or colour scan on only a part of a page, or under a form filled in all over, is not noticed; a full-page photo with a small caption may be taken for one. With `RecognizedPage.Text` alone, a stamp that the file has as text may come twice, and the text replaces all that was recognised on the page before.
+- A page with text that is read again: one cell of a table that was read badly keeps the whole old table, and a digit that is missing keeps the old paragraph, with a warning. Up to one letter in ten may be missing without one. A single stamp that stands is read upwards, and a short word at its end may fall out of its line. In a document whose words were not kept (`Words = false`), what was written into "Name: ......" inside a paragraph is lost, and so is a small stamp over close text.
 - Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. Contracts numbered only "1.", "2." without sections or 1.1, and UK Acts with bare numbers, give no tree; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
 - Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.

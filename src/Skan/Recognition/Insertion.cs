@@ -177,13 +177,13 @@ internal sealed class Insertion(Document document, ReadContext context)
         if (block is TextBlock { Text: var text }) return Of(box, text, isText: true);
         if (block is not Table table) return new(box);
         context.Work(table.Cells.Count);
-        var (letters, isBlank) = (0L, true);
+        var (letters, digits, isBlank) = (0L, 0L, true);
         foreach (var cell in table.Cells)
         {
             var place = Of(box, cell.Text);
-            (letters, isBlank) = (letters + place.Letters, isBlank && place.IsBlank);
+            (letters, digits, isBlank) = (letters + place.Letters, digits + place.Digits, isBlank && place.IsBlank);
         }
-        return new(box) { Letters = (int)Math.Min(letters, int.MaxValue), IsBlank = isBlank };
+        return new(box) { Letters = (int)Math.Min(letters, int.MaxValue), Digits = (int)Math.Min(digits, int.MaxValue), IsBlank = isBlank };
     }
 
     private Place Of(TextBlock text, TextPart part)
@@ -195,9 +195,22 @@ internal sealed class Insertion(Document document, ReadContext context)
     private Place Of(Bounds box, ReadOnlySpan<char> text, bool isText = false)
     {
         context.Work(text.Length / 8); // a million cells may share one long text
-        var letters = 0;
-        foreach (var c in text) if (char.IsLetterOrDigit(c)) letters++;
-        return new(box, isText) { Letters = letters, IsBlank = letters == 0 && !Says(text) };
+        var (letters, digits) = (0, 0);
+        var (ofWord, inWord) = (0, 0); // the letters and digits of the word so far, and the digits among them
+        for (var i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && !char.IsWhiteSpace(text[i]))
+            {
+                if (!char.IsLetterOrDigit(text[i])) continue;
+                ofWord++;
+                if (char.IsDigit(text[i])) inWord++;
+                continue;
+            }
+            letters += ofWord;
+            if (inWord == ofWord || inWord > 1) digits += inWord; // the one of "Tota1" is a letter
+            (ofWord, inWord) = (0, 0);
+        }
+        return new(box, isText) { Letters = letters, Digits = digits, IsBlank = letters == 0 && !Says(text) };
     }
 
     /// <summary>Whether a text says anything. A form has dots, dashes or a line where something is to be written.</summary>
@@ -337,12 +350,13 @@ internal sealed class Insertion(Document document, ReadContext context)
 
     /// <summary>
     /// Whether the words are the whole of what stood there. Nine letters or digits of ten have to be there, as no two readings are quite the same. That says nothing of a short line in a long text, so there must
-    /// be no room for a line without a word; where there is, because the lines are far apart, the words need as many letters as the text had. When in doubt they are not, and the old text stays.
+    /// be no room for a line without a word; where there is, because the lines are far apart, the words need as many letters as the text had. An amount is short too, so not one digit may be missing. When in
+    /// doubt they are not, and the old text stays.
     /// </summary>
     private static bool IsCovered(Place old, List<Place> words, bool isCell)
     {
         var letters = words.Sum(w => (long)w.Letters);
-        if (letters < 0.9 * old.Letters) return false;
+        if (letters < 0.9 * old.Letters || words.Sum(w => (long)w.Digits) < old.Digits) return false;
         var box = old.Box;
         var heights = words.ConvertAll(w => w.Box.Height);
         heights.Sort();
@@ -499,6 +513,9 @@ internal sealed class Insertion(Document document, ReadContext context)
     {
         /// <summary>How many letters and digits stand in it.</summary>
         public int Letters { get; init; }
+
+        /// <summary>How many of them are digits, without one alone among the letters of a word.</summary>
+        public int Digits { get; init; }
 
         /// <summary>Whether it has nothing but signs that keep a place.</summary>
         public bool IsBlank { get; init; }

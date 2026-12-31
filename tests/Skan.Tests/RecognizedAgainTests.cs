@@ -284,6 +284,7 @@ public class RecognizedAgainTests(ITestOutputHelper log)
     [InlineData(10, "The rent for the whole of the year is to be paid at once in|thirty days: $9,500|by the tenant or by whoever has given his word for him in it", 2)]
     [InlineData(10, "The rent for the whole of the year is due: $9,500", 0)]
     [InlineData(24, "The rent for the whole of the year is to be paid at once in|thirty days: $9,500|by the tenant or by whoever has given his word for him in it", 2)]
+    [InlineData(10, "The tenant pays the rent for the whole of the year at once and|without being asked to do so by the landlord or by whoever acts|for him, and the bank of the landlord has to have it by 9,500", 0)]
     public void When_new_words_may_not_be_all_the_old_text_stays_with_a_warning(double step, string text, int missing)
     {
         var lines = text.Split('|');
