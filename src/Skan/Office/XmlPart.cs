@@ -17,7 +17,7 @@ internal sealed class XmlPart(Stream stream, ReadContext context) : IDisposable
     private const int MostDepth = 256;
 
     // No DTD and nothing fetched from outside: a document from a stranger does not get to name files of ours.
-    private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = true };
+    private static readonly XmlReaderSettings Settings = new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreComments = true, IgnoreProcessingInstructions = true, CloseInput = true };
 
     private readonly XmlReader _xml = XmlReader.Create(stream, Settings);
     private readonly char[] _buffer = new char[1024];
