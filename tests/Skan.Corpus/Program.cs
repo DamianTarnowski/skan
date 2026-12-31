@@ -10,6 +10,7 @@ using Skan.Reading;
 //     dotnet run --project tests/Skan.Corpus -c Release -- words|text|md|changes|json|hidden <folder or file> <where to> [--threads 4] [--seconds 60] [--pattern *.pdf] [--net]
 //
 // "words" writes the words of the pages, one in a line, with hidden text left in its place, which is how other readers give it; "md" and "text" write what a user gets.
+// "--recognized 1.5,0.7,0.02" first makes a scan of a PDF that a program for OCR has read, see AsRecognized.
 // Exceptions are not caught by the library here, so that each one is seen; --net turns that off.
 
 string Value(string name, string otherwise) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : otherwise;
@@ -126,7 +127,7 @@ if (mode == "profile")
 }
 var lines = new ConcurrentBag<string>();
 var all = Stopwatch.StartNew();
-var options = new ReadOptions { HiddenText = mode == "words" && !args.Contains("--seen") ? HiddenTextMode.Keep : HiddenTextMode.Separate, Words = mode == "words" };
+var options = new ReadOptions { HiddenText = mode == "words" && !args.Contains("--seen") ? HiddenTextMode.Keep : HiddenTextMode.Separate, Words = mode is "words" or "pages" || args.Contains("--recognized") };
 Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture) }, file =>
 {
     if (all.Elapsed.TotalSeconds > seconds) return;
@@ -165,6 +166,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
         else if (Document.Read(data, options with { FileName = Path.GetFileName(file) }) is ReadResult.Done { Document: var document })
         {
             pages = document.Pages.Count;
+            if (Value("--recognized", "") is { Length: > 0 } how) document = AsRecognized.Make(document, data, how.Replace("{0}", Path.GetFileNameWithoutExtension(file)));
             text = mode switch
             {
                 "words" when document.Pages.Count > 0 => string.Concat(document.Pages.SelectMany(p => p.Words).Select(w => w.Text + "\n")),
@@ -176,6 +178,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
                 "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
                 "blocks" => string.Concat(document.Blocks.Select(b => $"{b.Page}\t{b.Role}\t{b.GetType().Name}\t{b.Bounds}\t{(b is TextBlock { Parts.Count: > 0 } whole ? string.Join('/', whole.Parts.Select(p => p.Area.Page)) : "")}\t{(b is TextBlock t ? t.Text.ReplaceLineEndings(" ") : "")}\n")),
+                "pages" => string.Concat(document.Pages.Select(p => $"{p.Number}\t{p.Content}\t{(p.NeedsOcr ? "ocr" : "")}\t{string.Join(' ', p.ScannedParts)}\t{p.Words.Sum(w => w.Text.Length)}\n")),
                 _ => document.ToText(),
             };
             detail = string.Join(' ', document.Warnings.Select(w => w.Kind).Distinct());
