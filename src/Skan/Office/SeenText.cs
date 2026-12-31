@@ -33,7 +33,9 @@ internal sealed class SeenText(ReadContext context)
         }
         else if (!blank) Reveal();
         Text.Mark(from, look.Style, link);
-        Parts?.Add(new(from, text.Length - from, look));
+        if (Parts is null) return;
+        context.Held(2 * TextPart.SizeWhileRead); // here and in the list of the whole cell
+        Parts.Add(new(from, text.Length - from, look));
     }
 
     /// <summary>Ends a stretch of text that people do not see.</summary>

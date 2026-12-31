@@ -260,6 +260,7 @@ internal sealed class XlsBook
             var start = text.Length;
             text.Text.Append(letters, from, place - from);
             text.Mark(start, look.Style);
+            _context.Held(TextPart.SizeWhileRead); // a change of the font has four bytes
             (parts ??= []).Add(new(start, text.Length - start, look));
             judged |= look.Colour is not null || look.Size is <= 2;
             from = place;
