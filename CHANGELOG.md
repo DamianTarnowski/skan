@@ -4,9 +4,11 @@
 
 - PDF: a paragraph or a note that a page cuts says where each part of it stands: `TextBlock.Parts`, `parts` in JSON, `lastPage` in `Skan.DataIngestion`.
 - PDF: notes go on over the page, and small print under an article, entries of an index and labels of a chart are no longer taken for notes.
-- PDF: tables without lines are found and cut into rows by two small models that were taught on tables whose cells are known, instead of by rules: cells of several lines stay whole, and columns of text, lists, forms and indexes are taken for tables less often.
+- PDF: tables without lines are found and cut into rows by two small models that were taught on tables whose cells are known, instead of by rules: cells of several lines stay whole, and columns of text, lists, forms and most indexes are taken for tables less often.
 - PDF: tables printed up or down a level page, tables whose last line is missing, lines made of points, and tags or lines that do not agree with the boxes drawn around the cells.
-- PDF: text inside a frame that was painted after it is no longer taken for hidden.
+- PDF: rows written with bars, `Code | Price | Year`, are a table. Lines of full stops in a form stay in the text as places to fill in.
+- PDF: a sign that is drawn among the letters instead of written, such as the raised 2 of "art. 109²" in some statutes, leaves U+FFFD in its place and a warning, so that the text does not quietly name another article.
+- PDF: text in the openings of a frame that was painted after it is no longer taken for hidden, and only their true shape counts, so that a small opening elsewhere does not let covered text through.
 - Mail: what the sender wrote is told apart from the older mails below it and from the signature, in `.eml`, `.msg` and `winmail.dat`: `BlockRole.Quoted`, `BlockRole.Forwarded`, `BlockRole.Signature`. Nothing is left out unless you ask for it: `MarkdownOptions.QuotedMails`, `Signatures` and `MailMarkers`, the same in `ToText` and in `SkanDocumentReader`.
 - `Chunk.Role`; a chunk never mixes new text with quoted text or a signature.
 - Tool: `--no-quoted`, `--no-signatures`, `--mail-markers`. MCP server: `read_document` marks the parts of a mail and takes `new_text_only`.
