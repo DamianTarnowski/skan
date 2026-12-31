@@ -281,6 +281,28 @@ public class PdfReaderTests
         Assert.Equal("1) The minister leads the branch of finance under the rules of the prime minister of the day, and the journal has more about it.", Assert.Single(document.Blocks, b => b.Role == BlockRole.Footnote) is Paragraph p ? p.Text : null);
     }
 
+    [Fact]
+    public void An_outline_made_of_whole_paragraphs_is_not_believed()
+    {
+        var document = Strict.Read(With(b =>
+        {
+            b.Page(Lines(72, 760, 12, Prose) + Lines(72, 660, 12, Prose[..1]));
+            int root = b.Add(""), one = b.Add(""), two = b.Add($"<</Title({Prose[0]})>>");
+            b.Set(one, $"<</Title({string.Join(' ', Prose)})/Next {two} 0 R>>");
+            b.Set(root, $"<</First {one} 0 R>>");
+            b.Catalogue = $"/Outlines {root} 0 R";
+        }));
+        Assert.Empty(document.Blocks.OfType<Heading>());
+    }
+
+    [Fact]
+    public void A_centred_title_in_bold_ends_where_the_bold_does()
+    {
+        string Centred(double y, string text, string font) => At(300 - PdfBuilder.Width(text, 10) / 2, y, text, 10, font);
+        var document = Strict.Read(OnePage(Centred(780, "REGULATION OF THE MINISTER OF AGRICULTURE", "F2") + Centred(766, "of 26 June 2023", "F1") + Lines(72, 730, 12, Prose)));
+        Assert.Equal(["REGULATION OF THE MINISTER OF AGRICULTURE"], document.Blocks.OfType<Heading>().Select(h => h.Text));
+    }
+
     // ---- hidden text ----
 
     [Theory]

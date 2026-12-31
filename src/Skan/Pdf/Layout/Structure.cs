@@ -261,7 +261,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
         if (Lists.Mark(line.Text, out _) > 0) return true;
         var isShort = p.Right < right - 3 * _body;
-        if (line.IsBold != p.IsBold && line.Left - p.Left < 3 * _body && isShort) return true;
+        var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
+        if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
         var first = part.Min(l => l.Left);
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.
         if (part.Count > 1 && line.Left > first + 0.8 * _body && line.Left < p.Left + 4 * _body && p.Left < line.Left - 0.8 * _body && Lists.Mark(part[0].Text, out _) == 0) return true;
@@ -290,11 +291,12 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             context.Work(draft.Text.Length / 8 + 1);
             if (!MayBeHeading(draft)) continue;
             var key = (Rounded(draft.Size), draft.IsBold);
-            if (prose[key] is { Long: > 400 } much && much.Long * 2 > much.All && !Lists.IsPart(draft.Text)) continue;
+            if ((!draft.IsBold || _bodyIsBold) && prose[key] is { Long: > 400 } much && much.Long * 2 > much.All && !Lists.IsPart(draft.Text)) continue;
             if (!styles.TryGetValue(key, out var list)) styles[key] = list = [];
             list.Add(draft);
         }
-        // What the file says goes first: its tags, then its outline. The rest is told by size and weight.
+        // What the file says goes first: its tags, then its outline. The rest is told by size and weight. An outline made of whole paragraphs says as little as such tags.
+        if (titles.Keys.Count(t => t.Length > 150) * 5 > titles.Count) titles.Clear();
         var known = new List<(double Size, int Level)>();
         foreach (var draft in drafts)
         {
