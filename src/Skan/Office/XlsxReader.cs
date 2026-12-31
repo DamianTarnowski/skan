@@ -148,7 +148,7 @@ internal sealed class XlsxReader
             if (xml.Name != "si") continue;
             var words = Rich(xml, false);
             // Which of them the sheets use, and how often, is not known yet, so they are not counted as text of the document; but they may not fill the memory.
-            _context.Held(64 + words.Text.Length * 2L + (words.Spans.Count + (words.Parts?.Count ?? 0)) * 40L);
+            _context.Held(64 + words.Text.Length * 2L + words.Spans.Count * 40L);
             _strings.Add(words);
         }
         return _strings;
@@ -160,6 +160,7 @@ internal sealed class XlsxReader
         var text = _text;
         List<TextPart>? parts = null;
         var judged = false;
+        var parted = 0; // up to where the text belongs to some part
         for (var at = xml.Enter(); xml.Next(at);)
             if (xml.Name == "t") Copy();
             else if (xml.Name == "r")
@@ -173,14 +174,29 @@ internal sealed class XlsxReader
                         Copy();
                         if (text.Length == from) continue;
                         text.Mark(from, look.Style);
-                        (parts ??= []).Add(new(from, text.Length - from, look));
+                        Beside(from);
+                        Part(from, look);
                         judged |= look.Colour is not null || look.Size is not null;
                     }
             }
+        if (parts is not null) Beside(text.Length);
         var (all, spans) = text.Take(out var start);
         if (!judged || all.Length == 0) return new(all, spans, null);
         // The spaces at both ends are gone.
         return new(all, spans, TextPart.Moved(parts!, start, all.Length));
+
+        // Text that stands beside the parts looks as the cell does.
+        void Beside(int end)
+        {
+            if (end > parted) Part(parted, default, end);
+        }
+
+        void Part(int from, in Look look, int? end = null)
+        {
+            _context.Held(TextPart.SizeWhileRead);
+            parted = end ?? text.Length;
+            (parts ??= []).Add(new(from, parted - from, look));
+        }
 
         void Copy()
         {
@@ -297,9 +313,8 @@ internal sealed class XlsxReader
                 if (xml.Name != "row") continue;
                 var (index, hidden, height) = xml.Three("r", "hidden", "ht");
                 if (!int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var said)) said = index is { Length: > 9 } && !index.AsSpan().ContainsAnyExceptInRange('0', '9') ? int.MaxValue : 0;
-                row = said is > 0 and <= SheetCells.LastRow ? said : row + 1;
-                var isBeyond = said > SheetCells.LastRow; // then only cells that say themselves where they stand have a place
-                if (row > SheetCells.LastRow) throw ReadStopped.Damaged("A sheet has more rows than a workbook can hold.");
+                var isBeyond = said > SheetCells.LastRow || said == 0 && row == SheetCells.LastRow; // then only cells that say themselves where they stand have a place
+                if (!isBeyond) row = said > 0 ? said : row + 1;
                 if (!isBeyond && (hidden is "1" or "true" || IsZero(height))) _cells.HideRow(row);
                 var column = 0;
                 for (var inner = xml.Enter(); xml.Next(inner);)
@@ -327,7 +342,7 @@ internal sealed class XlsxReader
             var cell = new CellValue { IsShown = type is "b" or "e", IsEmptyText = type is "str" };
             string? text = null;
             double? value = null;
-            var iso = false;
+            bool iso = false, isTime = false;
             for (var at = xml.Enter(); xml.Next(at);)
                 switch (xml.Name)
                 {
@@ -349,7 +364,7 @@ internal sealed class XlsxReader
                                 if (text.Contains("_x", StringComparison.Ordinal)) text = Unescaped(text);
                                 break;
                             case "b": text = written is "1" or "true" ? "TRUE" : "FALSE"; break;
-                            case "d" when NumberFormat.OfIso(written.ToString()) is { } date: (value, iso) = (date, true); break;
+                            case "d" when NumberFormat.OfIso(written.ToString(), book._since1904, out isTime) is { } date: (value, iso) = (date, true); break;
                             default:
                                 if (double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)) value = parsed;
                                 else text = written.ToString();
@@ -357,10 +372,10 @@ internal sealed class XlsxReader
                         }
                         break;
                 }
-            if (value is not null && iso && style.Format.IsPlain && NumberFormat.Moment(value.Value, false) is { } moment)
-                (text, cell.IsShown) = (moment.ToString(moment.TimeOfDay == default ? "yyyy-MM-dd" : value < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
+            if (value is not null && iso && style.Format.IsPlain && NumberFormat.Moment(value.Value, book._since1904) is { } moment)
+                (text, cell.IsShown) = (moment.ToString(isTime ? "HH:mm:ss" : moment.TimeOfDay == default ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), true);
             (cell.Text, cell.Number) = (text, value);
-            _cells.Add(row, column, cell, style, book._since1904 && !iso);
+            _cells.Add(row, column, cell, style, book._since1904);
         }
 
         private string? Formula(XmlPart xml, int row, int column)

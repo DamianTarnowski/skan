@@ -100,9 +100,45 @@ public class CellTests
     public void A_row_or_a_cell_below_the_last_one_does_not_take_the_place_of_another()
     {
         var document = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"A2000000\"><v>2</v></c></row><row r=\"2000000\" hidden=\"1\"><c><v>3</v></c><c r=\"C2\"><v>5</v></c></row><row><c><v>4</v></c></row></sheetData>"]));
-        Assert.Equal([("A1", "1"), ("C2", "5"), ("A3", "4")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
+        Assert.Equal([("A1", "1"), ("A2", "4"), ("C2", "5")], document.Blocks.OfType<Table>().Single().Cells.Select(c => (c.Address!, c.Text)));
         Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
         Assert.Empty(document.Hidden);
+    }
+
+    [Theory]
+    [InlineData("<row r=\"1048577\"><c r=\"A1048577\"><v>3</v></c></row>")]
+    [InlineData("<row><c><v>3</v></c></row><row><c><v>4</v></c></row>")]
+    public void One_row_too_many_does_not_cost_the_others(string more)
+    {
+        var document = Read(Xlsx([$"<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row><row r=\"1048576\"><c r=\"A1048576\"><v>2</v></c></row>{more}</sheetData>"]));
+        Assert.Equal(["A1", "A1048576"], document.Blocks.OfType<Table>().SelectMany(t => t.Cells).Select(c => c.Address));
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+    }
+
+    [Fact]
+    public void Text_beside_the_parts_of_a_text_is_kept()
+    {
+        var cell = Read(Xlsx(["<sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row></sheetData>"],
+            ("xl/sharedStrings.xml", Strings($"<t xml:space=\"preserve\">Do not pay </t><r>{White}<t>x</t></r><r><t xml:space=\"preserve\"> 500</t></r>", $"<r>{White}<t>y</t></r><t> now</t>"))));
+        Assert.Equal(["Do not pay  500", "now"], Texts(cell));
+        Assert.Equal(["x", "y"], cell.Hidden.Select(h => h.Text));
+        var comment = Read(Xlsx([Cells(("A1", 1.0))], ("xl/worksheets/_rels/sheet1.xml.rels", Relations("c comments ../comments1.xml")),
+            ("xl/comments1.xml", "<comments><commentList><comment ref=\"A1\"><text><t xml:space=\"preserve\">Do not pay </t><r><rPr><sz val=\"1\"/></rPr><t>x</t></r><r><t xml:space=\"preserve\"> 500</t></r></text></comment></commentList></comments>")));
+        Assert.Equal("A1: Do not pay  500", comment.Blocks.OfType<Paragraph>().Single().Text);
+        Assert.Equal("x", Assert.Single(comment.Hidden).Text);
+    }
+
+    [Fact]
+    public void A_date_written_out_has_the_number_of_the_calendar_of_the_workbook()
+    {
+        string[] written = ["2025-03-15", "12:30:00", "00:00:00", "1904-01-01T12:30:00", "1899-12-30T12:30:00", "1903-05-01"];
+        var cells = Read(Zip(("_rels/.rels", Relations("r1 officeDocument xl/workbook.xml")),
+            ("xl/workbook.xml", Workbook("<sheet name=\"x\" sheetId=\"1\" r:id=\"s1\"/>").Replace("<sheets>", "<workbookPr date1904=\"1\"/><sheets>")),
+            ("xl/_rels/workbook.xml.rels", Relations("s1 worksheet worksheets/sheet1.xml", "st styles styles.xml")), Styles,
+            ("xl/worksheets/sheet1.xml", Sheet("<sheetData><row r=\"1\"><c t=\"d\" s=\"1\"><v>2025-03-15</v></c><c s=\"1\"><v>44269</v></c>" + string.Concat(written.Select(w => $"<c t=\"d\"><v>{w}</v></c>")) + "</row></sheetData>"))))
+            .Blocks.OfType<Table>().Single().Cells;
+        Assert.Equal(["2025-03-15", "2025-03-15", "2025-03-15", "12:30:00", "00:00:00", "1904-01-01 12:30:00", "12:30:00", "1903-05-01"], cells.Select(c => c.Text));
+        Assert.Equal([44269, 44269, 44269], cells.Take(3).Select(c => c.Number));
     }
 
     [Fact]

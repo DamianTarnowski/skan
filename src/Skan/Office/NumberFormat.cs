@@ -9,7 +9,7 @@ namespace Skan.Office;
 /// </summary>
 internal sealed class NumberFormat
 {
-    private const int MostSections = 4, LongestCode = 1_024, MostDecimals = 30;
+    private const int MostSections = 4, LongestCode = 1_024, MostDecimals = 30, DaysTo1904 = 1_462;
 
     private enum Kind { Literal, Digit, Point, Comma, Percent, Exponent, Slash, Text, General, Year, Month, Day, Hour, Minute, Second, Fraction, HalfDay, Hours, Minutes, Seconds }
 
@@ -462,14 +462,20 @@ internal sealed class NumberFormat
     }
 
     /// <summary>A date written out in the file (ISO 8601) as the number Excel would keep.</summary>
-    public static double? OfIso(string text)
+    public static double? OfIso(string text) => OfIso(text, false, out _);
+
+    /// <summary>The same in a workbook that may count its days from 1904, and whether it is a time of no day.</summary>
+    public static double? OfIso(string text, bool since1904, out bool isTime)
     {
+        isTime = false;
         // What has no year would get that of today, and be another day tomorrow.
         var isDate = text.Length >= 7 && text[4] == '-' && !text.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9');
         if (!isDate && !(text.Length >= 5 && text[2] == ':') || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal | DateTimeStyles.NoCurrentDateDefault, out var date)) return null;
-        if (date.Year == 1) return date.TimeOfDay.TotalDays;
         var days = (date - new DateTime(1899, 12, 30)).TotalDays;
         // Other programs count from this day, and write a time without a day as one of it.
+        isTime = date.Year == 1 || days is > 0 and < 1;
+        if (isTime) return date.TimeOfDay.TotalDays;
+        if (since1904) return days < DaysTo1904 ? null : days - DaysTo1904;
         return days <= 0 ? null : days is >= 1 and < 61 ? days - 1 : days;
     }
 }

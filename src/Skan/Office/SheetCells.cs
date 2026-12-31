@@ -7,6 +7,9 @@ namespace Skan.Office;
 /// <summary>A part of a text with letters of its own.</summary>
 internal readonly record struct TextPart(int Start, int Length, Look Look)
 {
+    /// <summary>What one takes in memory, and what it takes while the list it is put in grows and its style is kept beside it.</summary>
+    public const long Size = 80, SizeWhileRead = 200;
+
     /// <summary>The parts as they lie in a text that lost so many signs at its start, and what goes beyond its length at its end.</summary>
     public static List<TextPart> Moved(List<TextPart> parts, int start, int length)
     {
@@ -128,7 +131,10 @@ internal sealed class SheetCells(ReadContext context, int number)
     /// <summary>The parts of a text where a format has put it, with what the format writes around it.</summary>
     private static List<TextPart> Around(List<TextPart> parts, string text, string shown, ReadContext context)
     {
-        var all = new List<TextPart>();
+        // A format may put the text in a thousand places, each with all the parts.
+        var most = (long)shown.AsSpan().Count(text) * (parts.Count + 1) + 1;
+        context.Held(most * TextPart.Size);
+        var all = new List<TextPart>((int)Math.Min(most, Array.MaxLength));
         var end = 0;
         for (int at; text.Length > 0 && (at = shown.IndexOf(text, end, StringComparison.Ordinal)) >= 0; end = at + text.Length)
         {
@@ -218,6 +224,7 @@ internal sealed class SheetCells(ReadContext context, int number)
             else if (Why(part) is { } why) (first, unseen) = (first ?? why, true);
             else seen = true;
         if (!seen || !unseen) return (cell, seen ? null : first);
+        context.Held(parts.Count * TextPart.Size); // the styles of what is left are made anew, and many cells may have the same text
         var text = new TextBuilder();
         foreach (var part in parts)
         {

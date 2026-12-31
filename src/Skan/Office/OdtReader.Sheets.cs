@@ -218,7 +218,10 @@ internal sealed partial class OdtReader
                 if (cell.Number is { } time) shown = Duration.Text(time, false);
                 break;
             case "boolean": shown = said[4] switch { "true" => "TRUE", "false" => "FALSE", _ => null }; break;
-            case "string": shown = said[5]; break;
+            case "string":
+                shown = said[5];
+                cell.IsEmptyText = true; // when there is none
+                break;
         }
         if (cell.IsShown || shown is null) return;
         (cell.Text, cell.IsShown) = (shown.Trim(), true);

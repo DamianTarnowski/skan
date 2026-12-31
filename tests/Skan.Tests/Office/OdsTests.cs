@@ -5,6 +5,19 @@ namespace Skan.Tests.Office;
 
 public class OdsTests
 {
+    [Fact]
+    public void A_formula_with_an_empty_result_is_left_out_with_a_word()
+    {
+        const string formula = "table:formula=\"of:=IF([.A1]=1;&quot;&quot;;[.A1])\"";
+        var document = Read(Ods($"<table:table-row><table:table-cell office:value-type=\"float\" office:value=\"1\"><text:p>1</text:p></table:table-cell><table:table-cell {formula} office:value-type=\"string\" office:string-value=\"\"/>"
+            + $"<table:table-cell {formula} office:value-type=\"string\"><text:p/></table:table-cell><table:table-cell {formula}/></table:table-row>"));
+        // The last one says nothing about its result, so the program did not calculate.
+        Assert.Equal(["1", "=IF(A1=1,\"\",A1)"], One(document).Cells.Select(c => c.Text));
+        Assert.Equal("D1", One(document).Cells[^1].Address);
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut && w.Message.Contains("empty text"));
+        Assert.Contains(document.Warnings, w => w.Message.Contains("did not calculate"));
+    }
+
     private static Table One(Document document) => Assert.IsType<Table>(Assert.Single(document.Blocks));
 
     private static string Row(string cells, string attributes = "") => $"<table:table-row {attributes}>{cells}</table:table-row>";

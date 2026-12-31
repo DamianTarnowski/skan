@@ -71,6 +71,25 @@ public class HostileOfficeTests(ITestOutputHelper log)
         Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(Read(Far(30_000))).Reason);
     }
 
+    /// <summary>The parts of one text, made anew for every place where a format or a cell puts it: a few thousand bytes that took gigabytes.</summary>
+    [Theory]
+    [InlineData("format", 2_000, 1_000, 20_000_000)]
+    [InlineData("format", 18_000, 1_000, null)]
+    [InlineData("cells", 18_000, 1_000, null)]
+    [InlineData("text", 3_600_000, 1, null)]
+    public void Parts_of_a_text_are_counted_wherever_they_come(string trap, int runs, int times, int? most)
+    {
+        const string tiny = "<rPr><sz val=\"1\"/></rPr>";
+        var words = string.Concat(Enumerable.Range(0, runs / 3).Select(i => $"<r>{tiny}<t>a</t></r><r><rPr><b/></rPr><t>b</t></r><r><rPr><i/></rPr><t>c</t></r>"));
+        var format = ("xl/styles.xml", $"<styleSheet><numFmts><numFmt numFmtId=\"171\" formatCode=\"{new string('@', times)}\"/></numFmts><cellXfs><xf/><xf numFmtId=\"171\"/></cellXfs></styleSheet>");
+        var file = trap == "cells" ? Xlsx([$"<sheetData><row>{Many(times, "<c t=\"s\"><v>0</v></c>")}</row></sheetData>"], ("xl/sharedStrings.xml", Strings(words)))
+            : Xlsx([$"<sheetData><row><c t=\"inlineStr\"{(trap == "format" ? " s=\"1\"" : "")}><is>{words}</is></c></row></sheetData>"], format);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = Read(file, most is { } bytes ? new() { MaxUnpackedBytes = bytes } : null);
+        Assert.Equal(ReadRejection.TooLarge, Assert.IsType<ReadResult.Rejected>(result).Reason);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 900_000_000);
+    }
+
     /// <summary>Each of these is a megabyte or less, and used to take gigabytes in the reader of XML or in the lists made of it.</summary>
     [Theory]
     [InlineData("attributes")]
