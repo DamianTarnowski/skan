@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Reads PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail for the pipelines of Microsoft.Extensions.DataIngestion, with pages, headings, tables cell by cell and places on the page. An adapter for the Skan library.</Description>
+    <PackageTags>$(PackageTags);dataingestion;microsoft-extensions-ai</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- It cannot be a stable package while the one it adapts to is not. -->
+    <NoWarn>$(NoWarn);NU5104</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <PackageReference Include="Microsoft.Extensions.DataIngestion.Abstractions" />
+    <ProjectReference Include="../Skan/Skan.csproj" />
+  </ItemGroup>
+</Project>

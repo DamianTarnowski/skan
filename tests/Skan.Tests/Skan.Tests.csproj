@@ -8,6 +8,7 @@
     <PackageReference Include="xunit.v3" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Skan/Skan.csproj" />
+    <ProjectReference Include="../../src/Skan.DataIngestion/Skan.DataIngestion.csproj" />
     <ProjectReference Include="../../src/Skan.Tool/Skan.Tool.csproj" />
   </ItemGroup>
 </Project>

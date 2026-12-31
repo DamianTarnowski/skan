@@ -1,0 +1,17 @@
+# Skan.DataIngestion
+
+Lets a pipeline of [Microsoft.Extensions.DataIngestion](https://learn.microsoft.com/dotnet/ai/conceptual/data-ingestion) read PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail with Skan, in the process and without any service.
+
+```csharp
+using Skan.DataIngestion;
+
+IngestionDocumentReader reader = new SkanDocumentReader();
+IngestionDocument document = await reader.ReadAsync(new FileInfo("report.pdf"));
+```
+
+- A section for every page, with its number; one section in formats without pages.
+- Headings with their levels, tables cell by cell, pictures with their descriptions.
+- What is printed at the top and bottom of every page comes as `IngestionDocumentFooter`.
+- Metadata of sections: `title`, `author`, `language`, `created`, `modified`, and for a mail `from`, `to`, `subject`, `date`. Metadata of elements: `bounds` (left, top, right, bottom in points) and `role` when it is not the body.
+- Text that people would not see is left out. `OnRead` hands over the whole Skan document with it, and with the warnings and attachments.
+- A file that cannot be read throws `DocumentRejectedException` with the reason, as pipelines expect.
