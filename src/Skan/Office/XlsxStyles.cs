@@ -1,0 +1,89 @@
+using Skan.Reading;
+
+namespace Skan.Office;
+
+/// <summary>How the cells of a workbook show what is in them.</summary>
+internal sealed class XlsxStyles
+{
+    /// <summary>A style of cells: its number format, its letters, and the colour of the cell.</summary>
+    public sealed record Style(NumberFormat Format, Look Look);
+
+    private static readonly Style Plain = new(NumberFormat.Plain, default);
+
+    private readonly List<Style> _styles = [];
+
+    public Style this[int index] => index >= 0 && index < _styles.Count ? _styles[index] : Plain;
+
+    public static XlsxStyles Read(XmlPart? xml, ReadContext context)
+    {
+        var styles = new XlsxStyles();
+        if (xml is null || !xml.Root()) return styles;
+        var codes = new Dictionary<int, string>();
+        var fonts = new List<Look>();
+        var fills = new List<int?>();
+        var formats = new Dictionary<string, NumberFormat>(StringComparer.Ordinal);
+        for (var at = xml.Enter(); xml.Next(at);)
+            switch (xml.Name)
+            {
+                case "numFmts":
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Int("numFmtId") is { } id && xml["formatCode"] is { } code) codes[id] = code;
+                    break;
+                case "fonts":
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "font") fonts.Add(Font(xml));
+                    break;
+                case "fills":
+                    for (var inner = xml.Enter(); xml.Next(inner);) if (xml.Name == "fill") fills.Add(Fill(xml));
+                    break;
+                case "cellXfs":
+                    for (var inner = xml.Enter(); xml.Next(inner);)
+                    {
+                        if (xml.Name != "xf") continue;
+                        context.Work(8);
+                        var number = xml.Int("numFmtId") ?? 0;
+                        var format = codes.GetValueOrDefault(number) ?? NumberFormat.OfNumber(number);
+                        if (!formats.TryGetValue(format, out var known)) formats[format] = known = new(format);
+                        var look = At(fonts, xml.Int("fontId"));
+                        styles._styles.Add(new(known, look with { Behind = At(fills, xml.Int("fillId")) }));
+                    }
+                    break;
+            }
+        return styles;
+    }
+
+    private static T? At<T>(List<T> list, int? index) => index is { } i and >= 0 && i < list.Count ? list[i] : default;
+
+    /// <summary>Letters of a cell, or of a part of its text.</summary>
+    public static Look Font(XmlPart xml)
+    {
+        var look = default(Look);
+        for (var at = xml.Enter(); xml.Next(at);)
+            switch (xml.Name)
+            {
+                case "b": look.Bold = xml.On; break;
+                case "i": look.Italic = xml.On; break;
+                case "strike": look.Strike = xml.On; break;
+                case "vertAlign": look.Raised = xml.Val switch { "superscript" => TextStyle.Superscript, "subscript" => TextStyle.Subscript, _ => null }; break;
+                case "sz": look.Size = double.TryParse(xml.Val, System.Globalization.CultureInfo.InvariantCulture, out var size) ? size : null; break;
+                case "color": look.Colour = Colour(xml); break;
+            }
+        return look;
+    }
+
+    private static int? Fill(XmlPart xml)
+    {
+        int? colour = null;
+        for (var at = xml.Enter(); xml.Next(at);)
+        {
+            if (xml.Name != "patternFill") { colour = Look.Unknown; continue; }
+            var pattern = xml["patternType"];
+            if (pattern is null or "none") continue;
+            colour = Look.Unknown;
+            for (var inner = xml.Enter(); xml.Next(inner);) if (pattern == "solid" && xml.Name == "fgColor") colour = Colour(xml);
+        }
+        return colour;
+    }
+
+    // The first two colours of the theme are white paper and black ink in every workbook but a few, and so are these places of the palette.
+    private static int Colour(XmlPart xml) => xml["tint"] is not (null or "0") ? Look.Unknown
+        : Look.Rgb(xml["rgb"]) ?? (xml["theme"], xml["indexed"]) switch { ("0", _) or (_, "1" or "9") => 0xFFFFFF, ("1", _) or (_, "0" or "8") => 0x000000, _ => Look.Unknown };
+}

@@ -15,8 +15,8 @@ public sealed record MarkdownOptions
     /// <summary>Whether to write bold, italic and crossed out text and links as such. Raised and lowered text is always marked, because without it 109² reads 1092.</summary>
     public bool Styles { get; init; } = true;
 
-    /// <summary>How to write tables.</summary>
-    public TableStyle Tables { get; init; }
+    /// <summary>How to write tables. Merged cells keep their meaning only in HTML, so tables that have them are written that way by default.</summary>
+    public TableStyle Tables { get; init; } = TableStyle.HtmlWhenMerged;
 }
 
 /// <summary>How tables are written in Markdown.</summary>

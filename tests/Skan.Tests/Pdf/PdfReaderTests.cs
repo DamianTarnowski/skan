@@ -122,6 +122,50 @@ public class PdfReaderTests
         Assert.Equal(2, table.Cells.First(c => c.Text == "Part 60").Page);
     }
 
+    [Fact]
+    public void Headings_close_together_go_to_their_own_columns_and_one_over_several_is_merged()
+    {
+        // "2000-2004 2005-2009" with hardly a space between them, under one heading in the middle.
+        var page = new StringBuilder("0.5 w\n");
+        foreach (var y in (int[])[700, 660, 580]) page.Append(System.Globalization.CultureInfo.InvariantCulture, $"72 {y} m 400 {y} l S\n");
+        page.Append(At(190, 686, "Growth in each of the years"));
+        string[][] rows = [["Country", "2000-2004", "2005-2009", "2010-2014"], ["Norway", "7.5%", "0.7%", "50.6%"], ["Iceland", "9.4%", "29.5%", "4.7%"], ["Estonia", "4.0%", "15.7%", "38.0%"]];
+        for (var r = 0; r < rows.Length; r++)
+            for (var c = 0; c < 4; c++) page.Append(At(c == 0 ? 76 : 190 + (c - 1) * 53 + (r == 0 ? 0 : 12), 668 - r * 20 - (r > 0 ? 4 : 0), rows[r][c]));
+        var table = Assert.Single(Strict.Read(OnePage(page.ToString())).Blocks.OfType<Table>());
+        Assert.Equal(4, table.ColumnCount);
+        Assert.Equal(["2000-2004", "2005-2009", "2010-2014"], table.Cells.Where(c => c.Text.StartsWith("20", StringComparison.Ordinal)).Select(c => c.Text));
+        Assert.Equal(3, Assert.Single(table.Cells, c => c.Text.StartsWith("Growth", StringComparison.Ordinal)).ColumnSpan);
+    }
+
+    [Fact]
+    public void A_chart_with_lines_across_it_is_no_table_and_its_note_stays_in_one_piece()
+    {
+        var page = new StringBuilder("0.5 w\n");
+        for (var i = 0; i < 7; i++) page.Append(System.Globalization.CultureInfo.InvariantCulture, $"110 {700 - i * 20} m 380 {700 - i * 20} l S\n").Append(At(76, 697 - i * 20, $"{(6 - i) * 500}"));
+        for (var i = 0; i < 6; i++) page.Append(At(120 + i * 45, 640 + i * 9, $"{1000 + i * 137}")).Append(At(120 + i * 45, 566, $"{2016 + i}"));
+        page.Append(At(76, 540, "Source: Department of Statistics (2022). The figure for 2021 is an estimate made in spring."));
+        var document = Strict.Read(OnePage(page.ToString()));
+        Assert.Empty(document.Blocks.OfType<Table>());
+        Assert.Contains("Source: Department of Statistics (2022). The figure for 2021 is an estimate made in spring.", document.ToText());
+    }
+
+    [Fact]
+    public void A_paragraph_that_only_begins_in_bold_is_no_heading()
+    {
+        var start = "Business characteristics.";
+        var document = Strict.Read(OnePage(At(72, 750, "Results", 10, "F2") + Lines(72, 726, 12, Prose) + At(72, 640, start, 10, "F2") + At(72 + PdfBuilder.Width(start + " ", 10), 640, "Their size was told by the staff.") + Lines(72, 616, 12, Prose)));
+        Assert.Equal(["Results"], document.Blocks.OfType<Heading>().Select(h => h.Text));
+        Assert.Contains("Business characteristics. Their size", document.ToText());
+    }
+
+    [Fact]
+    public void A_title_of_two_lines_is_one_heading()
+    {
+        var document = Strict.Read(OnePage(At(72, 760, "Upstairs there are three packs of tools", 20, "F2") + At(72, 734, "that work with what you have", 20, "F2") + Lines(72, 690, 12, Prose)));
+        Assert.Equal("Upstairs there are three packs of tools that work with what you have", Assert.Single(document.Blocks.OfType<Heading>()).Text);
+    }
+
     // ---- the frame of the pages, notes, tags ----
 
     [Fact]

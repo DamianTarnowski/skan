@@ -51,6 +51,9 @@ internal sealed class TablePlan(Table table, int headerCells, int headerRows, in
     public Table Table => table;
     public int Columns => columns;
 
+    /// <summary>Whether it has cells that take more than one place.</summary>
+    public bool IsMerged { get; } = table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1);
+
     /// <summary>Whether the header, with the name of the table, is short enough to be repeated in each chunk.</summary>
     public bool Repeats { get; set; } = true;
 

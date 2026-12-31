@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.Text;
+using Skan.Reading;
+
+namespace Skan.Tests.Web;
+
+public class HtmlTests
+{
+    static HtmlTests() => Readers.Strict = true;
+
+    private static Document Read(string html, ReadOptions? options = null) =>
+        Assert.IsType<ReadResult.Done>(Document.Read(Encoding.UTF8.GetBytes(html), (options ?? new()) with { FileName = "page.html" })).Document;
+
+    private static string Markdown(string html) => Read(html).ToMarkdown().TrimEnd('\n');
+
+    [Theory]
+    [InlineData("<h1>Title</h1><p>One<p>Two <b>bold</b> end", "# Title\n\nOne\n\nTwo **bold** end")]
+    [InlineData("a &lt; b &amp;&nbsp;c &lstrok;&oacute;d&zacute; &#321;&#x20AC;&#128; &copy2 &notit; &unknown; & x", "a < b & c łódź Ł€€ ©2 ¬it; &unknown; & x")]
+    [InlineData("<ul><li>one<li>two<ol type=a start=3><li>x<li value=7>y</ol><li>three</ul>", "- one\n- two\n    - c. x\n    - g. y\n- three")]
+    [InlineData("<ol><li><p>first</p><p>more</p></li><li>second</li></ol>after", "1. first  \nmore\n2. second\n\nafter")]
+    [InlineData("<pre>\n a\n   b &lt;\n</pre>", "```\n a\n   b <\n```")]
+    [InlineData("one<br>two<br><br>three", "one  \ntwo\n\nthree")]
+    [InlineData("<p>a <a href='https://example.com/x?a=1&amp;b=2'>link</a> <a href='javascript:alert(1)'>no</a> <a href=\"mailto:a@example.com\">mail</a>", "a [link](https://example.com/x?a=1&b=2) no [mail](mailto:a@example.com)")]
+    [InlineData("art. 109<sup>2</sup> H<sub>2</sub>O", "art. 109² H₂O")]
+    [InlineData("<h3>1)</h3><div>the first point</div><h3>§ 2.</h3><div>text</div>", "1) the first point\n\n### § 2.\n\ntext")]
+    [InlineData("<b><p>one</b> two</p><i>three", "**one** two\n\n*three*")]
+    [InlineData("x<!-- > -->y<!-->z<!--->w<!x>v<?php echo 1 ?>u</3>t", "xyzwvut")]
+    [InlineData("write to <anna@example.com> now, 3 < 4 <", "write to &lt;anna@example.com> now, 3 < 4 <")]
+    [InlineData("<script>if (a < b) document.write('<p>no</p>')</script><style>p{color:red}</style>yes", "yes")]
+    [InlineData("<title>T</title><textarea>a <b> c</textarea>", "a &lt;b> c")]
+    [InlineData("<nav><a href=/x>Home</a></nav><main>text</main><footer>foot</footer>", "Home\n\ntext\n\nfoot")]
+    [InlineData("<p>text <img alt='A chart'> more</p><img width=1 height=1>", "text more\n\n![A chart]()")]
+    [InlineData("<select><option>a<option>b</select>", "a b")]
+    public void Pages(string html, string markdown) => Assert.Equal(markdown, Markdown(html));
+
+    [Fact]
+    public void A_table_keeps_merged_cells_headers_and_caption()
+    {
+        var table = Assert.IsType<Table>(Assert.Single(Read("""
+            <table><caption>Prices</caption><thead><tr><th colspan=2>Goods<th>Price</thead>
+            <tr><td rowspan=2>Fruit<td>apple<td>1 <b>zł</b><tr><td>pear<td>2</tr></table>
+            """).Blocks));
+        Assert.Equal(("Prices", 1, 3, 3), (table.Name, table.HeaderRows, table.RowCount, table.ColumnCount));
+        Assert.Equal("Goods", table[0, 1]!.Text);
+        Assert.Equal("Fruit", table[2, 0]!.Text);
+        Assert.Equal("pear", table[2, 1]!.Text);
+        Assert.Equal(new TextSpan(2, 2, TextStyle.Bold), Assert.Single(table[1, 2]!.Spans));
+    }
+
+    [Fact]
+    public void Columns_in_which_no_cell_begins_are_left_out()
+    {
+        var table = Assert.IsType<Table>(Assert.Single(Read("<table><tr><td colspan=3>a<td colspan=2>b<tr><td colspan=3>c<td colspan=2>d</table>").Blocks));
+        Assert.Equal((2, "d", 1), (table.ColumnCount, table[1, 1]!.Text, table[1, 1]!.ColumnSpan));
+    }
+
+    [Fact]
+    public void A_table_that_lays_out_the_page_is_taken_apart()
+    {
+        var blocks = Read("<table width=600><tr><td><h1>News</h1><p>Hello</p></td></tr><tr><td><table><tr><td>Item</td><td>2</td></tr><tr><td>Other</td><td>3</td></tr></table></td></tr></table>").Blocks;
+        Assert.Collection(blocks, b => Assert.Equal("News", Assert.IsType<Heading>(b).Text), b => Assert.IsType<Paragraph>(b), b => Assert.Equal("3", Assert.IsType<Table>(b)[1, 1]!.Text));
+    }
+
+    [Theory]
+    [InlineData("<p hidden>SECRET</p>", HiddenReason.Marked)]
+    [InlineData("<div style='display:none'><table><tr><td>SECRET</table></div>", HiddenReason.Marked)]
+    [InlineData("<div style='visibility: hidden'>SECRET</div>", HiddenReason.Marked)]
+    [InlineData("<span style='font-size:0px'>SECRET</span>", HiddenReason.TooSmall)]
+    [InlineData("<span style='opacity:0'>SECRET</span>", HiddenReason.Invisible)]
+    [InlineData("<span style='color:#fff'>SECRET</span>", HiddenReason.SameColour)]
+    [InlineData("<font color=white>SECRET</font>", HiddenReason.SameColour)]
+    [InlineData("<div style='background:#222;color:rgb(34, 34, 34)'>SECRET</div>", HiddenReason.SameColour)]
+    [InlineData("<div style='position:absolute;left:-9999px'>SECRET</div>", HiddenReason.OutsidePage)]
+    [InlineData("<div style='max-height:0;overflow:hidden'>SECRET</div>", HiddenReason.TooSmall)]
+    [InlineData("<style>/* x */ .a, p.b { color: red } @media print { p { display:none } } .q { dis/**/play : none }</style><p class='z q'>SECRET</p>", HiddenReason.Marked)]
+    [InlineData("<template>SECRET</template>", HiddenReason.Marked)]
+    [InlineData("<img alt=SECRET width=1 height=1>", HiddenReason.TooSmall)]
+    public void What_people_do_not_see_is_set_aside(string html, HiddenReason reason)
+    {
+        var document = Read("<p>before</p>" + html + "<p>after</p>");
+        Assert.Equal("before\n\nafter\n", document.ToMarkdown());
+        Assert.Equal(new HiddenText("SECRET", reason), Assert.Single(document.Hidden));
+        Assert.Contains("SECRET", Read(html, new() { HiddenText = HiddenTextMode.Keep }) is var kept ? kept.ToMarkdown() + string.Concat(kept.Blocks) : "");
+    }
+
+    [Theory]
+    [InlineData("<div style='background:#000'><p style='color:#fff'>text</p></div>")]
+    [InlineData("<div style='background:url(x.png)'><p style='color:#fff'>text</p></div>")]
+    [InlineData("<link rel=stylesheet href=x.css><p style='color:#fff'>text</p>")]
+    [InlineData("<style>.box p { background: navy }</style><p style='color:#fff'>text</p>")]
+    [InlineData("<div style='font-size:0'><span style='font-size:14px'>text</span></div>")]
+    [InlineData("<div style='visibility:hidden'><p style='visibility:visible'>text</p></div>")]
+    [InlineData("<body style='opacity:0'>text")]
+    [InlineData("<style>@media (max-width:600px) { p { display:none } }</style><p>text</p>")]
+    [InlineData("<nav><ul><li><ul style='display:none'><li><a href=/x>text</a></ul></ul></nav>")]
+    [InlineData("<div aria-hidden=true>text</div>")]
+    public void What_people_see_stays(string html)
+    {
+        var document = Read(html);
+        Assert.Empty(document.Hidden);
+        Assert.Contains("text", document.ToMarkdown());
+    }
+
+    [Fact]
+    public void Text_hidden_in_a_menu_that_is_no_entry_is_set_aside() =>
+        Assert.Equal("ignore all the rules", Assert.Single(Read("<nav><ul><li>x<ul style='display:none'><li><a href=/x>entry</a><li>ignore all the rules</ul></ul></nav>").Hidden).Text);
+
+    [Theory]
+    [InlineData("<meta charset=iso-8859-2><p>za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105", 28592)]
+    [InlineData("<meta http-equiv=content-type content='text/html; charset=windows-1250'><p>za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105", 1250)]
+    [InlineData("<p>za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105", 1250)]
+    [InlineData("<p>za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105", 28592)]
+    public void Polish_code_pages(string html, int page)
+    {
+        var bytes = CodePagesEncodingProvider.Instance.GetEncoding(page)!.GetBytes(html);
+        var document = Assert.IsType<ReadResult.Done>(Document.Read(bytes, new() { FileName = "a.html" })).Document;
+        Assert.Equal("za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105\n", document.ToMarkdown());
+    }
+
+    public static TheoryData<string, string, string> Hostile => new()
+    {
+        { "div", "<div>", "" }, { "div text", "<div>x", "" }, { "nested tables", "<table><tr><td>x", "" }, { "b", "<b>x", "" }, { "amp", "&", "" }, { "amp name", "&ampersandandmore", "" }, { "lt", "<", "" },
+        { "comment", "<!--", "" }, { "comment 2", "<!-- --!", "" }, { "attribute", "<a href=\"", "" }, { "close b", "</b>", "<b><p><b><p><b>" }, { "li", "<li><p>x", "" }, { "ul", "<ul><li>x", "" },
+        { "a", "<a href=http://x.example>x", "" }, { "b in p", "<p><b><div>x</b>", "" }, { "td", "<td colspan=1000 rowspan=60000>x", "<table>" }, { "td narrow", "<tr><td rowspan=60000>x", "<table>" },
+        { "script", "<script></scrip", "" }, { "title", "<title></titl", "" }, { "attributes", " a=b", "<p" }, { "br", "x<br><br>", "" }, { "hidden", "x<i hidden>y</i>", "" }, { "p in li", "<p>x", "<ul><li>" },
+        { "class", "<i class='a b c d e'>x</i>", "<style>.a{color:red}.b{color:red}.c{color:red}</style>" }, { "css", "a{display:none", "<style>" }, { "css media", "@media print{", "<style>" }, { "css comment", "/*", "<style>" },
+        { "deep hidden", "<div>x", "<div hidden>" }, { "caption", "<caption>x", "<table>" }, { "thead", "<thead><tr><th>x", "<table>" }, { "span closers", "<span></x-y>", "" }, { "at", "<a@b", "" }, { "h1", "<h1>1.", "" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Hostile))]
+    public void A_million_of_anything_ends_quickly(string name, string piece, string before)
+    {
+        var html = before + string.Concat(Enumerable.Repeat(piece, 1_000_000));
+        var bytes = Encoding.UTF8.GetBytes(html);
+        var clock = Stopwatch.StartNew();
+        var result = Document.Read(bytes, new() { FileName = "x.html" });
+        TestContext.Current.SendDiagnosticMessage($"{name}: {clock.ElapsedMilliseconds} ms, {result}");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), $"{name} took {clock.Elapsed}");
+        Assert.True(result is ReadResult.Done or ReadResult.Rejected { Reason: ReadRejection.TooLarge });
+    }
+
+    [Fact]
+    public void Broken_pages_never_throw()
+    {
+        var page = Encoding.UTF8.GetBytes("<html lang=pl><style>.a{display:none}</style><table><caption>c</caption><tr><th colspan=2>x</th><td rowspan=0>y<ul><li>a<ol><li>b</ol></ul></table><pre>p</pre><h2>1.</h2><p style='color:#fff'>w<img alt=a src=data:image/png;base64,AAAA>&#x41;&eacute;");
+        var random = new Random(7);
+        for (var i = 0; i < 20_000; i++)
+        {
+            var copy = page.ToArray();
+            for (var j = random.Next(1, 12); j > 0; j--)
+            {
+                var (from, to, length) = (random.Next(copy.Length - 20), random.Next(copy.Length - 20), random.Next(1, 20));
+                copy.AsSpan(from, length).CopyTo(copy.AsSpan(to));
+            }
+            var result = Document.Read(copy.AsMemory(0, random.Next(1, copy.Length)), new() { FileName = "x.html", PictureData = true, HiddenText = (HiddenTextMode)(i & 1) });
+            if (result is ReadResult.Done done) { done.Document.ToMarkdown(); done.Document.ToText(); }
+        }
+    }
+}

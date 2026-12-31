@@ -61,7 +61,7 @@ internal static class MarkdownWriter
                 Inline.Markdown(to, text.Text, text.Spans, options.Styles);
                 break;
             case Table table:
-                if (options.Tables == TableStyle.Html || options.Tables == TableStyle.HtmlWhenMerged && table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1)) Html(to, table);
+                if (options.Tables == TableStyle.Html || options.Tables == TableStyle.HtmlWhenMerged && table.Cells.Any(c => c.RowSpan > 1 || c.ColumnSpan > 1)) Html(to, table, options.Styles);
                 else Pipes(to, table, options);
                 break;
             case Picture { Description: { Length: > 0 } description }:
@@ -129,7 +129,7 @@ internal static class MarkdownWriter
         return cell;
     }
 
-    public static void Html(StringBuilder to, Table table)
+    public static void Html(StringBuilder to, Table table, bool styles = true)
     {
         to.Append("<table>");
         if (table.Name is { Length: > 0 } name) to.Append("<caption>").Append(WebUtility.HtmlEncode(name)).Append("</caption>");
@@ -146,9 +146,9 @@ internal static class MarkdownWriter
             to.Append('<').Append(tag);
             if (cell.RowSpan > 1) to.Append(CultureInfo.InvariantCulture, $" rowspan=\"{cell.RowSpan}\"");
             if (cell.ColumnSpan > 1) to.Append(CultureInfo.InvariantCulture, $" colspan=\"{cell.ColumnSpan}\"");
-            var text = new StringBuilder();
-            Inline.Plain(text, cell.Text, cell.Spans);
-            to.Append('>').Append(WebUtility.HtmlEncode(text.ToString()).Replace("\n", "<br>")).Append("</").Append(tag).Append('>');
+            to.Append('>');
+            Inline.Html(to, cell.Text, cell.Spans, styles);
+            to.Append("</").Append(tag).Append('>');
         }
         if (row >= 0) to.Append("</tr>");
         to.Append("\n</table>");

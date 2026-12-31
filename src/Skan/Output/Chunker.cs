@@ -214,7 +214,7 @@ internal sealed class Chunker(Document document, ChunkOptions options)
     private string RowsWritten(ChunkPiece piece)
     {
         var table = piece.Table!.Table;
-        if (options.Markdown.Tables != TableStyle.Pipes) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false } });
+        if (options.Markdown.Tables == TableStyle.Html || options.Markdown.Tables == TableStyle.HtmlWhenMerged && piece.Table.IsMerged) return Written(piece with { Table = new(table, 0, 0, piece.Table.Columns) { Repeats = false } });
         var to = new StringBuilder();
         for (var at = piece.From; at < piece.To; to.Append('\n')) at = MarkdownWriter.Row(to, table, at, table.Cells[at].Row, options.Markdown);
         return to.ToString();

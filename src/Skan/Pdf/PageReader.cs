@@ -102,11 +102,15 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             // A field that was filled in by a program that left drawing it to the viewer.
             context.Characters(value.Length);
             var size = Math.Clamp(place.Height * 0.7, 4, 11);
-            _page.Glyphs.Add(new()
+            var width = Math.Min(size / 2, (place.Width - 2) / Math.Max(1, value.Length));
+            foreach (var word in value.AsSpan().SplitAny(' ', '\t', '\r', '\n', '\u00A0'))
             {
-                Text = value.ReplaceLineEndings(" "), X0 = place.Left + 2, X1 = Math.Min(place.Right, place.Left + 2 + value.Length * size / 2), Y0 = place.Bottom - size * 0.3, Y1 = place.Bottom - size * 0.3,
-                Size = size, Mark = -1,
-            });
+                var (from, length) = word.GetOffsetAndLength(value.Length);
+                if (length == 0) continue;
+                var x = place.Left + 2 + from * width;
+                context.Work();
+                _page.Glyphs.Add(new() { Text = value.Substring(from, length), X0 = x, X1 = x + length * width, Y0 = place.Bottom - size * 0.3, Y1 = place.Bottom - size * 0.3, Size = size, Mark = -1 });
+            }
         }
     }
 
