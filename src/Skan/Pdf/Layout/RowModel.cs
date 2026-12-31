@@ -12,7 +12,7 @@ internal static partial class RowModel
     /// <summary>For the tools that teach the model: is told the lines, and for each but the first what was seen.</summary>
     [ThreadStatic] internal static Action<List<Line>, List<double[]>, int[]>? Seen;
 
-    public const int Signs = 50;
+    public const int Signs = 55;
 
     /// <summary>Whether a new row begins.</summary>
     public static bool IsNew(double[] signs) => Network.Answer(Weights, Units, Signs, Added, signs) > 0;
@@ -26,6 +26,9 @@ internal static partial class RowModel
     {
         var output = new List<double[]>(lines.Count);
         if (lines.Count == 0) return output;
+        // A text may be as wide as the lane up to the next column, whatever the longest one takes.
+        var room = new double[columns];
+        for (var c = 0; c < columns; c++) room[c] = Math.Max(right[c], c + 1 < columns ? left[c + 1] - 0.8 * lines[0].Size : 0) - left[c];
         // The white between the lines is measured in each column by itself: where cells stand in the middle of the height of their row, the lines of two columns lie half a step apart.
         double[] letters = new double[columns], texts = new double[columns]; // how long the texts of each column are
         var last = new int[columns]; // the last line with something in the column
@@ -67,8 +70,8 @@ internal static partial class RowModel
             foreach (var c in lines[i - 1].Cells.Keys) last[c] = i - 1;
             if (cuts[i - 1]) start = i - 1;
             var (a, b) = (lines[i - 1], lines[i]);
-            int both = 0, numbers = 0, lower = 0, fits = 0, hyphens = 0, ended = 0, capital = 0, again = 0, alike = 0, same = 0, opens = 0, holes = 0, late = 0, only = 0, known = 0;
-            double full = 0;
+            int both = 0, numbers = 0, lower = 0, fits = 0, hyphens = 0, ended = 0, capital = 0, again = 0, alike = 0, same = 0, opens = 0, holes = 0, late = 0, only = 0, known = 0, loose = 0;
+            double full = 0, least = 9;
             foreach (var (c, cell) in b.Cells)
             {
                 var isNumber = TableFinder.IsNumber(cell.Text);
@@ -86,6 +89,9 @@ internal static partial class RowModel
                 if (isNumber && TableFinder.IsNumber(before.Text)) numbers++;
                 // The first word would have had room at the end of the line above: then that line was not broken because it was full.
                 if (cell.FirstWord + 0.3 * b.Size < right[c] - left[c] - (before.Right - before.Left)) fits++;
+                var spare = (room[c] - (before.Right - before.Left) - cell.FirstWord) / Math.Max(1, b.Size) - 0.3;
+                if (spare > 0) loose++;
+                least = Math.Min(least, spare);
                 full += Math.Min(1, (before.Right - before.Left) / Math.Max(1, right[c] - left[c]));
                 if (before.Text[^1] is '-' or '\u00AD' or ',' or '/' or '\u2013' or '(') hyphens++;
                 if (before.Text[^1] is '.' or ';' or ':' or ')') ended++;
@@ -129,6 +135,10 @@ internal static partial class RowModel
                 alike / shared,
                 same / shared,
                 opens / filled,
+                // Where a text goes on, the line before it was full in one column at least.
+                loose / shared,
+                known > 0 && loose == known ? 1 : 0,
+                known > 0 ? Math.Clamp(least / 5, -1, 1.5) : 0,
             ]);
         }
         // What the whole table is like: lines that break off with room left, or go on in lower case, say something about all the others.
@@ -136,7 +146,7 @@ internal static partial class RowModel
         double[] whole =
         [
             Mean(11), Mean(12), Mean(13), Mean(14), Mean(16), Mean(18), low, Math.Min(1.5, high - low), Math.Min(1.5, high - middle), Math.Min(1, columns / 10.0),
-            (double)firsts / lines.Count, groups > 1 ? Math.Min(1, 3.0 * groups / lines.Count) : 0, Mean(29), Mean(30),
+            (double)firsts / lines.Count, groups > 1 ? Math.Min(1, 3.0 * groups / lines.Count) : 0, Mean(29), Mean(30), Mean(34), Mean(35),
         ];
         for (var i = 0; i < output.Count; i++) output[i] = [.. output[i], .. whole, i > 0 ? output[i - 1][11] : 0, i + 1 < output.Count ? output[i + 1][14] : 0, i + 1 < output.Count ? output[i + 1][7] : 0];
         return output;
