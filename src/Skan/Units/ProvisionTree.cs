@@ -45,7 +45,7 @@ public sealed partial class ProvisionTree
             if (byNumbers && !MayBeByNumbers(leads)) break;
             var builder = new UnitBuilder(this, leads, Tongue, byNumbers);
             var roots = builder.Build();
-            if (byNumbers ? !IsByNumbers(roots, leads) : builder.Mains < 2 || builder.InOrder == 0) continue;
+            if (byNumbers ? !IsByNumbers(roots, leads) : builder.Mains < 2 || builder.InOrder == 0 || AreOnlyNames(roots)) continue;
             _roots = roots;
             _all = [.. InOrder(roots)];
             break;
@@ -69,6 +69,10 @@ public sealed partial class ProvisionTree
         }
         return leads;
     }
+
+    /// <summary>Whether there is nothing in the articles and sections but their names, as in a list of what a book has.</summary>
+    private static bool AreOnlyNames(List<Provision> roots) =>
+        InOrder(roots).Where(u => u is { Kind: ProvisionKind.Article or ProvisionKind.Section or ProvisionKind.Clause, IsQuoted: false, Mark.Word: not null }).Count(u => u.Title is null || u.LastBlock > u.FirstBlock && u.Inside is not [{ Mark.Word: not null }, ..]) < 2;
 
     private static bool MayBeByNumbers(List<Lead> leads) => leads.Count(l => l.Marks is [{ Digits: Digits.Dotted }, ..]) >= 3;
 

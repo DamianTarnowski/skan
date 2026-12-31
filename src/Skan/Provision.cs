@@ -134,6 +134,9 @@ public sealed partial class ProvisionTree
     /// <summary>The outermost ones, in order: articles, chapters, annexes. Empty when the document is not built of provisions.</summary>
     public IReadOnlyList<Provision> Roots => _roots;
 
+    /// <summary>Whether there are none, because the document is of another kind.</summary>
+    public bool IsEmpty => _all.Length == 0;
+
     /// <summary>How many there are.</summary>
     public int Count => _all.Length;
 

@@ -68,6 +68,23 @@ A **part** says where a piece of a text stands when the end of a page or a colum
 A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
 Cells come row by row; empty ones are left out.
 
+## The provisions of an act or a contract
+
+They are not a part of the JSON above, because they are worked out from the blocks. `document.Provisions().ToJson()` writes them as a JSON of their own: `{"provisions": [...]}`, empty when the document is of another kind.
+
+| Property | Type | |
+|---|---|---|
+| `kind` | text | `annex`, `part`, `book`, `title`, `division`, `chapter`, `subchapter`, `article`, `section`, `clause`, `paragraph`, `point`, `letter`, `item`, `indent`. |
+| `number` | text | As people cite it, without dots and brackets: "7", "3a", "1¹", "IV". |
+| `address` | text | What it is cited by: "art. 7 ust. 2 pkt 3 lit. a", "§ 5 ust. 1", "Section 4.2(b)". |
+| `path` | text | The address with what is above it, only when that says more: "rozdział 2, art. 7 ust. 2". |
+| `title` | text | |
+| `quoted` | boolean | A provision of another act that this one quotes, as in an act that changes others. |
+| `firstBlock`, `start` | number | Where it starts: a position in `blocks` and a character of the text of that block (default 0). |
+| `lastBlock`, `end` | number | Where it ends: the last block, and the character after the last one in it; without `end` the whole block belongs to it. |
+| `page`, `lastPage` | number | |
+| `children` | array | What is inside, of this same shape. |
+
 ## Reading it back
 
 `FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), the order and the places of spans, parts and cells, and
