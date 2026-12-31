@@ -578,6 +578,17 @@ public class PdfReaderTests
     }
 
     [Fact]
+    public void Titles_over_one_row_of_numbers_are_a_table_without_lines()
+    {
+        string Row(double y, params string[] cells) => string.Concat(cells.Select((c, i) => At(40 + i * 128, y, c, 9)));
+        var table = Assert.Single(Strict.Read(OnePage(Row(730, "Code", "Net price 2026", "Net price 2024", "Net price 2025") + Row(710, "KLT", "42.50 PLN", "63.00 EUR", "71.20 USD"))).Blocks.OfType<Table>());
+        Assert.Equal((2, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["Code", "Net price 2026", "Net price 2024", "Net price 2025", "KLT", "42.50 PLN", "63.00 EUR", "71.20 USD"], table.Cells.Select(c => c.Text));
+        // Names under names say nothing about titles and values.
+        Assert.Empty(Strict.Read(OnePage(Row(730, "Anna Kowal", "Jan Nowak", "Ewa Lis", "Piotr Zima") + Row(710, "chair", "member", "member", "secretary"))).Blocks.OfType<Table>());
+    }
+
+    [Fact]
     public void Signs_for_machines_are_not_in_the_text()
     {
         // InDesign writes U+0007 where the lines below are to begin.

@@ -198,7 +198,7 @@ internal sealed class PageLayout(ReadContext context)
                 to = k;
                 many++;
             }
-            if (many < 3) continue;
+            if (many < 3 && !(many == 2 && to == from + 1 && IsPair(rows[from], rows[to]))) continue;
             var inside = rows.GetRange(from, to - from + 1).SelectMany(r => r).ToList();
             var words = LineBuilder.Rows([.. inside.SelectMany(l => l.Words)], context);
             if (_tables.Grid(words, [], false) is not { } table)
@@ -216,6 +216,22 @@ internal sealed class PageLayout(ReadContext context)
             return (rest.FindAll(i => i.Box.Top < table.Bounds.Top), table, rest.FindAll(i => i.Box.Top >= table.Bounds.Top));
         }
         return null;
+    }
+
+    /// <summary>Two rows make a table when four or more titles stand each over its own value, and most of the values are numbers.</summary>
+    private static bool IsPair(List<LayoutLine> titles, List<LayoutLine> values)
+    {
+        if (titles.Count < 4 || titles.Count != values.Count) return false;
+        var (above, under) = (titles.OrderBy(l => l.Left).ToList(), values.OrderBy(l => l.Left).ToList());
+        var numbers = 0;
+        for (var i = 0; i < above.Count; i++)
+        {
+            var (a, b) = (above[i], under[i]);
+            if (Math.Abs(a.Left - b.Left) > 2 && Math.Abs(a.Right - b.Right) > 2 && Math.Abs(a.Left + a.Right - b.Left - b.Right) > 4) return false;
+            if (!char.IsLetter(a.Text[0])) return false;
+            if (char.IsAsciiDigit(b.Text[0])) numbers++;
+        }
+        return numbers * 2 > above.Count;
     }
 
     private static List<(double From, double To)> Merge(List<(double From, double To)> lanes, List<LayoutLine> more)
