@@ -40,7 +40,6 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("saldo: -$1,234.56", "-1234.56", "-$1,234.56")]
     [InlineData("saldo: 1 234,56- PLN", "-1234.56", "1 234,56-")]
     [InlineData("saldo: PLN -20,00", "-20", "-20,00")]
-    [InlineData("(1 234,56)", "-1234.56", "(1 234,56)")]
     [InlineData("wzrost o 12% rok do roku", "12", "12%")]
     [InlineData("wzrost o 12,5 % rok do roku", "0.125", "12,5 %")]
     [InlineData("a rate of .5 is", "0.5", ".5")]
@@ -113,6 +112,10 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("kwota 1.234", "1.234")]
     [InlineData("- 12 sztuk", "12")]
     [InlineData("- 12 sztuk", "-12")]
+    [InlineData("(15.42)", "15.42")]
+    [InlineData("(15.42)", "-15.42")]
+    [InlineData("73 83 94 103 124", "103")]
+    [InlineData("100 101 102 104 105", "102")]
     [InlineData("dodatek (12 zł) co", "-12")]
     [InlineData("art. 12g ustawy", "12")]
     [InlineData("art. 109² ustawy", "109")]
@@ -136,6 +139,8 @@ public class ValueTests(ITestOutputHelper log)
         // Both ways in one document decide nothing.
         Assert.Equal(DecimalMark.Unknown, Doc(new Paragraph("1.234,56 and 1,234.56")).FindDecimalMark());
         Assert.Equal(DecimalMark.Unknown, Doc(new Paragraph("Section 1.2")).FindDecimalMark());
+        Assert.Equal(DecimalMark.Unknown, Doc(new Paragraph("round(x*24,60),2) + f(60,60) + g(10,20) + [1,2] [2,3] [3,4]")).FindDecimalMark());
+        Assert.Equal(DecimalMark.Comma, Doc(new Paragraph("Od 1,5 do 2,5, potem 3,5.")).FindDecimalMark());
         // A table goes by its own habit.
         var mixed = Doc(new Paragraph("Kwota 1 234,56 zł, potem 3 456,78 zł"), Rows(1, ["Item", "USD"], ["Rent", "1,234"], ["Heat", "2,345.60"]));
         Assert.Equal(1, Assert.Single(mixed.LocateNumber(1234)).Ranges[0].Block);
@@ -267,6 +272,9 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("5,2%", "0.052")]
     [InlineData("-5,2 %", "-0.052")]
     [InlineData("12,5*", "12.5")]
+    [InlineData("12,5¹", "12.5")]
+    [InlineData("12²", null)]
+    [InlineData("1.234,56 TL", "1234.56")]
     [InlineData("0", "0")]
     [InlineData(" 7 ", "7")]
     [InlineData("0,125", "0.125")]
@@ -300,6 +308,11 @@ public class ValueTests(ITestOutputHelper log)
         // No number here proves anything alone, but a column with 987 among them has no three decimals.
         Assert.Equal([1234m, 987m, 12345m, 456m, 2345m], Column("1,234", "987", "12,345", "456", "2,345").Values());
         Assert.Equal([null, null, null], Column("1,234", "9,876", "12,345").Values());
+        // One number with a digit left out does not turn thousands into decimals.
+        Assert.Equal([null, null, null, 41.27m], Column("6,125", "79,500", "3,159", "41,27").Values());
+        // Brackets are losses where one of them surely is.
+        Assert.Equal([-1234.5m, -300m], Column("(1,234.50)", "(300)").Values());
+        Assert.Equal(QuoteMatchKind.Exact, Assert.Single(Doc(Column("(1,234.50)", "(300)")).LocateNumber(-300)).Kind);
     }
 
     [Theory]
@@ -312,6 +325,9 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("1,235", 1234567.0, "1234567")]
     [InlineData("$ - ", 0.0, "0")]
     [InlineData("(5)", -5.0, "-5")]
+    [InlineData("5.00", -5.0, "-5")]
+    [InlineData("-5.00", 5.0, null)]
+    [InlineData("0.000", 6.1257422745431E-17, "0.0000000000000000612574227454")]
     [InlineData("2024", 45292.0, null)]
     [InlineData("Jan-24", 45292.0, null)]
     [InlineData("1/2/2024", 45293.0, null)]

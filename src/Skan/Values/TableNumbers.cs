@@ -33,40 +33,60 @@ internal sealed class TextValues
 /// <summary>How numbers are written in one table.</summary>
 internal struct TableHabit()
 {
-    private record struct Column(int Commas, int Points, int Small, int Large);
+    private record struct Column(int Commas, int Points, int Small, int Large, int OddCommas, int OddPoints, int Comma, int Point);
 
     private Habit _habit;
     private readonly Dictionary<int, Column> _columns = [];
+    private readonly HashSet<int> _losses = []; // columns in which brackets surely mean a minus
 
     public void Add(int column, in PrintedNumber number)
     {
-        _habit.Add(number);
-        if (!number.IsAll || number.Proves != DecimalMark.Unknown) return;
+        if (number is { InBrackets: true, Sign: Sign.Minus }) _losses.Add(column);
         var known = _columns.GetValueOrDefault(column);
-        if (number.Doubt == ',') known.Commas++;
-        else if (number.Doubt == '.') known.Points++;
+        if (number is { IsAll: true, IsSingleMark: true, LastDigit: not -3, Behind: null })
+        {
+            // Counted by column, because a column of 6,125 and 79,500 with one 41,27 has a digit left out and no decimals.
+            if (number.Proves == DecimalMark.Comma) (known.OddCommas, known.Comma) = (known.OddCommas + 1, known.Comma + number.Proof);
+            else (known.OddPoints, known.Point) = (known.OddPoints + 1, known.Point + number.Proof);
+        }
+        else _habit.Add(number);
+        if (number.IsAll && number.Doubt == ',') known.Commas++;
+        else if (number.IsAll && number.Doubt == '.') known.Points++;
+        else if (!number.IsAll || number.Proves != DecimalMark.Unknown) { }
         else if (number.Value is >= 100 and < 1000) known.Small++;
         else if (number.Value is >= 1000 and not (>= 1900 and < 2100) && number.End - number.Start < 9 && number.Value == Math.Truncate(number.Value)) known.Large++;
         _columns[column] = known;
     }
 
+    /// <summary>The number once the whole table was seen: (300) under (1,234) is a loss and not the number of a note.</summary>
+    public readonly PrintedNumber Settle(int column, PrintedNumber number, DecimalMark mark) =>
+        (number is { InBrackets: true, Sign: Sign.Unsure } && _losses.Contains(column) ? number with { Sign = Sign.Minus } : number).In(mark);
+
     /// <summary>
     /// The mark of decimals. A column of 1,234, 987 and 12,345 has no number that proves anything alone, but together they do: with three decimals each, 987 would be 987,000, and
     /// without marks between thousands there would be 1234.
     /// </summary>
-    public readonly DecimalMark Mark
+    public readonly DecimalMark Mark => Habit.Mark;
+
+    /// <summary>All that the table proves.</summary>
+    public readonly Habit Habit
     {
         get
         {
             var habit = _habit;
-            if (habit.Mark != DecimalMark.Unknown) return habit.Mark;
+            foreach (var column in _columns.Values)
+            {
+                if (column.OddCommas >= column.Commas) habit.Add(DecimalMark.Comma, column.Comma);
+                if (column.OddPoints >= column.Points) habit.Add(DecimalMark.Point, column.Point);
+            }
+            if (habit.Mark != DecimalMark.Unknown) return habit;
             foreach (var column in _columns.Values)
             {
                 if (column.Small < 2 || column.Large > 0) continue;
                 if (column is { Commas: >= 3, Points: 0 }) habit.Add(DecimalMark.Point, 3);
                 else if (column is { Points: >= 3, Commas: 0 }) habit.Add(DecimalMark.Comma, 3);
             }
-            return habit.Mark;
+            return habit;
         }
     }
 }
@@ -89,7 +109,7 @@ internal static class TableNumbers
             else if (reader.Numbers.Count == 1 && reader.Numbers[0] is { IsAll: true } only) printed.Add((i, only));
         }
         var mark = habit.Mark is var own && own != DecimalMark.Unknown ? own : otherwise;
-        foreach (var (cell, number) in printed) values[cell] = number.In(mark).Settled;
+        foreach (var (cell, number) in printed) values[cell] = habit.Settle(table.Cells[cell].Column, number, mark).Settled;
         return values;
     }
 

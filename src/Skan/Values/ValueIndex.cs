@@ -24,7 +24,7 @@ internal sealed class ValueIndex
     {
         _document = document;
         var habit = new Habit();
-        var tables = new Dictionary<int, DecimalMark>();
+        var tables = new Dictionary<int, TableHabit>();
         var reader = new TextValues();
         var (dayFirst, monthFirst) = (0, 0);
         for (var i = 0; i < document.Blocks.Count; i++)
@@ -44,13 +44,19 @@ internal sealed class ValueIndex
                 foreach (var number in reader.Numbers) own.Add(table.Cells[c].Column, number);
                 Keep(new(i, c), table.Cells[c].Number);
             }
-            if (own.Mark is var mark && mark == DecimalMark.Unknown) continue;
-            tables[i] = mark;
-            habit.Add(mark, 3);
+            tables[i] = own;
+            habit.Add(own.Habit);
         }
         Mark = habit.Mark;
+        var (block, here) = (-1, Mark);
         for (var i = 0; i < _numbers.Count; i++)
-            if (_numbers[i] is { Number.Doubt: not '\0' } doubtful) _numbers[i] = (doubtful.Place, doubtful.Number.In(tables.GetValueOrDefault(doubtful.Place.Block, Mark)));
+        {
+            var (place, number) = _numbers[i];
+            if (number.Doubt == 0 && !number.InBrackets) continue;
+            var isTable = tables.TryGetValue(place.Block, out var own);
+            if (place.Block != block) (block, here) = (place.Block, isTable && own.Mark is var mark && mark != DecimalMark.Unknown ? mark : Mark);
+            _numbers[i] = (place, isTable && place.Cell >= 0 ? own.Settle(((Table)document.Blocks[place.Block]).Cells[place.Cell].Column, number, here) : number.In(here));
+        }
         bool isDayFirst = dayFirst > 0 && dayFirst >= Times * monthFirst, isMonthFirst = monthFirst > 0 && monthFirst >= Times * dayFirst;
         if (!isDayFirst && !isMonthFirst) return;
         for (var i = 0; i < _dates.Count; i++)
@@ -60,7 +66,7 @@ internal sealed class ValueIndex
         {
             foreach (var number in reader.Numbers)
             {
-                habit.Add(number);
+                if (place.Cell < 0) habit.Add(number); // those of cells are added when the whole table was seen
                 _numbers.Add((place, number));
             }
             foreach (var printed in reader.Dates)
@@ -108,7 +114,7 @@ internal sealed class ValueIndex
     private sealed class Found(ValueIndex index, int most)
     {
         private readonly List<QuoteMatch> _sure = [], _behind = [], _unsure = [];
-        private readonly AreaFinder _finder = new(index._document);
+        private readonly AreaFinder _finder = new(index._document, wholeNumbers: true);
 
         public IReadOnlyList<QuoteMatch> Matches => [.. _sure, .. _behind, .. _unsure];
 

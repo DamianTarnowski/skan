@@ -25,9 +25,13 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
     public bool IsLoose { get; init; }
     /// <summary>Whether nothing but the number and its currency stands in the text.</summary>
     public bool IsAll { get; init; }
+    /// <summary>Whether it stands in brackets alone in its cell.</summary>
+    public bool InBrackets { get; init; }
     /// <summary>The mark of decimals that this number proves, and how well (0 to 3).</summary>
     public DecimalMark Proves { get; init; }
     public byte Proof { get; init; }
+    /// <summary>Whether the only mark in it is that of the decimals, so that a digit left out may have made it.</summary>
+    public bool IsSingleMark { get; init; }
     /// <summary>The power of ten that the last digit counts: -2 for 1.25.</summary>
     public short LastDigit { get; init; }
     /// <summary>The number behind the text of a cell, when the cell shows it rounded or in thousands.</summary>
@@ -59,7 +63,8 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
         foreach (var one in (ReadOnlySpan<PrintedNumber>)(Doubt == 0 ? [this] : [In(DecimalMark.Point), In(DecimalMark.Comma)]))
         {
             var (size, printed, room) = (Math.Abs((double)exact), (double)one.Value / Of, 0.5000001 * Math.Pow(10, one.LastDigit) / Of);
-            if (exact != 0 && one.Value != 0 && Sign != Sign.Unsure && exact < 0 != (Sign == Sign.Minus)) return null;
+            // Many sheets show a loss in red and without its sign, so only a minus too many speaks against it.
+            if (exact > 0 && one.Value != 0 && Sign == Sign.Minus) return null;
             for (var thousands = 1.0; thousands <= 1e9; thousands *= 1000)
                 if (Math.Abs(printed * thousands - size) <= room * thousands + 1e-12 * size)
                     return one with
@@ -90,6 +95,12 @@ internal struct Habit
     public void Add(DecimalMark mark, int proof)
     {
         if (mark == DecimalMark.Comma) _comma += proof; else if (mark == DecimalMark.Point) _point += proof;
+    }
+
+    public void Add(in Habit other)
+    {
+        _comma += other._comma;
+        _point += other._point;
     }
 
     /// <summary>One plain proof is enough when hardly anything speaks against it.</summary>

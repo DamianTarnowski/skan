@@ -9,7 +9,7 @@ namespace Skan.Values;
 /// </summary>
 internal sealed class NumberReader
 {
-    private const int MostDigits = 28, MostGroups = 5, FarBack = 24;
+    private const int MostDigits = 28, MostGroups = 4, FarBack = 24;
 
     /// <summary>Digits with single marks between them: 1.234,56.</summary>
     private readonly record struct Atom(int Start, int End, bool IsPlain, bool AfterBreak)
@@ -20,7 +20,7 @@ internal sealed class NumberReader
     // The two letters that stand for a country may belong to an account, so only currencies are here. Case matters: "try" and "all" are words.
     private static readonly FrozenSet<string> Currencies = FrozenSet.Create(StringComparer.Ordinal,
         "PLN", "EUR", "USD", "GBP", "CHF", "CZK", "SEK", "NOK", "DKK", "ISK", "HUF", "RON", "BGN", "RSD", "UAH", "RUB", "TRY", "JPY", "CNY", "HKD", "SGD", "KRW", "INR", "AUD", "CAD", "NZD", "ZAR", "BRL",
-        "MXN", "ILS", "AED", "SAR", "THB", "IDR", "MYR", "PHP", "VND", "XDR", "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "Ft", "lei", "Rs", "euro", "Euro", "EURO", "eur", "Eur", "pln", "usd");
+        "MXN", "ILS", "AED", "SAR", "THB", "IDR", "MYR", "PHP", "VND", "XDR", "TL", "zł", "zl", "ZŁ", "Zł", "gr", "Kč", "kč", "kr", "Kr", "Fr", "Ft", "lei", "Rs", "euro", "Euro", "EURO", "eur", "Eur", "pln", "usd");
 
     private static readonly FrozenSet<string> Units = FrozenSet.Create(StringComparer.Ordinal,
         "kg", "dag", "mg", "km", "cm", "mm", "ml", "ha", "min", "sek", "szt", "tys", "mln", "mld", "bn", "GB", "MB", "TB", "KB", "kB", "kW", "MW", "GW", "kWh", "MWh", "GWh", "kWp", "Hz", "kHz", "MHz", "GHz",
@@ -45,7 +45,7 @@ internal sealed class NumberReader
         (_to, _dates, _date, _isCell) = (to, dates, 0, isCell);
         (_first, _last) = (0, text.Length);
         while (_first < _last && char.IsWhiteSpace(text[_first])) _first++;
-        while (_last > _first && (char.IsWhiteSpace(text[_last - 1]) || text[_last - 1] is '*' or '†' or '‡')) _last--;
+        while (_last > _first && (char.IsWhiteSpace(text[_last - 1]) || text[_last - 1] is '*' or '†' or '‡' || IsRaised(text[_last - 1]))) _last--;
         for (var i = 0; i < text.Length;)
         {
             var step = text[i..].IndexOfAnyInRange('0', '9');
@@ -56,6 +56,8 @@ internal sealed class NumberReader
     }
 
     private static bool IsSpace(char c) => c is ' ' or '\u00A0' or '\u202F' or '\u2009' or '\u2007' or '\u2008' or '\u2006' or '\u2005' or '\t' or '\n' or '\r';
+
+    private static bool IsRaised(char c) => c is '²' or '³' or '¹' or >= '⁰' and <= '⁹' and not ('ⁱ' or '\u2072' or '\u2073');
 
     private static bool IsDigit(ReadOnlySpan<char> text, int at) => (uint)at < (uint)text.Length && char.IsAsciiDigit(text[at]);
 
@@ -103,8 +105,8 @@ internal sealed class NumberReader
             if (next == i + 1) end = Math.Max(end, One(text, first.Start, first.End, false, false));
             else
             {
-                // Lines of a cell, or a row of six numbers of three digits, are as likely numbers of their own.
-                var isLoose = breaks > 0 || next - i > MostGroups;
+                // Lines of a cell, a row of five numbers of three digits, or the 94 103 on the axis "73 83 94 103", are as likely numbers of their own.
+                var isLoose = breaks > 0 || next - i > MostGroups || _atoms[next - 1].IsPlain && text[first.End] == ' ' && (i > 0 && _atoms[i - 1].IsPlain || next < _atoms.Count && _atoms[next].IsPlain);
                 end = Math.Max(end, One(text, first.Start, _atoms[next - 1].End, true, isLoose));
                 if (isLoose) for (; i < next; i++) end = Math.Max(end, One(text, _atoms[i].Start, _atoms[i].End, false, true));
             }
@@ -229,8 +231,9 @@ internal sealed class NumberReader
         }
         if (char.GetUnicodeCategory(c) == UnicodeCategory.OtherNumber)
         {
-            isLoose = true; // the number of a footnote, or art. 109², or a power
-            return c is not (>= '\u00BC' and <= '\u00BE' or >= '\u2150' and <= '\u215F');
+            // After 12,5 it is the number of a footnote, after 109 it may belong to the number of an article or be a power.
+            if (number.Proves == DecimalMark.Unknown) isLoose = true;
+            return IsRaised(c);
         }
         if (DateReader.IsDash(c))
         {
@@ -317,11 +320,14 @@ internal sealed class NumberReader
             (left, right) = (left - 1, right + 1);
             var isAlone = left <= _first && right >= _last;
             // Alone in a cell it is a loss, but (12) may be the number of a column or of a note.
-            if (said is null) said = isAlone && (isAmount || _isCell && right - left > to - from + 2) ? Sign.Minus : isAlone && _isCell ? Sign.Unsure : Sign.PlusInBrackets;
+            if (said is null) said = !isAlone ? Sign.PlusInBrackets : _isCell && (isAmount || right - left > to - from + 2) ? Sign.Minus : Sign.Unsure;
             if (isAlone) (from, to) = (left, right);
+            if (isAlone && _isCell) number = number with { InBrackets = true };
         }
         var isAll = left <= _first && right >= _last;
         if (number.Proof == 2) number = number with { Proof = hasUnit || isAll && _isCell ? (byte)3 : (byte)1 }; else if (number.Proof == 1 && hasUnit) number = number with { Proof = 3 };
+        // "round(60,60),2" is a program, "[1,2]" a list, and neither has decimals.
+        if (number.Proof == 1 && !isAll && !(from == 0 || IsSpace(text[from - 1])) | !(to == text.Length || IsSpace(text[to]) || to + 1 == text.Length || text[to] is '.' or ',' or ';' or ':' && IsSpace(text[to + 1]))) number = number with { Proof = 0 };
         _to.Add(number with { Start = from, End = to, Sign = number.Value == 0 ? Sign.Plus : said ?? Sign.Plus, IsAll = isAll });
     }
 
@@ -394,7 +400,7 @@ internal sealed class NumberReader
                 if (startsWithZero && lastMark != 1) return false; // 05.12
                 return places == 3 && isGrouped
                     ? Made(digits[..count], 0, last, DecimalMark.Unknown, 0, out number)
-                    : Made(digits[..count], places, '\0', proves, (byte)(places == 2 || places == 3 ? 2 : 1), out number);
+                    : Made(digits[..count], places, '\0', proves, (byte)(places == 2 || places == 3 ? 2 : 1), out number) && (number = number with { IsSingleMark = true }).IsSingleMark;
             default:
                 if (!isGrouped) return false;
                 if (last == group) // 1.234.567

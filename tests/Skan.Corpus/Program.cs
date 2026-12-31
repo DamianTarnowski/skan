@@ -23,6 +23,11 @@ if (mode == "ai")
     AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
     return;
 }
+if (mode is "values" or "locate")
+{
+    if (mode == "values") ValueChecks.Sheets(files, output); else ValueChecks.Locate(input, output);
+    return;
+}
 if (mode == "lines")
 {
     // The lines of one page as the layout sees them, before columns are looked for.

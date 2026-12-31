@@ -17,7 +17,7 @@ internal static class ExactNumber
         if (value == Math.Truncate(value) && Math.Abs(value) < 1e15) return (long)value;
         Span<char> text = stackalloc char[40];
         if (!value.TryFormat(text, out var length, "R", CultureInfo.InvariantCulture) || !decimal.TryParse(text[..length], NumberStyles.Float, CultureInfo.InvariantCulture, out var exact)) return null;
-        return (double)exact == value ? exact : null; // a decimal has 28 places and rounds what lies behind them
+        return exact; // rounded to the 28 places that a decimal has
     }
 
     /// <summary>What the file says, when it says more than the double keeps; null nearly always. Boxed, so that a cell pays for it with one reference.</summary>

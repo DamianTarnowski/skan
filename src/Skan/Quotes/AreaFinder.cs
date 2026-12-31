@@ -6,7 +6,9 @@ namespace Skan.Quotes;
 /// Finds which words of a page a part of a block is made of, and so the lines it takes. The words and the blocks come from the same page, but in a table or over the end of
 /// a page not in the same order, so first the words that lie in the block are compared, then the whole page, then the next one.
 /// </summary>
-internal sealed class AreaFinder(Document document)
+/// <param name="document">The document.</param>
+/// <param name="wholeNumbers">Whether what is wanted is a number, which must not be shown inside a longer one: the words of a page are not always those of the text.</param>
+internal sealed class AreaFinder(Document document, bool wholeNumbers = false)
 {
     private const int MostPagesOfOneBlock = 100, PagesToLookAhead = 3;
     private const int StepsOfWord = 16; // folding a word takes far longer than comparing a letter
@@ -79,11 +81,19 @@ internal sealed class AreaFinder(Document document)
         if (from == end) return false;
         var wanted = _last.InText.Text[from..end];
         // Nearly always the words in the block are the text of the block, so what is wanted stands at the same place in both.
-        if (from < _last.OnPage.Text.Length && _last.OnPage.Text.AsSpan(from).StartsWith(wanted)) return Add(to, page, _last.OnPage, from, wanted.Length);
+        if (from < _last.OnPage.Text.Length && _last.OnPage.Text.AsSpan(from).StartsWith(wanted) && Fits(_last.OnPage, from, wanted.Length)) return Add(to, page, _last.OnPage, from, wanted.Length);
         var fallback = QuoteSearch.Fallback(wanted);
         _steps -= _last.OnPage.Text.Length;
         // Otherwise the nearest place is taken, because the same words may stand in the block twice.
         if (Nearest(_last.OnPage, wanted, fallback, from) is { } inBlock) return Add(to, page, _last.OnPage, inBlock, wanted.Length);
+        if (wholeNumbers)
+        {
+            // A 5 stands on any page, so outside of its block it counts only when there is no other.
+            var (letters, places, last) = (OfPage(page), 0, 0);
+            _steps -= letters.Text.Length;
+            QuoteSearch.Find(letters.Text, wanted, fallback, i => { if (Fits(letters, i, wanted.Length)) (places, last) = (places + 1, i); return false; });
+            return places == 1 && Add(to, page, letters, last, wanted.Length);
+        }
         // All of it may stand on one of the next pages, when the block began on this one. This is asked first, because its first words may be the first words of another sentence here.
         for (var at = page; at < page + PagesToLookAhead && _pages!.ContainsKey(at) && _steps > 0; at++)
         {
@@ -122,12 +132,21 @@ internal sealed class AreaFinder(Document document)
         return new(string.Concat(kept.Select(i => letters.Text[i])), [.. kept.Select(i => letters.From[i])], letters.Words);
     }
 
-    private static int? Nearest(Letters letters, string wanted, int[] fallback, int near)
+    /// <summary>Whether a number found among the letters of a page does not go on in the same word.</summary>
+    private bool Fits(Letters letters, int from, int length)
+    {
+        if (!wholeNumbers) return true;
+        return !GoesOn(from) && !GoesOn(from + length);
+
+        bool GoesOn(int at) => at > 0 && at < letters.Text.Length && char.IsAsciiDigit(letters.Text[at]) && char.IsAsciiDigit(letters.Text[at - 1]) && letters.From[at] == letters.From[at - 1];
+    }
+
+    private int? Nearest(Letters letters, string wanted, int[] fallback, int near)
     {
         int? best = null;
         QuoteSearch.Find(letters.Text, wanted, fallback, i =>
         {
-            if (best is not { } b || Math.Abs(i - near) < Math.Abs(b - near)) best = i;
+            if (Fits(letters, i, wanted.Length) && (best is not { } b || Math.Abs(i - near) < Math.Abs(b - near))) best = i;
             return false;
         });
         return best;
