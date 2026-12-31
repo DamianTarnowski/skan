@@ -68,7 +68,7 @@ We measure Skan against programs that owe us nothing, and write down the bad res
 - In [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench), 200 pages of PDF, it comes out ahead of every other .NET library we tried and next to programs that look at the page with neural networks. On the half we did not tune it on, the best of those are ahead, mostly in tables.
 - 22 files made to do harm, with 1 GB of memory and 20 seconds each: all 22 end with a document or a refusal.
 
-What it does not do well yet: tables without lines whose cells hold several lines each, formulas in PDF, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
+What it does not do well yet: formulas in PDF, long tables without lines whose rows stand close together, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
 
 ## Status
 
