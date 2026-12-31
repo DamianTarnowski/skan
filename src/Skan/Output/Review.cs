@@ -18,6 +18,7 @@ internal sealed class Review
     private readonly ILookup<int, Comment> _answers;
     private readonly Dictionary<Comment, int> _indexes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<int, List<(int Row, int Column, Piece Piece)>> _pieces = [];
+    private readonly Dictionary<int, List<Piece>> _beside = []; // tables: what stood in front of them, with offset 0, or behind
     private readonly Dictionary<int, Comment?> _comments = []; // blocks of comments: the one to be written there, or null when it stands elsewhere
     private readonly List<Piece> _rest = [];
 
@@ -52,7 +53,14 @@ internal sealed class Review
             if (at.Block < 0 || at.Block >= document.Blocks.Count) return false;
             var block = document.Blocks[at.Block];
             if (options.LeavesOut(block)) return true;
-            if (block.Role == BlockRole.Comment || block is Table && at.Row is null || block is Table { Cells.Count: 0 }) return false;
+            if (block.Role == BlockRole.Comment) return false;
+            if (block is Table && at.Row is null)
+            {
+                if (!_beside.TryGetValue(at.Block, out var beside)) _beside[at.Block] = beside = [];
+                beside.Add(piece);
+                return true;
+            }
+            if (block is Table { Cells.Count: 0 }) return false;
             if (!_pieces.TryGetValue(at.Block, out var list)) _pieces[at.Block] = list = [];
             list.Add(block is Table ? (at.Row!.Value, at.Column ?? -1, piece) : (0, 0, piece));
             return true;
@@ -65,6 +73,9 @@ internal sealed class Review
     /// <summary>Whether the block is a part of a comment, and the comment, when it is to be written here.</summary>
     public bool IsComment(int block, out Comment? comment) => _comments.TryGetValue(block, out comment);
 
+    /// <summary>What stood in front of a table or behind it.</summary>
+    public IEnumerable<Piece> Beside(int table, bool behind) => _beside.TryGetValue(table, out var pieces) ? pieces.Where(p => p.Offset > 0 == behind) : [];
+
     /// <summary>What stands in a block of text, in order; null when there is nothing.</summary>
     public List<Piece>? Of(int block) => _pieces.TryGetValue(block, out var pieces) ? pieces.ConvertAll(static p => p.Piece) : null;
 
@@ -76,6 +87,7 @@ internal sealed class Review
         var of = new Dictionary<int, List<Piece>>();
         var next = 0;
         var waiting = new List<Piece>();
+        var steps = table.Cells.Any(c => c.RowSpan > 1) ? 1_000_000 : 0;
         foreach (var (row, column, piece) in pieces)
         {
             while (next < table.Cells.Count && table.Cells[next] is var cell && (cell.Row < row || cell.Row == row && cell.Column < column)) Add(table.Cells[next++]);
@@ -88,6 +100,7 @@ internal sealed class Review
             }
             else if (cells.Count > 0 && cells[^1] is var last && last.Row == row && last.Column + (long)last.ColumnSpan > column) To(cells.Count - 1).Add(piece); // the cell just added, or one that covers the place
             else if (row >= table.RowCount || column >= table.ColumnCount) waiting.Add(piece);
+            else if (Above(row, column) is >= 0 and var above) To(above).Add(piece with { Offset = int.MaxValue });
             else
             {
                 Add(new(row, column, ""));
@@ -97,6 +110,14 @@ internal sealed class Review
         while (next < table.Cells.Count) Add(table.Cells[next++]);
         foreach (var piece in waiting) To(cells.Count - 1).Add(piece with { Offset = int.MaxValue });
         return (table with { Cells = cells }, of);
+
+        // The cell that covers a place from a row above. It is looked for only so long, for a table may have a million of them.
+        int Above(int row, int column)
+        {
+            for (var i = cells.Count - 1; i >= 0 && steps > 0; i--, steps--)
+                if (cells[i] is { RowSpan: > 1 } tall && tall.Row < row && tall.Row + (long)tall.RowSpan > row && tall.Column <= column && tall.Column + (long)tall.ColumnSpan > column) return i;
+            return -1;
+        }
 
         void Add(TableCell cell)
         {
@@ -123,7 +144,7 @@ internal sealed class Review
                 var end = (int)Math.Min((long)piece.Offset + change.Length, text.Length);
                 if (end <= at) continue;
                 Open(to, change, false);
-                Part(at, end);
+                Part(at, end, isInside: true);
                 to.Append("</ins>");
                 at = end;
             }
@@ -131,7 +152,8 @@ internal sealed class Review
         }
         Part(at, text.Length);
 
-        void Part(int from, int end)
+        // Between our tags nothing is written as code, in which a tag of the file could not be told from ours, and no empty line, which would end the paragraph and leave the tag open.
+        void Part(int from, int end, bool isInside = false)
         {
             if (end <= from) return;
             while (first < spans.Count && (long)spans[first].Start + spans[first].Length <= from) first++;
@@ -139,9 +161,9 @@ internal sealed class Review
             for (var i = first; i < spans.Count && spans[i].Start < end; i++)
             {
                 int start = Math.Max(spans[i].Start, from), stop = (int)Math.Min((long)spans[i].Start + spans[i].Length, end);
-                if (stop > start) own.Add(spans[i] with { Start = start - from, Length = stop - start });
+                if (stop > start) own.Add(spans[i] with { Start = start - from, Length = stop - start, Style = isInside ? spans[i].Style & ~TextStyle.Code : spans[i].Style });
             }
-            if (html) Inline.Html(to, text[from..end], own, styles); else Inline.Markdown(to, text[from..end], own, styles, cell);
+            if (html) Inline.Html(to, text[from..end], own, styles); else Inline.Markdown(to, text[from..end], own, styles, cell || isInside && text.AsSpan(from, end - from).Contains('\n'));
         }
     }
 

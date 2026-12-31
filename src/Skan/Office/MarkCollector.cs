@@ -45,26 +45,32 @@ internal sealed class MarkCollector
     private void Walk(IReadOnlyList<Block> blocks)
     {
         var loose = new List<TextMark>();
-        var role = BlockRole.Body;
+        var role = BlockRole.Body; // of what is being looked at: the body, the notes, one comment
         foreach (var block in blocks)
         {
             _context.Work();
+            if (block.Role != role || block is Trace { Remark: not null })
+            {
+                // Nothing goes on from a header into the text, or from one comment into the next.
+                if (loose.Count > 0) Settle(Last(), Last());
+                Finish();
+                role = block.Role;
+            }
             if (block is Trace trace)
             {
-                if (loose.Count > 0 && (role != trace.Role || trace.Remark is not null)) Settle(End());
                 if (trace.Remark is { } remark) _remarks.Add((remark, trace.Page, []));
-                role = trace.Role;
                 if (!trace.Nowhere) { loose.AddRange(trace.Marks); if (trace.Marks.Count > 0) loose.Add(default); }
                 else
                 {
                     _passed += int.MaxValue;
                     _sources++;
                     foreach (var mark in trace.Marks) Take(mark, null, null, _passed);
+                    Finish();
                 }
                 continue;
             }
-            // What stood between two blocks belongs in front of the second, unless that is something else, such as the first footnote.
-            if (loose.Count > 0) Settle(block.Role == role || _blocks.Count == 0 ? new TextPosition(_blocks.Count, 0) { Row = block is Table ? 0 : null } : End());
+            // What stood between two blocks belongs in front of the second.
+            if (loose.Count > 0) Settle(new(_blocks.Count, 0), new(_blocks.Count, 0) { Row = block is Table ? 0 : null });
             _sources++;
             switch (block)
             {
@@ -88,17 +94,22 @@ internal sealed class MarkCollector
             }
             if (block.Role == BlockRole.Comment && _remarks.Count > 0) _remarks[^1].Blocks.Add(_blocks.Count - 1);
         }
-        Settle(End());
+        Settle(Last(), Last());
         Finish();
 
-        void Settle(TextPosition? at)
+        // A comment is about cells, while a paragraph that is gone stood in front of the table or behind it.
+        void Settle(TextPosition? at, TextPosition? comment)
         {
             _sources++;
+            if (at is { Row: not null } behind) at = new(behind.Block, 1);
             foreach (var mark in loose)
                 if (mark == default) _sources++; // the end of a paragraph that is gone
-                else Take(mark, mark.Kind == MarkKind.To ? End() ?? at : at, null, _passed);
+                else Take(mark, mark.Kind == MarkKind.To ? Last() ?? comment : mark.Comment is null ? at : comment, null, _passed);
             loose.Clear();
         }
+
+        // The end of the last block, when that is a part of the same text; otherwise what is gone has no place.
+        TextPosition? Last() => _blocks.Count > 0 && _blocks[^1].Role == role && (role != BlockRole.Comment || _remarks.Count == 0 || _remarks[^1].Blocks is [.., var last] && last == _blocks.Count - 1) ? End() : null;
     }
 
     private TextPosition? End() => _blocks.Count == 0 ? null : _blocks[^1] switch

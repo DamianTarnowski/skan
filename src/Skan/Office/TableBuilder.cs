@@ -58,11 +58,35 @@ internal sealed class TableBuilder(ReadContext context)
         _marks.Add(new(_row + 1, -1, new(MarkKind.Change, 0) { Revision = revision, Gone = text }));
     }
 
+    /// <summary>Notes comments that were tied to rows or cells that are gone.</summary>
+    public void Here(IReadOnlyList<string> comments)
+    {
+        foreach (var comment in comments) _marks.Add(new(_row + 1, -1, new(MarkKind.Here, 0) { Comment = comment }));
+    }
+
+    /// <summary>Notes that a comment is about the cells from the next one on.</summary>
+    public void From(string comment, bool isInRow)
+    {
+        context.Held(150);
+        _marks.Add(isInRow ? new(Math.Max(_row, 0), _column, new(MarkKind.From, 0) { Comment = comment }) : new(_row + 1, 0, new(MarkKind.From, 0) { Comment = comment }));
+    }
+
+    /// <summary>Notes that it is about nothing behind the last cell.</summary>
+    public void To(string comment)
+    {
+        context.Held(150);
+        if (_slots.Count > 0) _marks.Add(new(_slots[^1].Row, _slots[^1].Column, new(MarkKind.To, _slots[^1].Text.Length) { Comment = comment }));
+    }
+
     /// <summary>What was noted, for a table of which nothing else is left; null when there is nothing.</summary>
     public Trace? Left(BlockRole role) => _marks.Count == 0 ? null : Loose(_marks, role);
 
-    /// <summary>The rows that were taken out in front of the only one or after it.</summary>
-    public Trace? Left(BlockRole role, bool after) => _marks.FindAll(m => m.Column < 0 && m.Row > 0 == after) is { Count: > 0 } marks ? Loose(marks, role) : null;
+    /// <summary>What was taken out in front of the only cell or after it, in rows and in cells that are gone.</summary>
+    public Trace? Left(BlockRole role, bool after)
+    {
+        var only = (_slots[0].Row, _slots[0].Column);
+        return _marks.FindAll(m => (m.Row, m.Column) != only && (m.Row, m.Column).CompareTo(only) > 0 == after) is { Count: > 0 } marks ? Loose(marks, role) : null;
+    }
 
     private static Trace Loose(List<CellMark> marks, BlockRole role)
     {
@@ -73,8 +97,14 @@ internal sealed class TableBuilder(ReadContext context)
     /// <summary>Keeps apart what was taken out of two cells, or two rows, when nothing is left between them.</summary>
     private static void Part(CellMark one, CellMark next)
     {
-        if (one.Mark.Gone is not { } gone || next.Mark.Gone is null || next.Mark.Revision is not { } revision || one.Mark.Revision?.Joins(revision) != true) return;
-        if (one.Column < 0 || (one.Row, one.Column) != (next.Row, next.Column)) gone.Append(one.Row == next.Row && one.Column >= 0 ? '\t' : '\n');
+        if (one.Mark.Gone is { } gone && Between(one, next) is not '\0' and var sign) gone.Append(sign);
+    }
+
+    /// <summary>The sign between what was taken out of two places, when it makes one change; otherwise 0.</summary>
+    private static char Between(CellMark one, CellMark next)
+    {
+        if (one.Mark.Gone is null || next.Mark.Gone is null || next.Mark.Revision is not { } revision || one.Mark.Revision?.Joins(revision) != true) return '\0';
+        return one.Column >= 0 && (one.Row, one.Column) == (next.Row, next.Column) ? '\0' : one.Row == next.Row && one.Column >= 0 ? '\t' : '\n';
     }
 
     // No program makes a table so wide, and the number of the column must not run over.
@@ -159,13 +189,16 @@ internal sealed class TableBuilder(ReadContext context)
         var text = new TextBuilder();
         // An item of a list is written with its bullet only when there is more in the cell, and what is gone is not more.
         var alone = blocks.Count(b => b is not Trace) == 1;
+        var isAfterTrace = false;
         foreach (var block in blocks)
         {
             if (block is Picture) { pictures?.Add(block); continue; }
-            if (block is Trace trace) { text.Append(context, text.Length, trace.Marks, apart: true); continue; }
+            if (block is Trace trace) { text.Append(context, text.Length, trace.Marks, '\n'); isAfterTrace = true; continue; }
+            var between = isAfterTrace ? '\n' : '\0'; // what is gone from the start of this paragraph does not run into the one that is gone in front of it
+            isAfterTrace = false;
             if (alone && block is ListItem { Marker: null } bare)
             {
-                text.Append(bare.Text, bare.Spans, bare.Marks, context);
+                text.Append(bare.Text, bare.Spans, bare.Marks, context, between);
                 continue;
             }
             if (text.Length > 0) text.Text.Append('\n');
@@ -173,9 +206,9 @@ internal sealed class TableBuilder(ReadContext context)
             {
                 case ListItem item:
                     text.Append((item.Marker ?? "•") + " ");
-                    text.Append(item.Text, item.Spans, item.Marks, context);
+                    text.Append(item.Text, item.Spans, item.Marks, context, between);
                     break;
-                case TextBlock other: text.Append(other.Text, other.Spans, other.Marks, context); break;
+                case TextBlock other: text.Append(other.Text, other.Spans, other.Marks, context, between); break;
                 case Table table: Lines(table, text, context); break;
             }
         }
@@ -201,9 +234,9 @@ internal sealed class TableBuilder(ReadContext context)
 
         void Put(int at)
         {
-            if (last == to.Length) Part(table.Marks[mark - 1], table.Marks[mark]);
+            var sign = last == to.Length ? Between(table.Marks[mark - 1], table.Marks[mark]) : '\0';
             last = to.Length;
-            to.Append(context, at, [table.Marks[mark].Mark]);
+            to.Append(context, at, [table.Marks[mark].Mark], sign);
         }
     }
 }

@@ -15,10 +15,10 @@ public enum ChangeKind
 
 /// <summary>A place in the text of a document, between two characters.</summary>
 /// <param name="Block">Index in <see cref="Document.Blocks"/>.</param>
-/// <param name="Offset">How many characters (UTF-16) of the text of the block, or of the cell, stand before it.</param>
+/// <param name="Offset">How many characters (UTF-16) of the text of the block, or of the cell, stand before it. When the block is a table and <see cref="Row"/> is null, 0 is in front of the table and 1 behind it.</param>
 public readonly record struct TextPosition(int Block, int Offset)
 {
-    /// <summary>The row, from 0, when the block is a table. The cell may be empty, and then it is not among <see cref="Table.Cells"/>.</summary>
+    /// <summary>The row, from 0, when the block is a table; null when the place is beside the table. The cell may be empty, and then it is not among <see cref="Table.Cells"/>.</summary>
     public int? Row { get; init; }
 
     /// <summary>The column, from 0, when the block is a table. Null when the place is not in a cell but between rows, in front of <see cref="Row"/>, as for a row that was deleted; after the last one, that is <see cref="Table.RowCount"/>.</summary>

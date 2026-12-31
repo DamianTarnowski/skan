@@ -434,9 +434,15 @@ internal ref struct JsonIn
         if (position is not { } at) return;
         if (at.Block >= blocks.Count) throw Wrong("A place lies in a block that is not there.");
         var text = "";
+        if (blocks[at.Block] is Table && at.Row is null)
+        {
+            if (at.Column is not null || at.Offset > 1 || put.Length > 0) throw Wrong("A place lies outside its table.");
+            return;
+        }
         if (blocks[at.Block] is Table table)
         {
-            if (at.Row is not { } row || row > table.RowCount || at.Column is { } column && (row == table.RowCount || column >= table.ColumnCount)) throw Wrong("A place lies outside its table.");
+            var row = at.Row!.Value;
+            if (row > table.RowCount || at.Column is { } column && (row == table.RowCount || column >= table.ColumnCount)) throw Wrong("A place lies outside its table.");
             if (at.Column is { } of) text = Cell(table, row, of)?.Text ?? "";
         }
         else if (at.Row is not null || at.Column is not null) throw Wrong("Only a place in a table has a row and a column.");

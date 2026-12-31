@@ -31,6 +31,9 @@ internal sealed class DocxReader
 
     private Revision? _revision; // the last one that was read, which often says the same as the next
     private int _gone; // how many texts that are gone were taken so far
+    private Revision? _whole; // who took out the row that is being read, or the cell
+    private readonly List<(Revision Revision, StringBuilder Text)> _apart = []; // what somebody else had taken out of it before
+    private readonly List<string> _lostComments = []; // tied to a text that is gone
     private bool _again; // what is read now says the same as something before it, so what is gone was taken already
     private string? _paragraph; // the name of the last paragraph of a comment, by which the file knows its thread
     private bool _inComment;
@@ -123,6 +126,7 @@ internal sealed class DocxReader
             case "ins" or "moveTo": Children(to, place with { Change = Revised() }); break;
             case "commentRangeStart" or "commentRangeEnd" when _xml["id"] is { } comment:
                 _context.Held(200);
+                if (_xml.Name == "commentRangeStart") _comments.Add(comment);
                 to.Add(new Trace([new(_xml.Name == "commentRangeStart" ? MarkKind.From : MarkKind.To, 0) { Comment = comment }]) { Role = place.Role });
                 break;
             case "sectPr": Section(); break;
@@ -162,9 +166,21 @@ internal sealed class DocxReader
     /// <summary>Leaves a trace of a text between paragraphs that is gone.</summary>
     private void Vanished(List<Block> to, Place place, Revision revision, StringBuilder text)
     {
-        if (text.Length == 0) return;
-        _context.Held(300);
-        to.Add(new Trace([new(MarkKind.Change, 0) { Revision = revision, Gone = text }]) { Role = place.Role });
+        if (text.Length > 0)
+        {
+            _context.Held(300);
+            to.Add(new Trace([new(MarkKind.Change, 0) { Revision = revision, Gone = text }]) { Role = place.Role });
+        }
+        foreach (var comment in Orphans()) to.Add(new Trace([new(MarkKind.Here, 0) { Comment = comment }]) { Role = place.Role });
+    }
+
+    /// <summary>The comments that were tied to the text that <see cref="Lost()"/> took last. Their text is not gone, and Word goes on showing them.</summary>
+    private string[] Orphans()
+    {
+        if (_lostComments.Count == 0) return [];
+        string[] comments = [.. _lostComments];
+        _lostComments.Clear();
+        return comments;
     }
 
     /// <summary>The text of an element that was taken out while changes were tracked, in one piece.</summary>
@@ -191,20 +207,36 @@ internal sealed class DocxReader
             case "noBreakHyphen": Add("-"); break;
             case "sym": Add(Symbols.Text(Convert.ToInt32(Hex(_xml["char"]), 16)) ?? ""); break;
             case "oMath": Equations.Write(_xml, to, to); break;
+            case "commentReference" or "commentRangeStart" when _xml["id"] is { } comment:
+                if (_comments.Add(comment)) _context.Held(100);
+                if (_xml.Name == "commentReference") _lostComments.Add(comment);
+                break;
+            case "del" or "moveFrom" when _whole is { } whole && Revised() is var inner && !inner.Joins(whole):
+                // Somebody had taken this out before the whole row went.
+                _whole = null;
+                var own = new StringBuilder();
+                for (var at = _xml.Enter(); _xml.Next(at);) Lost(own);
+                if (own.Length > 0) { _context.Held(200); _apart.Add((inner, own)); }
+                _whole = whole;
+                break;
             case "p":
-                if (from > 0 && to[^1] is not ('\n' or '\t')) to.Append('\n');
+                if (from > 0 && to[^1] is not ('\n' or '\t')) Add("\n");
                 var start = to.Length;
                 Inside();
                 if (to.Length == start) to.Length = from;
                 break;
             case "tr":
-                if (from > 0 && to[^1] != '\n') to.Append('\n');
+                if (from > 0 && to[^1] != '\n') Add("\n");
                 var cells = 0;
+                var isBlank = true;
                 for (var at = _xml.Enter(); _xml.Next(at);)
                 {
-                    if (_xml.Name == "tc" && cells++ > 0) to.Append('\t');
+                    if (_xml.Name == "tc" && cells++ > 0) Add("\t");
+                    var before = to.Length;
                     Lost(to);
+                    isBlank &= to.Length == before;
                 }
+                if (isBlank) to.Length = from; // a row of empty cells says nothing
                 break;
             case "AlternateContent": Alternative(() => { Inside(); return to.Length > from; }); break;
             case "blip" or "imagedata" or "chart" or "relIds": _context.Warn(WarningKind.LeftOut, "A picture that was deleted while changes were tracked was left out."); break;
@@ -375,6 +407,7 @@ internal sealed class DocxReader
                 var revision = Revised();
                 var gone = Lost();
                 if (gone.Length > 0) line.Text.Gone(_context, revision, gone.ToString());
+                foreach (var orphan in Orphans()) line.Text.Comment(_context, MarkKind.Here, orphan);
                 break;
             case "ins" or "moveTo":
                 var change = line.Change;
@@ -630,8 +663,20 @@ internal sealed class DocxReader
                     case "del" or "moveFrom":
                         var revision = Revised();
                         table.Gone(revision, Lost());
+                        table.Here(Orphans());
                         break;
+                    case "commentRangeStart" or "commentRangeEnd" when _xml["id"] is { } comment: Ranged(comment, false); break;
                 }
+        }
+
+        void Ranged(string comment, bool isInRow)
+        {
+            if (_xml.Name == "commentRangeStart")
+            {
+                _comments.Add(comment);
+                table.From(comment, isInRow);
+            }
+            else table.To(comment);
         }
 
         void Row(Place place)
@@ -645,6 +690,7 @@ internal sealed class DocxReader
                 table.Gone(gone, lost);
                 _gone++;
             }
+            if (gone is not null) Apart((revision, text) => table.Gone(revision, text));
 
             void Start()
             {
@@ -658,22 +704,31 @@ internal sealed class DocxReader
                     switch (_xml.Name)
                     {
                         case "trPr":
+                            var (gap, isHeader) = (0, false);
                             for (var inner = _xml.Enter(); _xml.Next(inner);)
                                 switch (_xml.Name)
                                 {
-                                    case "gridBefore":
-                                        Start();
-                                        table.Skip(_xml.Int("val") ?? 0);
-                                        break;
-                                    case "tblHeader" when _xml.On && headers == table.Rows - (started ? 1 : 0): headers++; break;
+                                    case "gridBefore": gap = _xml.Int("val") ?? 0; break;
+                                    case "tblHeader": isHeader = _xml.On; break;
                                     case "hidden" when _xml.On: place = place with { Hidden = true }; break;
                                     case "ins": place = place with { Change = Revised() }; break;
                                     case "del": gone = Revised(); break;
                                 }
+                            // That a row is gone stands behind the rest, and then the rest says nothing of the table.
+                            if (gone is not null) break;
+                            if (isHeader && headers == table.Rows - (started ? 1 : 0)) headers++;
+                            if (gap > 0) { Start(); table.Skip(gap); }
                             break;
                         case not "tblPrEx" when gone is not null:
-                            if (lost is null) lost = new(); else if (_xml.Name == "tc") lost.Append('\t');
+                            if (lost is null) lost = new();
+                            else if (_xml.Name == "tc")
+                            {
+                                _context.Characters(1);
+                                lost.Append('\t');
+                            }
+                            _whole = gone;
                             Lost(lost);
+                            _whole = null;
                             break;
                         case "tc":
                             Start();
@@ -681,13 +736,35 @@ internal sealed class DocxReader
                             break;
                         case "ins" or "moveTo": Cells(place with { Change = Revised() }); break;
                         case "sdt" or "sdtContent" or "customXml" or "smartTag": Cells(place); break;
+                        case "del" or "moveFrom":
+                            Start();
+                            Removed(Revised(), Lost());
+                            break;
+                        case "commentRangeStart" or "commentRangeEnd" when _xml["id"] is { } comment: Ranged(comment, true); break;
                     }
             }
+        }
+
+        // What was taken out of a row before the row went, or a cell before the cell did.
+        void Apart(Action<Revision, StringBuilder> give)
+        {
+            if (!_again) foreach (var (revision, text) in _apart) give(revision, text);
+            _apart.Clear();
+            table.Here(Orphans());
+        }
+
+        // Cells that are gone leave the others to move up.
+        void Removed(Revision revision, StringBuilder text)
+        {
+            if (text.Length > 0) table.Mark([new(MarkKind.Change, 0) { Revision = revision, Gone = text }]);
+            Apart((other, before) => table.Mark([new(MarkKind.Change, 0) { Revision = other, Gone = before }]));
         }
 
         void Cell(Place place)
         {
             var columns = 1;
+            Revision? gone = null;
+            StringBuilder? lost = null;
             bool below = false, beside = false;
             var blocks = new List<Block>();
             for (var at = _xml.Enter(); _xml.Next(at);)
@@ -700,8 +777,21 @@ internal sealed class DocxReader
                             case "hMerge": beside = _xml.Val is not "restart"; break;
                             case "shd": place = place with { Behind = DocxStyles.Shade(_xml) ?? place.Behind }; break;
                             case "cellIns": place = place with { Change = Revised() with { Kind = ChangeKind.Inserted } }; break;
+                            case "cellDel": gone = Revised(); break;
                         }
+                else if (gone is not null)
+                {
+                    _whole = gone;
+                    Lost(lost ??= new());
+                    _whole = null;
+                }
                 else Flow(blocks, place);
+            if (gone is not null)
+            {
+                if (_again) lost = null; else if (lost?.Length > 0) _gone++;
+                Removed(gone, lost ?? new());
+                return;
+            }
             // Text in a cell that goes on with the one above is not shown, and Word leaves none there.
             if ((below || beside) && !blocks.Exists(static b => b is not Trace))
             {
@@ -733,9 +823,19 @@ internal sealed class DocxReader
             if (!_mainRelations.TryGetValue(id, out var relation) || relation.External || !seen.Add(relation.Target)) continue;
             var blocks = new List<Block>();
             Other(relation.Target, () => Children(blocks, new(header ? BlockRole.PageHeader : BlockRole.PageFooter, null)));
-            if (blocks.Count > 0 && texts.Add(header + string.Join('\n', blocks.Where(static b => b is not Trace).Select(b => b is TextBlock t ? t.Text : b is Table table ? string.Join('\t', table.Cells.Select(c => c.Text)) : ""))))
+            if (blocks.Count > 0 && texts.Add(header + string.Join('\n', blocks.Where(static b => b is not Trace).Select(b => b is TextBlock t ? t.Text : b is Table table ? string.Join('\t', table.Cells.Select(c => c.Text)) : "")) + Noted(blocks)))
                 (header ? before : after).AddRange(blocks);
         }
+    }
+
+    /// <summary>What was changed in some blocks, so that two headers with the same text but other changes are not taken for one.</summary>
+    private static string Noted(List<Block> blocks)
+    {
+        var to = new StringBuilder();
+        foreach (var block in blocks)
+            foreach (var mark in block switch { Trace trace => trace.Marks, TextBlock text => text.Marks, Table table => table.Marks.Select(m => m.Mark), _ => [] })
+                if (mark.Revision is { } revision) to.Append('\u0001').Append(revision.Kind).Append(revision.Author).Append('\u0002').Append(mark.At).Append(' ').Append(mark.Length).Append(mark.Gone);
+        return to.ToString();
     }
 
     /// <summary>Reads another part of the document from its outermost element.</summary>

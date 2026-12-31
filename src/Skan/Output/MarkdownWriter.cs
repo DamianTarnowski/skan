@@ -57,8 +57,17 @@ internal static class MarkdownWriter
     {
         if (block is Table table)
         {
-            if (review.Of(index, table) is not var (whole, cells)) return false;
-            Write(to, whole, options, (review, cells));
+            foreach (var piece in review.Beside(index, behind: false))
+            {
+                review.Write(to, piece, false, false);
+                Gap(to);
+            }
+            if (review.Of(index, table) is var (whole, cells)) Write(to, whole, options, (review, cells)); else Write(to, block, options);
+            foreach (var piece in review.Beside(index, behind: true))
+            {
+                Gap(to);
+                review.Write(to, piece, false, false);
+            }
             return true;
         }
         if (review.Of(index) is not { } pieces) return false;

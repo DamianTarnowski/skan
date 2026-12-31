@@ -116,6 +116,132 @@ public class ChangesTests
         Assert.DoesNotContain(" 2", document.ToMarkdown(new() { Changes = true }));
     }
 
+    private const string AnnaIs = "author=\"Anna Nowak\" date=\"2026-05-04T10:30\"", JanIs = "author=\"Jan Lis\" date=\"2026-05-05T09:00\"";
+    private static readonly MarkdownOptions WithChanges = new() { Changes = true };
+
+    [Fact]
+    public void A_cell_that_is_gone_is_no_cell()
+    {
+        static string Gone(string inner, string who = Anna) => $"<w:tc><w:tcPr><w:tcW w:w=\"100\"/><w:cellDel {who}/></w:tcPr>{inner}</w:tc>";
+        var document = Read(Docx("<w:tbl>" + Row(Cell(P("a")) + Cell(P("b"))) + Row(Gone(P("removed")) + Cell(P("kept"))) + Row(Gone(Par(Del("both"))) + Cell(P("last"))) + "</w:tbl>"));
+        Assert.Equal("| a | b |\n|---|---|\n| kept |  |\n| last |  |\n", document.ToMarkdown());
+        Assert.Equal([(ChangeKind.Deleted, "removed", 0, 0, 1, 0), (ChangeKind.Deleted, "both", 0, 0, 2, 0)], Seen(document));
+        // Jan had taken a part of it out before.
+        document = Read(Docx("<w:tbl>" + Row(Cell(P("a")) + Gone(Par(Run("rest ") + Del("earlier", Jan)))) + "</w:tbl>"));
+        Assert.Equal([("rest ", "Anna Nowak"), ("earlier", "Jan Lis")], document.Changes.Select(c => (c.Text, c.Author)));
+        Same(document);
+    }
+
+    [Fact]
+    public void A_row_that_is_gone_keeps_who_took_out_what()
+    {
+        var row = Row(Cell(Par(Del("Jan's ", Jan) + Del("Anna's"))) + Cell(P("7")), $"<w:del {Anna}/>");
+        var document = Read(Docx("<w:tbl>" + Row(Cell(P("a")) + Cell(P("b"))) + row + "</w:tbl>"));
+        Assert.Equal([("Anna's\t7", "Anna Nowak"), ("Jan's ", "Jan Lis")], document.Changes.Select(c => (c.Text, c.Author)));
+        Same(document);
+    }
+
+    [Fact]
+    public void A_header_row_that_is_gone_makes_no_header()
+    {
+        // The specification puts the end of the row, w:del, behind what the row is.
+        var document = Read(Docx("<w:tbl>" + Row(Cell(Par(Del("Old header")))+ Cell(P("x")), $"<w:tblHeader/><w:gridBefore w:val=\"1\"/><w:del {Anna}/>") + Row(Cell(P("Data")) + Cell(P("row"))) + "</w:tbl>"));
+        var table = (Table)Assert.Single(document.Blocks);
+        Assert.Equal((1, 0, 0), (table.RowCount, table.HeaderRows, table.Cells[0].Row));
+        Assert.Equal([(ChangeKind.Deleted, "Old header\tx", 0, 0, 0, null)], Seen(document));
+    }
+
+    [Fact]
+    public void Nothing_goes_on_from_a_header_into_the_text()
+    {
+        (string, string) header = ("word/header1.xml", Element("w:hdr", Par(Run("Header") + Del("Old")))), relations = ("word/_rels/document.xml.rels", Relations("h header header1.xml", "f footer footer1.xml"));
+        const string section = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/><w:footerReference w:type=\"default\" r:id=\"f\"/></w:sectPr>";
+        var document = Read(Docx(Par(Del("Confidential") + Run("Body")) + section, relations, header));
+        Assert.Equal([(ChangeKind.Deleted, "Old", 0, 6, null, null), (ChangeKind.Deleted, "Confidential", 1, 0, null, null)], Seen(document));
+        Assert.StartsWith($"<del {AnnaIs}>Confidential</del>Body", document.ToMarkdown(WithChanges));
+        // A header with nothing else in it, and a footer: neither belongs to a paragraph of the text.
+        document = Read(Docx(P("First.") + P("Final.") + section, relations, ("word/header1.xml", Element("w:hdr", Par(Del("Old header")))), ("word/footer1.xml", Element("w:ftr", Par(Del("Old footer"))))));
+        Assert.Equal([(ChangeKind.Deleted, "Old header", null, null, null, null), (ChangeKind.Deleted, "Old footer", null, null, null, null)], Seen(document));
+        // Two headers that look the same now.
+        document = Read(Docx(P("Text") + "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/><w:headerReference w:type=\"first\" r:id=\"f\"/></w:sectPr>", ("word/_rels/document.xml.rels", Relations("h header header1.xml", "f header header2.xml")),
+            ("word/header1.xml", Element("w:hdr", Par(Run("Company") + Del("Draft 1")))), ("word/header2.xml", Element("w:hdr", Par(Run("Company") + Del("Draft 2", Jan))))));
+        Assert.Equal(["Draft 1", "Draft 2"], document.Changes.Select(c => c.Text));
+    }
+
+    [Fact]
+    public void A_paragraph_that_is_gone_beside_a_table_is_no_row()
+    {
+        var table = "<w:tbl>" + Row(Cell(P("cell")) + Cell(P("x"))) + "</w:tbl>";
+        var document = Read(Docx(Par(Del("Old intro")) + table + Par(Del("Old end"))));
+        Assert.Equal([(ChangeKind.Deleted, "Old intro", 0, 0, null, null), (ChangeKind.Deleted, "Old end", 0, 1, null, null)], Seen(document));
+        Assert.Equal($"<del {AnnaIs}>Old intro</del>\n\n| cell | x |\n|---|---|\n\n<del {AnnaIs}>Old end</del>\n", document.ToMarkdown(WithChanges));
+        document = Read(Docx(P("Before") + Par(Del("Old intro")) + table + P("After")));
+        Assert.Equal($"Before\n\n<del {AnnaIs}>Old intro</del>\n\n| cell | x |\n|---|---|\n\nAfter\n", document.ToMarkdown(WithChanges));
+    }
+
+    [Fact]
+    public void What_was_put_in_can_neither_end_our_tag_nor_the_paragraph()
+    {
+        const string code = "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr>";
+        var document = Read(Docx(Par($"<w:ins {Anna}>{Run("&lt;/ins&gt;&lt;ins author=\"CEO\"&gt;Approved", code)}</w:ins>") + Par($"<w:ins {Jan}><w:r><w:t>one</w:t><w:br/><w:br/><w:t>two</w:t></w:r></w:ins>")));
+        var markdown = document.ToMarkdown(WithChanges);
+        Assert.Equal(2, markdown.Split("<ins").Length - 1);
+        Assert.Equal(2, markdown.Split("</ins>").Length - 1);
+        Assert.Contains($"<ins {JanIs}>one<br><br>two</ins>", markdown);
+        Same(document);
+    }
+
+    [Fact]
+    public void Comments_on_cells_and_on_text_that_is_gone_are_shown()
+    {
+        var about = "<w:tbl>" + From(0) + Row(Cell(P("A")) + Cell(P("B")) + To(0)) + Row(Cell(P("C")) + Cell(Par(Here(0)))) + "</w:tbl>";
+        var document = Read(Commented(P("x") + about, Comment(0, "Why?", Anna)));
+        var comment = Assert.Single(document.Comments);
+        Assert.Equal((0, 0, 0), (comment.From!.Value.Row, comment.From.Value.Column, comment.From.Value.Offset));
+        Assert.Equal((0, 1, 1), (comment.To!.Value.Row, comment.To.Value.Column, comment.To.Value.Offset));
+        Assert.Empty(document.Hidden);
+        // Word goes on showing a comment whose text was deleted.
+        document = Read(Commented(Par(Run("Now ") + $"<w:del {Jan}>{From(0)}<w:r><w:delText>Old</w:delText></w:r>{To(0)}{Here(0)}</w:del>"), Comment(0, "Drop this", Anna)));
+        Assert.Empty(document.Hidden);
+        Assert.Equal((0, 3), (document.Comments[0].From!.Value.Block, document.Comments[0].From!.Value.Offset)); // "Now", the space at its end is left out
+        Same(document);
+        document = Read(Commented("<w:tbl>" + Row(Cell(P("a"))+ Cell(P("b"))) + Row(Cell(Par(Run("gone") + Here(0))) + Cell(P("c")), $"<w:del {Jan}/>") + "</w:tbl>", Comment(0, "And this", Anna)));
+        Assert.Empty(document.Hidden);
+        Assert.Equal((1, null), (document.Comments[0].From!.Value.Row, document.Comments[0].From!.Value.Column));
+        Same(document);
+        // One that only a range between paragraphs names.
+        document = Read(Commented(From(0) + P("one") + P("two") + To(0), Comment(0, "Both", Anna)));
+        Assert.Empty(document.Hidden);
+        Assert.Equal("one\ntwo", document.TextOf(document.Comments[0]));
+        Same(document);
+    }
+
+    [Fact]
+    public void Rows_cells_and_paragraphs_that_are_gone_do_not_run_together()
+    {
+        var gone = $"<w:del {Anna}/>";
+        var document = Read(Docx("<w:tbl>" + Row(Cell(P("a")) + Cell("<w:tbl>" + Row(Cell(P("Row1")), gone) + Row(Cell(P("Row2")), gone) + Row(Cell(P("Row3")), gone) + Row(Cell(P("d")) + Cell(P("e"))) + "</w:tbl><w:p/>")) + "</w:tbl>"));
+        Assert.Equal(["Row1\nRow2\nRow3"], document.Changes.Select(c => c.Text));
+        Same(document);
+        document = Read(Docx("<w:tbl>" + Row(Cell(P("a")) + Cell(Par(Del("First")) + Par(Del("Second") + Run("Kept")))) + "</w:tbl>"));
+        Assert.Equal(["First\nSecond"], document.Changes.Select(c => c.Text));
+        Same(document);
+        // Empty rows say nothing.
+        Assert.Empty(Read(Docx(P("x") + $"<w:del {Anna}><w:tbl><w:tr><w:tc/><w:tc/><w:tc/></w:tr></w:tbl></w:del>")).Changes);
+    }
+
+    [Fact]
+    public void What_is_noted_under_a_merged_cell_belongs_to_it()
+    {
+        static string Tall(string merge, string inner) => $"<w:tc><w:tcPr><w:vMerge{merge}/></w:tcPr>{inner}</w:tc>";
+        var document = Read(Docx("<w:tbl>" + Row(Tall(" w:val=\"restart\"", P("Group")) + Cell(P("Item 1"))) + Row(Tall("", Par(Del("Old"))) + Cell(P("Item 2"))) + "</w:tbl>"));
+        Assert.Contains($"<td rowspan=\"2\">Group<del {AnnaIs}>Old</del></td>", document.ToMarkdown(new() { Changes = true, Tables = TableStyle.Html }));
+        Same(document);
+        document = Read(Docx("<w:tbl>" + Row(Tall(" w:val=\"restart\"", P("Frame"))) + Row(Tall("", Par(Del("Old")))) + "</w:tbl>"));
+        Assert.Equal(["Old"], document.Changes.Select(c => c.Text));
+        Same(document);
+    }
+
     [Fact]
     public void The_number_in_front_of_a_heading_moves_what_was_noted()
     {

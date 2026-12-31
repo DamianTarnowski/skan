@@ -65,19 +65,19 @@ internal sealed class TextBuilder
     }
 
     /// <summary>Appends the marks of a text that was appended at <paramref name="from"/>, or of a paragraph of which nothing else is left.</summary>
-    public void Append(ReadContext context, int from, IReadOnlyList<TextMark> marks, bool apart = false)
+    public void Append(ReadContext context, int from, IReadOnlyList<TextMark> marks, char between = '\0')
     {
         foreach (var mark in marks)
         {
-            var at = apart ? from : from + mark.At;
+            var at = from + mark.At;
             if (mark.Gone is { } gone && _marks is [.., { Gone: { } before } last] && last.At == at && last.Revision!.Joins(mark.Revision!))
             {
-                if (apart) before.Append('\n');
+                if (between != '\0') before.Append(between);
                 before.Append(gone);
                 _marks[^1] = last with { Revision = mark.Revision };
             }
             else Add(context, mark with { At = at });
-            apart = false;
+            between = '\0';
         }
     }
 
@@ -107,9 +107,9 @@ internal sealed class TextBuilder
     }
 
     /// <summary>Appends another text with its spans and its marks.</summary>
-    public void Append(string text, IReadOnlyList<TextSpan> spans, IReadOnlyList<TextMark> marks, ReadContext context)
+    public void Append(string text, IReadOnlyList<TextSpan> spans, IReadOnlyList<TextMark> marks, ReadContext context, char between = '\0')
     {
-        Append(context, Text.Length, marks);
+        Append(context, Text.Length, marks, between);
         Append(text, spans);
     }
 
