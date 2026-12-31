@@ -36,16 +36,22 @@ public sealed partial record Table
 
     /// <summary>
     /// The table as CSV (RFC 4180). A text that a spreadsheet would run as a formula (it starts with =, +, -, @) gets an apostrophe in front, unless it is a number, because the
-    /// table comes from a file of a stranger.
+    /// table comes from a file of a stranger. Rows and columns in which nothing begins stay, so that numbers of columns mean the same as in the table, unless there is hardly
+    /// anything else in it.
     /// </summary>
     public string ToCsv(char separator = ',')
     {
         var to = new StringBuilder();
+        var shape = new TableShape(this);
+        var isWide = (long)shape.Rows * ColumnCount + RowCount > 100_000_000 || shape.IsScattered;
         int row = 0, column = 0;
         foreach (var cell in Cells)
         {
-            for (; row < cell.Row; row++, column = 0) to.Append("\r\n");
-            for (; column < cell.Column; column++) to.Append(separator);
+            var (below, right) = isWide ? (shape.Row(cell.Row), shape.Column(cell.Column)) : (cell.Row, cell.Column);
+            for (; row < below; row++, column = 0) to.Append("\r\n");
+            if (!shape.IsScattered) for (; column < right; column++) to.Append(separator);
+            else if (column > 0) to.Append(separator);
+            if (shape.IsScattered) column = 1;
             var text = cell.Text;
             if (text.Length > 1 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' && cell.Number is null && !IsNumber(text)) text = "'" + text;
             if (text.AsSpan().ContainsAny(separator, '"', '\n') || text.Contains('\r')) text = "\"" + text.Replace("\"", "\"\"") + "\"";
