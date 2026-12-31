@@ -13,7 +13,7 @@ internal static class ReadCommand
         {
             FirstPage = arguments.FirstPage,
             LastPage = arguments.LastPage,
-            Password = arguments.Password ?? (Environment.GetEnvironmentVariable("SKAN_PASSWORD") is { Length: > 0 } password ? password : null),
+            Password = arguments.PasswordGiven,
             Words = arguments.Shape is Shape.Json or Shape.Matches or Shape.Chunks,
         };
         try

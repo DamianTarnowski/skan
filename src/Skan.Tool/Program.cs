@@ -25,6 +25,8 @@ namespace Skan.Tool
                 case { Version: true }:
                     output.Write(AppVersion.Text + "\n");
                     return Good;
+                case { Take.Count: > 0 } arguments:
+                    return await TakeCommand.RunAsync(arguments, output).ConfigureAwait(false);
                 case var arguments:
                     return await ReadCommand.RunAsync(arguments, output).ConfigureAwait(false);
             }

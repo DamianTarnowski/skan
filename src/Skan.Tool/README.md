@@ -14,10 +14,11 @@ skan report.pdf --chunks                      # pieces for a search index, one J
 skan report.pdf --find "net income"           # the page and the rectangles of a quotation
 skan report.pdf --hidden                      # text people would not see
 skan mail.eml --attachments saved             # saves the files inside under safe names
+skan report.pdf --take 2,5-7 -o pages.pdf     # these pages as a new, small PDF
 cat report.pdf | skan -                       # from the standard input
 ```
 
-The output is UTF-8, warnings go to the standard error. It ends with 0 when the document was read, 1 when `--find` found nothing, 2 when the command was wrong, 3 when the document was refused.
+The output is UTF-8, warnings go to the standard error. It ends with 0 when the document was read, 1 when `--find` found nothing, 2 when the command was wrong, 3 when the document was refused. `--take` and `--attachments` never write over a file that exists; `-o` with a text does, as `>` would.
 
 ## MCP server
 
@@ -32,6 +33,9 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 | `read_document` | The text as Markdown with page marks, in parts of a chosen size, for all pages or some |
 | `find_quote` | Whether a quotation really stands in the document, on which page and where on it |
 | `list_attachments` | Files inside a mail or a PDF, which the other tools can open |
-| `document_info` | Format, pages, title, headings, pages that need OCR, and text hidden from people |
+| `document_info` | Format, pages, title, headings, pages that are only a scan, and text hidden from people |
+| `view_scanned_pages` | The pages of a PDF that are only pictures, as PNG or JPEG, for a model that can see |
+
+Skan recognises no letters itself. `view_scanned_pages` lets the model read a scan with its own eyes, at most 3.75 MB of pictures in one answer; the answer names the pages that were left out and how to ask for them. JPEG 2000 and JPEG in the colours of a printing press are not accepted by models, so of these pages it only says so.
 
 It reads only files in the folders given with `--root` (the current one when there is none), also when a link leads elsewhere, and writes nothing. The text of a document is marked as data, so that a model does not take it for instructions, and text hidden from people is reported apart from the rest. That lowers the risk of a document steering the model; it does not take it away.

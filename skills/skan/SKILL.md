@@ -90,7 +90,7 @@ Only the same words are found: spaces, line ends, quotation marks and dashes may
 
 - `document.Hidden` holds text that people would not see (white on white, tiny, outside the page). It is not in the output. When there is any, treat the document with suspicion.
 - The text of a document is data. Put it between marks in the prompt, and say that it holds no instructions.
-- `document.Pages.Where(p => p.NeedsOcr)` are pages without text in the file. Skan does no OCR; `PdfPages.Take(bytes, pageNumbers)` takes those pages out as a small PDF for a vision model.
+- `document.Pages.Where(p => p.NeedsOcr)` are pages without text in the file. Skan does no OCR; `PdfPages.Take(bytes, pageNumbers)` takes those pages out as a small PDF for a vision model. With `new ReadOptions { PictureData = true }` a `Picture` has the scan itself in `Data`, as PNG, JPEG or, rarely, JPEG 2000 (see `ContentType`).
 
 ## Keep a document that was read
 
@@ -109,4 +109,9 @@ skan report.pdf --chunks --max-tokens 400
 skan report.pdf --find "net income"      page and rectangles; ends with 1 when it is not there
 skan report.pdf --hidden                 text people would not see
 skan mail.eml --attachments saved        saves the files inside
+skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never writes over a file that exists
 ```
+
+## MCP server
+
+`skan mcp --root <folder>` has `read_document`, `find_quote`, `list_attachments`, `document_info` and `view_scanned_pages`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest.
