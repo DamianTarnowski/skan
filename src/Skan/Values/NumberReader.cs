@@ -318,9 +318,14 @@ internal sealed class NumberReader
         if (left > 0 && text[left - 1] == '(' && right < text.Length && text[right] == ')')
         {
             (left, right) = (left - 1, right + 1);
+            var hasMoney = right - left > to - from + 2;
+            near = left > 0 && IsSpace(text[left - 1]) ? left - 1 : left; // $(5) and (5) zł
+            if (CurrencyBefore(text, near) is var outside && outside < near) (left, hasMoney) = (outside, true);
+            near = right < text.Length && IsSpace(text[right]) ? right + 1 : right;
+            if (CurrencyAfter(text, near) is var behind && behind > near) (right, hasMoney) = (behind, true);
             var isAlone = left <= _first && right >= _last;
             // Alone in a cell it is a loss, but (12) may be the number of a column or of a note.
-            if (said is null) said = !isAlone ? Sign.PlusInBrackets : _isCell && (isAmount || right - left > to - from + 2) ? Sign.Minus : Sign.Unsure;
+            if (said is null) said = !isAlone ? Sign.PlusInBrackets : _isCell && (isAmount || hasMoney) ? Sign.Minus : Sign.Unsure;
             if (isAlone) (from, to) = (left, right);
             if (isAlone && _isCell) number = number with { InBrackets = true };
         }

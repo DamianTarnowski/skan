@@ -67,7 +67,7 @@ Spans come in order and do not overlap.
 A **part** says where a piece of a text stands when the end of a page or a column cuts it: `start`, `length`, `page`, `bounds`. Parts come in order, with nothing but a space between them; the
 `page` and `bounds` of the block are those of the first. A text that stands in one place has none.
 
-A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
+A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text, in a sheet; it may have more digits than a double holds), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
 Cells come row by row; empty ones are left out.
 
 ## Changes and comments

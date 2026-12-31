@@ -110,6 +110,28 @@ string Cite(Document document, string quote)
 
 Only the same words are found: spaces, line ends, quotation marks and dashes may differ, anything else may not. An empty list means that the model made the quotation up or changed it. A quotation with "..." in the middle has to be looked up as two.
 
+## Check a number or a date that a model took out
+
+```csharp
+bool IsThere(Document document, decimal amount, DateOnly due) =>
+    document.LocateNumber(amount).Any(m => m.Kind != QuoteMatchKind.Uncertain) && document.LocateDate(due).Any(m => m.Kind != QuoteMatchKind.Uncertain);
+```
+
+`1234.5m` is found in "1 234,50 zł" and in "$1,234.50", but not in "11 234,50" or "-1 234,50". Do not turn the value into text and search for that. `Uncertain` means that the place can be read in two ways ("1,234", "03/04/2026"): show it to a person. `match.Text` is what is printed, without the currency, so check the currency yourself.
+
+## Numbers of a table
+
+```csharp
+foreach (var table in document.Blocks.OfType<Table>())
+{
+    var mark = document.FindDecimalMark();               // for tables that do not tell themselves how numbers are written
+    IReadOnlyList<decimal?> values = table.Values(mark); // in the order of table.Cells; null when it is not simply a number
+    foreach (var record in table.Records(mark))
+        Console.WriteLine($"{record.Label}: {string.Join(", ", record.Fields.Select(f => $"{f.Name} = {f.Value?.ToString() ?? f.Text}"))}");
+    string forModel = table.ToRecordsJson(mark);         // {"Item":"Rent","2026 / amount":1234.5,"2026 / change %":"5,2%"}
+}
+```
+
 ## Before a language model gets the text
 
 - `document.Hidden` holds text that people would not see (white on white, tiny, outside the page). It is not in the output. When there is any, treat the document with suspicion.

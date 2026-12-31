@@ -267,6 +267,8 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("zł - 12,00", "-12")]
     [InlineData("(12,00)", "-12")]
     [InlineData("(12 zł)", "-12")]
+    [InlineData("$(1,234.50)", "-1234.50")]
+    [InlineData("(12) zł", "-12")]
     [InlineData("12,00-", "-12")]
     [InlineData("+3,5", "3.5")]
     [InlineData("5,2%", "0.052")]
