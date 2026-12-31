@@ -18,7 +18,22 @@ Adobe publishes under the BSD 3-Clause licence:
   https://github.com/adobe-type-tools/cmap-resources
   Copyright 1990-2023 Adobe. All rights reserved.
 
-The licence of these:
+The licence of these is given below. The widths of the letters of the standard
+fonts, in the same folder, are taken from the
+
+  Font Metrics for the 14 PDF Core Fonts
+  Copyright (c) 1985, 1987, 1989, 1990, 1991, 1992, 1993, 1997
+  Adobe Systems Incorporated. All Rights Reserved.
+
+  This file and the 14 PostScript(R) AFM files it accompanies may be used,
+  copied, and distributed for any purpose and without charge, with or without
+  modification, provided that all copyright notices are retained; that the AFM
+  files are not distributed without this file; that all modifications to this
+  file or any of the AFM files are prominently noted in the modified file(s);
+  and that this paragraph is not modified. Adobe Systems has no responsibility
+  or obligation to support the use of the AFM files.
+
+The AFM files themselves are not part of Skan. The licence of the first two:
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are

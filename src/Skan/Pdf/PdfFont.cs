@@ -11,20 +11,6 @@ internal sealed class PdfFont
 {
     private const int LastCid = 65535;
 
-    // Helvetica and Times, characters 32 to 126, for files that leave the widths of the standard fonts out.
-    private static ReadOnlySpan<short> Helvetica =>
-    [
-        278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-    ];
-    private static ReadOnlySpan<short> Times =>
-    [
-        250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444,
-        921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500,
-        333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
-    ];
-
     private readonly PdfFile _file;
     private readonly ReadContext _context;
     private readonly FontChar[] _simple = [];
@@ -287,8 +273,8 @@ internal sealed class PdfFont
         }
         else if (!IsType3)
         {
-            var table = Name.Contains("Times", StringComparison.OrdinalIgnoreCase) || Name.Contains("Serif", StringComparison.OrdinalIgnoreCase) ? Times : Helvetica;
-            for (var i = 32; i < 256; i++) widths[i] = Name.Contains("Cour", StringComparison.OrdinalIgnoreCase) ? 0.6 : i < 127 ? table[i - 32] * 0.001 : 0.556;
+            var standard = new StandardWidths(Name, flags);
+            for (var i = 0; i < 256; i++) widths[i] = standard.Of(i, text[i]);
         }
         var chars = new FontChar[256];
         for (var i = 0; i < 256; i++) chars[i] = new(Known(_toUnicode?.Text((uint)i)) ?? Known(text[i]), widths[i], i == 32);

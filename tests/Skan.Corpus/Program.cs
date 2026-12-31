@@ -16,7 +16,7 @@ string Value(string name, string otherwise) => Array.IndexOf(args, name) is >= 0
 var (mode, input, output) = (args[0], args[1], args[2]);
 Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
-Directory.CreateDirectory(output);
+if (mode is not ("glyphs" or "tagged")) Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 if (mode == "ai")
 {
@@ -32,6 +32,14 @@ if (mode == "lines")
     var frame = Skan.Pdf.Layout.Frame.Of(drawing);
     foreach (var line in Skan.Pdf.Layout.LineBuilder.Lines(Skan.Pdf.Layout.WordBuilder.Words(drawing, frame.Turn, _ => true), context).OrderBy(l => l.Base))
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{line.Base,6:F1} {line.Left,6:F1}-{line.Right,-6:F1} {line.Size,5:F1} {(line.IsBold ? "b" : " ")} {line.Text}"));
+    return;
+}
+if (mode == "glyphs")
+{
+    // glyphs <file> <page>
+    var context = new ReadContext(new(), new(), default);
+    var file = new Skan.Pdf.PdfFile(File.ReadAllBytes(input), context);
+    foreach (var g in new Skan.Pdf.PageReader(file, context).Read(file.Pages()[int.Parse(output, CultureInfo.InvariantCulture) - 1], 1).Glyphs) Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{g.Text}\t{g.X0:F2}\t{g.X1:F2}\t{g.Y0:F2}\t{g.Size:F2}\t{g.Angle}\t{g.Hidden}\t{g.Font?.Name}"));
     return;
 }
 if (mode == "tagged")
@@ -141,6 +149,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
                 "words" when document.Pages.Count > 0 => string.Concat(document.Pages.SelectMany(p => p.Words).Select(w => w.Text + "\n")),
                 "hidden" => string.Concat(document.Hidden.Select(h => $"{h.Page}\t{h.Reason}\t{h.Text}\n")),
                 "md" => document.ToMarkdown(new() { Styles = !args.Contains("--plain"), PageHeadersAndFooters = args.Contains("--frames"), Tables = args.Contains("--pipes") ? TableStyle.Pipes : TableStyle.HtmlWhenMerged }),
+                "tables" => string.Concat(document.Blocks.OfType<Table>().SelectMany((t, i) => t.Cells.Select(c => $"{i}\t{c.Page ?? t.Page}\t{c.Row}\t{c.Column}\t{c.RowSpan}\t{c.ColumnSpan}\t{c.Text.ReplaceLineEndings(" ").Replace('\t', ' ')}\n"))),
                 _ => document.ToText(),
             };
             detail = string.Join(' ', document.Warnings.Select(w => w.Kind).Distinct());

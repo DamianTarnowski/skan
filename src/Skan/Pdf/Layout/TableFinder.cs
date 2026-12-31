@@ -17,6 +17,7 @@ internal sealed class TableFinder(ReadContext context)
     private const double Near = 3;
     private const int MostRules = 6_000, MostCells = 40_000, MostLanes = 200;
 
+    private readonly List<Bounds> _grounds = []; // of the cells that are painted row by row
     private List<Tag?> _marks = []; // what the tags say of each mark of the page
 
     /// <summary>The tables that lines show. Their words are taken out of <paramref name="words"/>.</summary>
@@ -38,8 +39,10 @@ internal sealed class TableFinder(ReadContext context)
             var f = frame.In(fill.Bounds);
             if (fill.Colour is not (< 0 or >= 0xFCFCFC) && f.Width >= 10 && f.Height >= 6 && f.Width * f.Height <= 0.5 * page.Width * page.Height) painted.Add(f);
         }
+        _grounds.Clear();
         foreach (var (f, isRow) in Rows(painted))
         {
+            if (isRow) _grounds.Add(f);
             if (isRow || f.Width > 40 && f.Height < 80) bands.AddRange(new Rule(f.Left, f.Top, f.Right, f.Top), new Rule(f.Left, f.Bottom, f.Right, f.Bottom));
             sides.AddRange(new Rule(f.Left, f.Top, f.Left, f.Bottom), new Rule(f.Right, f.Top, f.Right, f.Bottom));
         }
@@ -193,6 +196,25 @@ internal sealed class TableFinder(ReadContext context)
         public int Compare(double a, double b) => Math.Abs(a - b) < 1.5 ? 0 : a.CompareTo(b);
     }
 
+    /// <summary>A line between columns does not run through words. Where it does so again and again, it is the edge of a painted box, and no column ends there.</summary>
+    private bool Unstruck(List<double> xs, List<Rule> upright, List<LayoutWord> words, double top, double bottom)
+    {
+        context.Work((long)words.Count * xs.Count / 8 + 1);
+        for (var i = xs.Count - 2; i > 0; i--)
+        {
+            var x = xs[i];
+            int struck = 0, near = 0;
+            foreach (var w in words)
+            {
+                if (w.Angle != 0 || w.Left > x + 60 || w.Right < x - 60 || w.Top < top || w.Bottom > bottom) continue;
+                near++;
+                if (w.Left < x - 2 && w.Right > x + 2 && upright.Exists(v => Math.Abs(v.X0 - x) <= Near && v.Y0 <= w.Top + 2 && v.Y1 >= w.Bottom - 2)) struck++;
+            }
+            if (struck >= 2 && struck * 8 > near) xs.RemoveAt(i);
+        }
+        return xs.Count > 2;
+    }
+
     /// <summary>Whether it found any.</summary>
     private bool Lattice(List<Rule> across, List<Rule> down, List<LayoutWord> words, List<PlacedTable> tables, double filled)
     {
@@ -225,6 +247,7 @@ internal sealed class TableFinder(ReadContext context)
             if (top < ys[0] - 8) ys.Insert(0, top);
             if (bottom > ys[^1] + 8) ys.Add(bottom);
             if (ys.Count < 2 || xs.Count < 3 || (long)ys.Count * xs.Count > MostCells) continue;
+            if (!Unstruck(xs, upright, words, ys[0], ys[^1])) continue;
             if (Cells(level, upright, xs, ys, words, filled) is { } table) tables.Add(table);
         }
         return tables.Count > before;
@@ -265,7 +288,7 @@ internal sealed class TableFinder(ReadContext context)
             list.Add(word);
         }
         if (content.Count < 3 || content.Keys.Select(k => k % columns).Distinct().Count() < 2) return null;
-        if (rows == 1 && content.Values.Max(w => LineBuilder.Rows(w, context).Count) < 2) return null;
+        if (rows == 1 && (content.Values.Max(w => LineBuilder.Rows(w, context).Count) < 2 || _grounds.Where(g => g.Top > ys[0] + 5 && g.Bottom < ys[1] + 5 && g.Left > xs[0] - 5 && g.Right < xs[^1] + 5).Select(g => Math.Round(g.Top)).Distinct().Count() >= 2)) return null; // its rows are painted
         // The part of the grid each cell takes: from its corner as far right, then as far down, as it reaches.
         var cells = new List<GridCell>();
         var taken = new bool[rows * columns];
@@ -320,6 +343,8 @@ internal sealed class TableFinder(ReadContext context)
                 for (var i = 0; i < full.Count; i++) foreach (var word in full[i].Words) of[word] = i;
                 var filled = lines.Select(l => l.Select(w => of[w]).Distinct().Count()).ToList();
                 isSplit = filled.Count(f => f >= Math.Max(2, full.Count * 0.6)) >= 0.75 * lines.Count && lines.Count(l => l.Exists(w => of[w] == 0)) >= 0.7 * lines.Count;
+                // Numbers do not run over several lines.
+                isSplit |= full.Count >= 3 && lines.Count(l => l.GroupBy(w => of[w]).Count(g => g.All(w => IsNumber(w.Text))) >= 2) >= Math.Max(3, 0.5 * lines.Count);
                 if (isSplit)
                 {
                     var tops = lines.Select(l => l.Min(w => w.Top)).ToList();
