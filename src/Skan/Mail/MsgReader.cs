@@ -94,22 +94,24 @@ internal static class MsgReader
         return new(name ?? FileNames.For(type, number), data ?? []) { ContentType = type, IsInline = inline };
     }
 
-    /// <summary>The text: the page, the page packed into RTF, the plain text, or the RTF, whichever comes first and says something.</summary>
     private static IReadOnlyList<Block> Body(MsgProperties message, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)> attached)
     {
-        var charset = message.Int(0x3FDE) is { } page ? Charsets.Page(page)?.WebName : null;
-        var html = (message.Binary(0x1013) ?? message.OldBytes(0x1013)) is { Length: > 0 } bytes ? HtmlReader.Decode(bytes, charset) : message.String(0x1013);
-        var packed = message.Binary(0x1009);
-        RtfText? rtf = null;
-        if (html is null && packed is { Length: > 0 }) rtf = new RtfText(CompressedRtf.Unpack(packed, context), context);
-        if ((html ?? rtf?.Html()) is { } text && new HtmlPage(context, mail: true, attached).Read(text) is var read && read.Any(b => b is not Picture)) return read;
+        var html = (message.Binary(0x1013) ?? message.OldBytes(0x1013)) is { Length: > 0 } bytes ? HtmlReader.Decode(bytes, PageCharset(message.Int(0x3FDE))) : message.String(0x1013);
+        return Body(html, html is null ? message.Binary(0x1009) : null, message.String(0x1000), context, attached);
+    }
 
-        var plain = message.String(0x1000);
+    /// <summary>The text of a mail of Outlook: the page, the page packed into RTF, the plain text, or the RTF, whichever comes first and says something.</summary>
+    public static IReadOnlyList<Block> Body(string? html, byte[]? packed, string? plain, ReadContext context, Func<string, (string?, ReadOnlyMemory<byte>)>? attached)
+    {
+        var rtf = html is null && packed is { Length: > 0 } ? new RtfText(CompressedRtf.Unpack(packed, context), context) : null;
+        if ((html ?? rtf?.Html()) is { } text && new HtmlPage(context, mail: true, attached).Read(text) is var read && read.Any(b => b is not Picture)) return read;
+        if (rtf is { IsPlain: false, IsHtml: false } && rtf.Blocks() is { Count: > 0 } rich && (plain is null || rich.Exists(b => b is Table))) return rich;
         var blocks = new List<Block>();
-        if (rtf is not null && !rtf.IsPlain && !rtf.IsHtml && rtf.Blocks() is var rich && (plain is null || rich.Exists(b => b is Table))) return rich;
         if (plain is not null) MailText.Read(plain, false, false, blocks, context);
         return blocks;
     }
+
+    public static string? PageCharset(int? page) => Charsets.Page(page ?? 0)?.WebName;
 
     /// <summary>What meetings and contacts say in their properties and not in their text.</summary>
     private static List<Block> Details(MsgProperties message, MsgNames names)

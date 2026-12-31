@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 using Skan.Reading;
 
@@ -239,22 +238,23 @@ internal static class CsvReader
 /// <param name="point">The decimal sign of the file, or 0 when it is not known.</param>
 internal readonly struct CsvNumbers(char point)
 {
+    private static ReadOnlySpan<double> PowersOfTen => [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+
     /// <summary>The number, or null when it is none, or may be a code (it begins with a zero), or may mean two things ("1.234").</summary>
     public double? Read(ReadOnlySpan<char> text)
     {
         if (text.Length is 0 or > 24) return null;
         var body = text[0] == '-' ? text[1..] : text;
         if (body.IsEmpty || !char.IsAsciiDigit(body[0]) || !char.IsAsciiDigit(body[^1])) return null;
-        Span<char> plain = stackalloc char[25];
-        int length = 0, digits = 0, groups = 0, sinceGroup = 0;
+        var value = 0L;
+        int digits = 0, groups = 0, sinceGroup = 0;
         var fraction = -1; // digits after the decimal sign
-        if (text[0] == '-') plain[length++] = '-';
         foreach (var c in body)
         {
             if (char.IsAsciiDigit(c))
             {
-                plain[length++] = c;
-                digits++;
+                if (++digits > 15) return null;
+                value = value * 10 + c - '0';
                 if (fraction >= 0) fraction++; else sinceGroup++;
             }
             else if (c is ' ' or '\u00A0' or '\u202F' or '\'')
@@ -266,16 +266,17 @@ internal readonly struct CsvNumbers(char point)
             else if (c is '.' or ',')
             {
                 if (fraction >= 0 || point != '\0' && c != point || groups > 0 && sinceGroup != 3) return null;
-                plain[length++] = '.';
                 fraction = 0;
             }
             else return null;
         }
         if (groups > 1 && fraction < 0) return null; // "600 123 456" is as likely a telephone
-        if (digits > 15 || groups > 0 && fraction < 0 && sinceGroup != 3) return null;
+        if (groups > 0 && fraction < 0 && sinceGroup != 3) return null;
         var whole = digits - Math.Max(0, fraction);
         if (body[0] == '0' && whole > 1) return null;
         if (point == '\0' && fraction == 3 && whole <= 3 && body[0] != '0') return null;
-        return double.Parse(plain[..length], NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+        // Both are whole numbers that a double holds exactly, so the division rounds as reading the text would.
+        var number = fraction > 0 ? value / PowersOfTen[fraction] : value;
+        return text[0] == '-' ? -number : number;
     }
 }

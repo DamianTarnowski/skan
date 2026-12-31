@@ -24,6 +24,7 @@ internal sealed class EmlParts(ReadContext context)
     }
 
     private readonly List<Attachment> _attachments = [];
+    private readonly List<Block> _packed = []; // the text in a winmail.dat, for mails that have no other
     private readonly Dictionary<string, int> _identified = new(StringComparer.Ordinal);
     private int _parts;
     private bool _hasText;
@@ -37,6 +38,7 @@ internal sealed class EmlParts(ReadContext context)
         var shown = Part(headers, data[body..], 0, "text/plain", alternative: false);
         var blocks = new List<Block>();
         foreach (var part in shown) Add(part, blocks);
+        if (blocks.Count == 0) blocks.AddRange(_packed);
         var mail = new MailInfo
         {
             Subject = headers.Text("subject"),
@@ -213,6 +215,14 @@ internal sealed class EmlParts(ReadContext context)
     {
         var data = Decoded(headers, body);
         if (data.IsEmpty && name is null) return;
+        if (TnefReader.IsTnef(data.Span) && TnefReader.Read(data, context) is var (blocks, attachments) && (blocks.Count > 0 || attachments.Count > 0))
+        {
+            // Outlook packs files into winmail.dat, which nobody else can open.
+            if ((_parts += attachments.Count) > MostParts) throw TooMany();
+            _attachments.AddRange(attachments);
+            if (_packed.Count == 0) _packed.AddRange(blocks);
+            return;
+        }
         if (type is "message/rfc822" or "message/global")
         {
             name ??= Name(MimeHeaders.Read(data.Span, context, out _).Text("subject")) ?? Named(type);
