@@ -31,6 +31,8 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
         public int Next { get; set; }
         public bool Header { get; set; }
         public bool Used { get; set; }
+        /// <summary>Edges and merges of as many cells as the last row had.</summary>
+        public (IReadOnlyList<int> Edges, IReadOnlyList<int> Merged)? Fitted { get; set; }
     }
 
     private sealed class Table
@@ -218,17 +220,19 @@ internal sealed class RtfStory(ReadContext context, RtfHead head, List<Block> to
     }
 
     /// <summary>Makes the cells of a row and their edges agree in number.</summary>
-    private static EdgeRow Fitted(List<(string Text, IReadOnlyList<TextSpan> Spans)> cells, Row row)
+    private EdgeRow Fitted(List<(string Text, IReadOnlyList<TextSpan> Spans)> cells, Row row)
     {
         if (row.Merged.Count == 0) return new(cells, null, null, row.Header);
-        while (cells.Count < row.Merged.Count && cells.Count < 64) cells.Add(("", []));
-        IReadOnlyList<int> edges = row.Edges, merged = row.Merged;
-        if (cells.Count != merged.Count)
+        context.Work(cells.Count);
+        if (row.Fitted is not { } fitted || fitted.Merged.Count != cells.Count)
         {
-            var count = Math.Min(cells.Count, merged.Count);
+            // The same row is often used again and again, so what was made to fit is kept.
+            var count = Math.Min(cells.Count, row.Merged.Count);
             var more = Enumerable.Range(1, cells.Count - count);
-            (edges, merged) = ([.. edges.Take(count + 1), .. more.Select(i => row.Edges[count] + i * 100)], [.. merged.Take(count), .. more.Select(_ => 0)]);
+            fitted = cells.Count == row.Merged.Count ? (row.Edges, row.Merged) : ([.. row.Edges.Take(count + 1), .. more.Select(i => row.Edges[count] + i * 100)], [.. row.Merged.Take(count), .. more.Select(_ => 0)]);
+            row.Fitted = fitted;
         }
+        var (edges, merged) = fitted;
         // Text in a cell that only goes on with the one before is not shown by Word; it stays all the same.
         for (int i = 0, next; i < cells.Count; i = next)
         {
