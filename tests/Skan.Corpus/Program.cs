@@ -30,11 +30,17 @@ string Value(string name, string otherwise) => Array.IndexOf(args, name) is >= 0
 var (mode, input, output) = (args[0], args[1], args[2]);
 Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
-if (mode is not ("glyphs" or "tagged")) Directory.CreateDirectory(output);
+if (mode is not ("glyphs" or "tagged" or "two")) Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
 if (mode == "ai")
 {
     AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
+    return;
+}
+if (mode is "compare" or "same" or "two")
+{
+    var part = Value("--part", "work");
+    if (mode == "compare") CompareChecks.Plant(files, output, part, args.Contains("--cross"), int.Parse(Value("--every", "20"), CultureInfo.InvariantCulture)); else if (mode == "same") CompareChecks.Same(files, output, part, args.Contains("--bare")); else CompareChecks.Two(input, output);
     return;
 }
 if (mode is "values" or "locate")
