@@ -143,19 +143,42 @@ internal sealed class EmlParts(ReadContext context)
         bool Is(string name, string value) => parameters.TryGetValue(name, out var found) && found.Equals(value, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The text of the formatted mails there were before HTML (RFC 1896), without its marks.</summary>
+    /// <summary>The text of the formatted mails there were before HTML (RFC 1341 and 1896), without its marks.</summary>
     private static string Enriched(string text)
     {
         var to = new StringBuilder(text.Length);
-        for (var rest = text.AsSpan(); !rest.IsEmpty;)
+        var asWritten = 0;
+        for (var rest = text.ReplaceLineEndings("\n").AsSpan(); !rest.IsEmpty;)
         {
-            var open = rest.IndexOf('<');
-            to.Append(open < 0 ? rest : rest[..open]);
-            if (open < 0) break;
-            rest = rest[(open + 1)..];
+            var next = rest.IndexOfAny('<', '\n');
+            to.Append(next < 0 ? rest : rest[..next]);
+            if (next < 0) break;
+            rest = rest[next..];
+            if (rest[0] == '\n')
+            {
+                // One line break only folds a line; of several, all but one are meant.
+                var count = rest.IndexOfAnyExcept('\n');
+                if (count < 0) break;
+                if (count == 1 && asWritten <= 0) to.Append(' '); else to.Append('\n', asWritten > 0 ? count : count - 1);
+                rest = rest[count..];
+                continue;
+            }
+            rest = rest[1..];
             var close = rest.IndexOf('>');
-            if (rest.StartsWith("<") || close is < 0 or > 60) { to.Append('<'); if (rest.StartsWith("<")) rest = rest[1..]; continue; }
-            if (rest[..close] is "lt") to.Append('<'); else if (rest[..close] is "nl") to.Append('\n');
+            if (rest.StartsWith("<") || close is < 0 or > 60)
+            {
+                to.Append('<');
+                if (rest.StartsWith("<")) rest = rest[1..];
+                continue;
+            }
+            switch (rest[..close].ToString().ToLowerInvariant())
+            {
+                case "lt": to.Append('<'); break;
+                case "nl": to.Append('\n'); break;
+                case "paragraph" or "/paragraph" or "np": to.Append("\n\n"); break;
+                case "nofill": asWritten++; break;
+                case "/nofill": asWritten--; break;
+            }
             rest = rest[(close + 1)..];
         }
         return to.ToString();
