@@ -17,7 +17,7 @@ public class DocumentToolsTests
     public async Task A_model_works_with_one_document()
     {
         var tools = DocumentTools.For(Contract);
-        Assert.Equal(["read_document", "find_quote", "document_info", "find_values", "read_tables", "list_changes"], tools.Select(t => t.Name));
+        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes"], tools.Select(t => t.Name));
         Assert.All(tools, t => Assert.Equal("object", t.JsonSchema.GetProperty("type").GetString()));
         // Nothing here has a path, an attachment or a tool that shows pages.
         Assert.All(tools, t => Assert.DoesNotContain("path\"", t.JsonSchema.GetRawText()));

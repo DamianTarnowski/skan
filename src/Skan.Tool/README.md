@@ -37,6 +37,8 @@ The output is UTF-8, warnings go to the standard error. It ends with 0 when the 
 |---|---|
 | `read_document` | The text as Markdown with page marks, in parts of a chosen size, for all pages or some; in a mail with marks for what is quoted, forwarded or a signature, or only the new text |
 | `find_quote` | Whether a quotation really stands in the document, on which page and where on it |
+| `search_document` | The passages that have the most to do with a question, with their pages and, in a law or a contract, the addresses of their provisions; for a long document instead of reading all of it |
+| `read_provision` | What stands under "art. 7 ust. 2 pkt 3" or "Section 4.2(b)", with the words that introduce it; or the list of articles and chapters; says so when there is no such provision |
 | `find_values` | Whether amounts, percentages and dates stand in the document, however they are printed, with the words around them; many in one call, for a model to check itself before it answers |
 | `read_tables` | The tables, or the rows of one as records in which every value has the name of its column |
 | `list_changes` | Tracked changes and comments: who, when, what and where |

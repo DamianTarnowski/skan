@@ -56,6 +56,7 @@ internal static class Checks
         if (match.Page is { } page) to.WriteNumber("page", page);
         to.WriteString("printed", Json.Short(match.Text, 100));
         if (match.Kind != QuoteMatchKind.Exact) to.WriteString("match", Json.Name(match.Kind));
+        Law.At(to, document.Provisions(), match);
         if (match.Ranges is [var range, ..] && range.Block < document.Blocks.Count)
         {
             var block = document.Blocks[range.Block];

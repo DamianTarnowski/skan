@@ -24,12 +24,13 @@ internal static class Json
     /// <summary>An enum in the way of JSON: SameColour is "sameColour".</summary>
     public static string Name<T>(T value) where T : struct, Enum => value.ToString() is var name ? char.ToLowerInvariant(name[0]) + name[1..] : "";
 
-    public static void Write(Utf8JsonWriter to, QuoteMatch match)
+    public static void Write(Utf8JsonWriter to, QuoteMatch match, Action<Utf8JsonWriter>? more = null)
     {
         to.WriteStartObject();
         to.WriteString("match", Name(match.Kind));
         Pages(to, match.Page, match.LastPage);
         to.WriteString("text", match.Text);
+        more?.Invoke(to);
         Areas(to, match.Areas);
         to.WriteEndObject();
     }
@@ -41,6 +42,8 @@ internal static class Json
         to.WriteStartArray("headings");
         foreach (var heading in chunk.Headings) to.WriteStringValue(heading);
         to.WriteEndArray();
+        if (chunk.Address is { } address) to.WriteString("address", address);
+        if (chunk.LastAddress is { } last && last != chunk.Address) to.WriteString("lastAddress", last);
         if (chunk.Role != BlockRole.Body) to.WriteString("role", Name(chunk.Role));
         Pages(to, chunk.Page, chunk.LastPage);
         to.WriteNumber("tokens", chunk.Tokens);

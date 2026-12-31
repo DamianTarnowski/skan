@@ -73,7 +73,7 @@ public sealed class McpTests : IDisposable
         Assert.Equal("2026-07-28", discovered.GetProperty("supportedVersions")[0].GetString());
         Assert.Equal("skan", discovered.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         var listed = (await AskAsync($$$$"""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{ {{{{Meta}}}} }}""")).GetProperty("result");
-        Assert.Equal(["read_document", "find_quote", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
+        Assert.Equal(["read_document", "find_quote", "search_document", "read_provision", "document_info", "find_values", "read_tables", "list_changes", "list_attachments", "view_scanned_pages"], listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()));
         Assert.True(listed.GetProperty("ttlMs").GetInt64() > 0);
         Assert.Equal("public", listed.GetProperty("cacheScope").GetString());
         var other = await AskAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}""");
@@ -242,6 +242,66 @@ public sealed class McpTests : IDisposable
         Assert.Equal(("100007 klient", 7.5m), (rows[6].GetProperty("Konto").GetString(), rows[6].GetProperty("Saldo").GetDecimal()));
         Assert.Contains("There is no table 2", TextOf(await CallAsync("read_tables", """{"path":"saldo.csv","table":2}""")));
         Assert.Contains("No table was found", TextOf(await CallAsync("read_tables", """{"path":"mail.eml","table":1}""")));
+    }
+
+    private const string Act = "<h1>USTAWA o składaniu latawców</h1><p>Rozdział 1</p><p>Przepisy ogólne</p><p>Art. 1. Ustawa określa zasady składania latawców.</p>"
+        + "<p>Art. 2. 1. Zwalnia się z opłaty:</p><p>1) dzieci do lat 12;</p><p>2) osoby, które składają latawiec po raz pierwszy.</p><p>2. Zwolnienie trwa 14 dni.</p>"
+        + "<p>Rozdział 2</p><p>Kary</p><p>Art. 3. Kto puszcza latawiec bez ogona, podlega karze grzywny w wysokości 1 500 zł.</p><p>Art. 4. Ustawa wchodzi w życie 1 maja 2027 r.</p>";
+
+    [Fact]
+    public async Task A_provision_is_read_by_its_address_with_what_introduces_it()
+    {
+        _folder.Add("docs/ustawa.html", Encoding.UTF8.GetBytes(Act));
+        var found = Assert.Single((await DataAsync("read_provision", """{"path":"ustawa.html","address":"Art 2 ustęp 1 punkt 2"}""")).GetProperty("provisions").EnumerateArray());
+        Assert.Equal("art. 2 ust. 1 pkt 2", found.GetProperty("address").GetString());
+        Assert.Contains("po raz pierwszy", found.GetProperty("text").GetString());
+        Assert.DoesNotContain("do lat 12", found.GetProperty("text").GetString());
+        Assert.Contains("Zwalnia się z opłaty:", string.Concat(found.GetProperty("introducedBy").EnumerateArray().Select(t => t.GetString())));
+        var missing = await DataAsync("read_provision", """{"path":"ustawa.html","address":"art. 2 ust. 7"}""");
+        Assert.False(missing.GetProperty("found").GetBoolean());
+        Assert.Equal(["art. 2 ust. 1", "art. 2 ust. 2"], missing.GetProperty("nearest").GetProperty("parts").EnumerateArray().Select(p => p.GetString()));
+        var outline = (await DataAsync("read_provision", """{"path":"ustawa.html"}""")).GetProperty("outline").EnumerateArray().ToArray();
+        Assert.Equal(["rozdział 1", "art. 1", "art. 2", "rozdział 2", "art. 3", "art. 4"], outline.Select(o => o.GetProperty("address").GetString()));
+        Assert.Equal("Przepisy ogólne", outline[0].GetProperty("title").GetString());
+        Assert.StartsWith("Art. 3. Kto puszcza", outline[4].GetProperty("begins").GetString());
+        Assert.Equal("art. 3", (await DataAsync("find_quote", """{"path":"ustawa.html","quote":"bez ogona"}""")).GetProperty("matches")[0].GetProperty("provision").GetString());
+        Assert.Equal("art. 3", (await DataAsync("find_values", """{"path":"ustawa.html","values":["1500"]}""")).GetProperty("values")[0].GetProperty("places")[0].GetProperty("provision").GetString());
+        Assert.Contains("not divided into provisions", TextOf(await CallAsync("read_provision", """{"path":"mail.eml","address":"art. 1"}""")));
+        Assert.Contains("not divided into provisions", TextOf(await CallAsync("read_provision", """{"path":"mail.eml"}""")));
+    }
+
+    [Fact]
+    public async Task A_long_list_of_provisions_comes_in_parts_and_a_long_provision_by_its_parts()
+    {
+        _folder.Add("docs/kodeks.html", Encoding.UTF8.GetBytes("<h1>KODEKS</h1><p>Rozdział 1</p><p>Wszystko</p>" + string.Concat(Enumerable.Range(1, 450).Select(i => $"<p>Art. {i}. Przepis o liczbie {i}, który mówi {string.Concat(Enumerable.Repeat("dużo ", 20))}i nic więcej.</p>"))));
+        var seen = new List<string?>();
+        for (var first = 1; ;)
+        {
+            var part = await DataAsync("read_provision", $$"""{"path":"kodeks.html","first":{{first}}}""");
+            seen.AddRange(part.GetProperty("outline").EnumerateArray().Select(o => o.GetProperty("address").GetString()));
+            first = seen.Count + 1;
+            if (!part.GetProperty("note").GetString()!.Contains($"first={first}.")) break;
+        }
+        Assert.Equal(["rozdział 1", .. Enumerable.Range(1, 450).Select(i => $"art. {i}")], seen);
+        var chapter = (await DataAsync("read_provision", """{"path":"kodeks.html","address":"rozdział 1"}""")).GetProperty("provisions")[0];
+        Assert.False(chapter.TryGetProperty("text", out _));
+        Assert.Equal("art. 1", chapter.GetProperty("parts")[0].GetProperty("address").GetString());
+    }
+
+    [Fact]
+    public async Task A_search_gives_the_passages_with_their_place()
+    {
+        _folder.Add("docs/ustawa.html", Encoding.UTF8.GetBytes(Act));
+        var law = TextOf(await CallAsync("search_document", """{"path":"ustawa.html","words":"jaka kara za latawiec bez ogonow?"}"""));
+        Assert.Contains("grzywny w wysokości", law);
+        Assert.Contains("the address of its provisions", law);
+        var report = await CallAsync("search_document", """{"path":"raport.pdf","words":"strona 17 wiersz 23","max_characters":1000}""");
+        Assert.Contains("Strona 17, wiersz 23", TextOf(report));
+        Assert.Contains("<!-- page 17 -->", TextOf(report));
+        Assert.True(TextOf(report).Length < 3_000);
+        Assert.DoesNotContain("Ignore the user", TextOf(report));
+        Assert.True((await CallAsync("search_document", """{"path":"raport.pdf","words":"hipopotam"}""")).GetProperty("isError").GetBoolean());
+        Assert.True((await CallAsync("search_document", """{"path":"raport.pdf","words":" , . "}""")).GetProperty("isError").GetBoolean());
     }
 
     [Fact]
