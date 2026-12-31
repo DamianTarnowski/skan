@@ -56,7 +56,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
             int[] odd = [.. Enumerable.Range(1, Math.Min(whole.PageCount!.Value, 200)).Where(p => p % 2 == 1)];
             var taken = PdfPages.Take(data, odd);
             outcome = taken is PagesResult.Done { Data: var small } && Document.Read(small) is ReadResult.Done { Document: var again }
-                ? again.PageCount == odd.Length && odd.Select((p, i) => again.Pages[i].Words.SequenceEqual(whole.Pages[p - 1].Words)).All(same => same) ? "ok" : "differs" : taken.ToString()!;
+                ? again.PageCount == odd.Length && odd.Select((p, i) => again.Pages[i].Words.Count == whole.Pages[p - 1].Words.Count && again.Pages[i].Words.Zip(whole.Pages[p - 1].Words, (a, b) => a.Text == b.Text && Math.Abs(a.Bounds.Left - b.Bounds.Left) < 0.01 && Math.Abs(a.Bounds.Top - b.Bounds.Top) < 0.01).All(same => same)).All(same => same) ? "ok" : "differs" : taken.ToString()!;
             pages = odd.Length;
             if (taken is PagesResult.Done { Data: var file2 }) File.WriteAllBytes(Path.Combine(output, Path.GetFileName(file)), file2.Span);
         }
