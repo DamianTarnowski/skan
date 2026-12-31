@@ -29,8 +29,9 @@ internal sealed class MarkReader(Tongue tongue)
             to.Add(new Lead { Block = index, Left = block.Bounds?.Left, Page = block.Page });
             return;
         }
-        var from = 0;
-        for (var at = 1; at < text.Text.Length && _looks > 0; at++)
+        var from = FirstAnnex(text.Text);
+        if (from > 0) to.Add(Part(index, text, 0, from));
+        for (var at = from + 1; at < text.Text.Length && _looks > 0; at++)
         {
             var next = Cut(text.Text, at);
             if (next < 0) break;
@@ -44,6 +45,15 @@ internal sealed class MarkReader(Tongue tongue)
             from = at;
         }
         to.Add(Part(index, text, from, text.Text.Length));
+    }
+
+    /// <summary>"Annexes to the regulation of … (Journal of Laws item 377) Annex 1": where the journal prints the line of all annexes and the name of the first one as one paragraph, the place of that name.</summary>
+    private static int FirstAnnex(string text)
+    {
+        const string Name = "Załącznik nr ";
+        if (!text.StartsWith("Załącznik", StringComparison.Ordinal) || text.StartsWith(Name, StringComparison.Ordinal)) return 0;
+        var at = text.AsSpan(0, Math.Min(text.Length, 1000)).IndexOf(") " + Name, StringComparison.Ordinal);
+        return at < 0 || at + 2 + Name.Length >= text.Length || !char.IsAsciiDigit(text[at + 2 + Name.Length]) ? 0 : at + 2;
     }
 
     /// <summary>The next place inside a text where a unit may start: a quotation after a colon, "…in the following wording: „Art. 5.", or a number with that of a footnote, "…; 5)19) a copy".</summary>

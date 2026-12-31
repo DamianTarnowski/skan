@@ -384,6 +384,62 @@ public class ProvisionTrapTests
     }
 
     [Fact]
+    public void The_first_annex_may_stand_behind_the_line_of_all_annexes()
+    {
+        var document = Lines("""
+            § 1. Program jest w załączniku nr 1, a wzór w załączniku nr 2.
+            § 2. Rozporządzenie wchodzi w życie jutro.
+            Załączniki do rozporządzenia Ministra Latarni z dnia 24 lutego 2031 r. (Dz. U. poz. 377) Załącznik nr 1 PROGRAM NAUKI
+            [1.] Zapalanie lampy.
+            [2.] Gaszenie lampy.
+            Załącznik nr 2
+            WZÓR
+            """);
+        Assert.Equal(["§ 1", "§ 2", "załącznik nr 1", "załącznik nr 1 ust. 1", "załącznik nr 1 ust. 2", "załącznik nr 2"], Addresses(document));
+        Assert.Equal("PROGRAM NAUKI", One(document, "załącznik nr 1").Title);
+    }
+
+    [Fact]
+    public void Numbers_that_start_again_in_a_new_part_do_not_lie_in_the_last_point_of_the_one_before()
+    {
+        var document = Lines("""
+            § 1. Program jest w załączniku.
+            § 2. Rozporządzenie wchodzi w życie jutro.
+            Załącznik nr 1
+            [1.] Poznanie zasad:
+            [1)] zapalania lampy;
+            [2)] gaszenia lampy.
+            Staż na wieży
+            Zakres wiedzy i umiejętności:
+            [1.] Poznanie wieży:
+            [1)] schodów;
+            [2)] drzwi.
+            [2.] Mycie okien.
+            II. Praktyka
+            [1.] Praktyka nie jest krótka.
+            [2.] Praktyka kończy się wiosną.
+            """);
+        Assert.Equal(["ust. 1", "ust. 1 pkt 1", "ust. 1 pkt 2", "ust. 1", "ust. 1 pkt 1", "ust. 1 pkt 2", "ust. 2", "ust. 1", "ust. 2"], Addresses(document).Skip(3).Select(a => a["załącznik nr 1 ".Length..]));
+        document = Lines("""
+            § 1. Program jest w załączniku.
+            § 2. Rozporządzenie wchodzi w życie jutro.
+            Załącznik nr 1
+            Moduł 1
+            [1.] Nauka zapalania lampy.
+            [2.] Nauka gaszenia lampy.
+            [2.1.] Gaszenie nie jest trudne.
+            Treści nauki
+            [1.] Lampa nie jest świecą.
+            [1.1.] Świeca nie jest lampą.
+            [2.] Knot.
+            """);
+        Assert.Equal(["ust. 1", "ust. 2", "ust. 2.1", "ust. 1", "ust. 1.1", "ust. 2"], Addresses(document).Skip(3).Select(a => a["załącznik nr 1 ".Length..]));
+        // A list right after the colon of a point of the same form still lies in it.
+        document = Lines("§ 1. Latarnia nie gaśnie.\n[1.] Latarnia ma:\n[1.] lampę,\n[2.] drzwi.\n§ 2. Koniec.");
+        Assert.Equal(["§ 1", "§ 1 ust. 1", "§ 1 ust. 1 ust. 1", "§ 1 ust. 1 ust. 2", "§ 2"], Addresses(document));
+    }
+
+    [Fact]
     public void Marks_that_follow_each_other_leave_no_provision_with_an_end_before_its_start()
     {
         foreach (var text in (string[])["Art. 1. Pierwszy nie jest długi.\nArt. 2. a) 1.1 Drugi.\nArt. 3. Trzeci.", "Art. 1. Pierwszy nie jest długi.\nArt. 2. Drugi:\n[a)] 1.1 Tekst.\nArt. 3. Trzeci.", "Art. 1. 1. 2. Pierwszy nie jest długi.\nArt. 2. 1) 2) 3) Drugi.\nArt. 3. Trzeci.",

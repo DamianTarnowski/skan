@@ -24,6 +24,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     /// <summary>What was so before the quotation.</summary>
     private readonly Stack<(int Quote, int Marks, int Number, bool IsLoose, Provision? First, Order? Article, Order? Section)> _outside = [];
 
+    private bool _isNewPart; // whether a heading, or a text that ends with a colon, stands between the last number and this one
     private bool _isGlued; // "Section 7(b)" says itself where (b) lies
     private bool _isAnnouncement, _wasAnnouncement, _sectionsHoldArticles;
     private int[] _mains = [];
@@ -182,6 +183,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
                 else _marks = Math.Max(_marks, 1);
             }
         }
+        // "II. The practice" is a heading too, though nobody says how it is cited, and so is a short line without a sign at its end.
+        _isNewPart = !placed && (_isNewPart || lead.IsHeading || lead.EndsWithColon || IsPart(lead) || lead is { IsItem: false, StartsLower: false, StartsWithDash: false, EndsSentence: false, EndsWithComma: false, Rest: { Length: > 0 and < 80 } });
         _end = (lead.Block, lead.To);
         _last = lead;
         while (_quote > 0 && _marks <= 0)
@@ -221,6 +224,12 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         }
         var floor = _quote > 0 ? _quote : 1;
         if (_open.Count <= floor || _last is null) return;
+        if (IsPart(lead) && Next(i) is { Word: null, Quoted: false, Order: { IsFirst: true, Before: "" } })
+        {
+            // The part before it ends with all its numbers.
+            while (_open.Count > floor && _open[^1].Mark.Word is null) Pop();
+            return;
+        }
         if (_quote == 0 && lead.IsSignature && i > _lastMainInScope)
         {
             while (_open.Count > 1 && _open[^1].Kind >= ProvisionKind.Article) Pop();
@@ -256,6 +265,14 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         for (var k = i + 1; k < leads.Count && k <= i + 12; k++) if (leads[k].Marks is [var mark, ..]) return mark;
         return null;
+    }
+
+    /// <summary>"II. The practice" or "B. The rest" is the heading of a part, though nobody says how such a part is cited.</summary>
+    private static bool IsPart(Lead lead)
+    {
+        if (lead.Marks is [{ Word: null, Quoted: false, Digits: Digits.UpperRoman or Digits.UpperLetter }, ..]) return true;
+        if (lead.Marks.Length > 0 || lead.Rest is not { Length: < LongestTitle } text || text.IndexOf(". ", StringComparison.Ordinal) is var dot && dot is not (> 0 and < 10)) return false;
+        return text.Length > dot + 2 && char.IsUpper(text[dot + 2]) && (dot == 1 && char.IsAsciiLetterUpper(text[0]) || char.IsUpper(text[0]) && MarkReader.Roman(text.AsSpan(0, dot)) > 0);
     }
 
     private static bool IsOfList(Provision unit) => unit.Kind >= ProvisionKind.Point;
@@ -466,7 +483,12 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         {
             if (_open.Count == 1 && !(byNumbers && mark is { Digits: Digits.Number, Around: Around.Dot or Around.None }) && !_isAnnouncement) return false;
             var colon = chained || _last is { EndsWithColon: true };
-            if (!colon)
+            if (_isNewPart && !chained && _open.FindIndex(Math.Max(1, floor), u => u.Mark.Word is null && u.Mark.SameForm(mark)) is > 0 and var again)
+            {
+                // The numbers start again in a new part, and not inside the last point of the part before it.
+                PopTo(again);
+            }
+            else if (!colon)
             {
                 // A list cannot start again in itself, and what stands higher does not lie in what stands lower.
                 var level = _open.Count;
@@ -476,7 +498,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
                     if (_open[k].Mark.SameForm(mark)) return false;
                     if (Weight(_open[k].Mark) > Weight(mark)) level = k;
                 }
-                if (level < _open.Count && _open[level - 1].HasForm(mark)) return false;
+                if (level < _open.Count && !_isNewPart && _open[level - 1].HasForm(mark)) return false;
                 PopTo(level);
             }
             return Push(KindOf(mark, _open[^1]), mark, lead);
