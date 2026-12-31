@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-preview.2 (unreleased)
+## 0.1.0-preview.2 (2026-12-31)
 
 - PDF: a paragraph or a note that a page cuts says where each part of it stands: `TextBlock.Parts`, `parts` in JSON, `lastPage` in `Skan.DataIngestion`.
 - PDF: notes go on over the page, and small print under an article, entries of an index and labels of a chart are no longer taken for notes.
