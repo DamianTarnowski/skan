@@ -177,7 +177,8 @@ internal sealed class PictureMaker(PdfFile file, ReadContext context)
     {
         if (file.Get(dict["SMask"]) is not PdfStream mask || file.IntOf(mask.Dict["Width"]) != width || file.IntOf(mask.Dict["Height"]) != height || file.IntOf(mask.Dict["BitsPerComponent"], 8) != 8) return null;
         var data = file.Data(mask, out var packed);
-        return packed is null && data.Length >= (long)width * height ? data : null;
+        if (packed is null && data.Length >= (long)width * height) return data;
+        return null; // not in one expression with the line above, where null would turn into empty memory
     }
 }
 

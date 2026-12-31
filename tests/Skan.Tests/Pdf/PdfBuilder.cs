@@ -70,6 +70,9 @@ internal sealed class PdfBuilder
         return page;
     }
 
+    /// <summary>Takes an object that is already there as the next page.</summary>
+    public void Adopt(int page) => _pages.Add(page);
+
     public static string At(double x, double y, string text, double size = 10, string font = "F1") =>
         string.Create(CultureInfo.InvariantCulture, $"BT /{font} {size} Tf 1 0 0 1 {x} {y} Tm ({text.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)")}) Tj ET\n");
 

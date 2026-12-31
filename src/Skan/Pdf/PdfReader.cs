@@ -30,7 +30,7 @@ internal static class PdfReader
             var frame = Frame.Of(drawing);
             var words = WordBuilder.Words(drawing, frame.Turn, g => context.KeepHidden || g.Hidden is null);
             context.Work(words.Count);
-            foreach (var word in words) Link(word, frame, drawing);
+            foreach (var word in words) Link(word, frame, drawing, context);
             Hide(drawing, number, context);
             var content = ContentOf(drawing, words, isRecognised);
             output.Add(new(number)
@@ -50,9 +50,10 @@ internal static class PdfReader
         };
     }
 
-    private static void Link(LayoutWord word, Frame frame, PageDrawing page)
+    private static void Link(LayoutWord word, Frame frame, PageDrawing page, ReadContext context)
     {
         if (page.Links.Count == 0) return;
+        context.Work(page.Links.Count / 8);
         var place = frame.Out(word.Bounds);
         double x = (place.Left + place.Right) / 2, y = (place.Top + place.Bottom) / 2;
         foreach (var link in page.Links) if (x >= link.Bounds.Left && x <= link.Bounds.Right && y >= link.Bounds.Top && y <= link.Bounds.Bottom) word.Link = link.Address;

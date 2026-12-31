@@ -128,6 +128,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         if (IsHiddenLayer(form.Dict["OC"])) _hiddenDepth++;
         else if (!_open.Add(form)) return; // it draws itself
         _forms++;
+        context.Work(64); // two forms that each draw the next one twice make millions out of a few lines
         var (state, tm, line, floor) = (_s, _tm, _line, _savedCount);
         _s.Ctm = MatrixOf(form.Dict["Matrix"]) * _s.Ctm;
         if (!_formContents.TryGetValue(form, out var content))

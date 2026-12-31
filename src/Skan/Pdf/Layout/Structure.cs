@@ -90,7 +90,8 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
     private void MarkRepeated(List<PageParts> pages)
     {
         var seen = new Dictionary<(string Text, int Place), HashSet<int>>();
-        (string, int) Key(LayoutLine line, PageParts page) => (Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
+        // In large letters another number makes another text: "Chapter 1", "Chapter 2".
+        (string, int) Key(LayoutLine line, PageParts page) => (line.Size > 1.2 * _body ? line.Text : Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
         IEnumerable<(PageParts Page, LayoutLine Line)> Edges()
         {
             foreach (var page in pages)
