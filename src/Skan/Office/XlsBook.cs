@@ -164,7 +164,7 @@ internal sealed class XlsBook
 
     private static Encoding Letters(int page) => page switch
     {
-        1200 => Encoding.Latin1,
+        0 or 1200 => Encoding.Latin1, // 0 would be whatever this computer uses
         0x8000 => CodePagesEncodingProvider.Instance.GetEncoding(10000),
         0x8001 => CodePagesEncodingProvider.Instance.GetEncoding(1252),
         _ => CodePagesEncodingProvider.Instance.GetEncoding(page),

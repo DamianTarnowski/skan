@@ -133,6 +133,8 @@ public class XlsTests
     public void Excel_95_and_files_without_a_container()
     {
         byte[] Old(int row, int column, byte[] text) => Record(0x204, Place(row, column), U16(text.Length), text);
+        // Without a code page the letters must not be those of the computer the file is read on.
+        Assert.Equal("a\u00B9", Read(new XlsFile { Version = 0x500, Globals = Record(0x42, U16(0)) }.Sheet("s", Old(0, 0, [0x61, 0xB9])).Build()).Blocks.OfType<Table>().Single().Cells[0].Text);
         var old = new XlsFile { Version = 0x500, Globals = Record(0x42, U16(1250)) }.Sheet("Dane", Old(0, 0, [0xA3, 0xF3, 0x64, 0x9F]), Number(0, 1, 2.5));
         foreach (var file in (byte[][])[old.Build(), old.Stream()])
         {
