@@ -1,0 +1,69 @@
+namespace Skan;
+
+/// <summary>How a quotation agrees with the document. The smaller, the better.</summary>
+public enum QuoteMatchKind
+{
+    /// <summary>The same characters in the same order as <see cref="Document.ToText"/> gives them. Only the kind and the amount of white space may differ, since in a PDF it is not even written down.</summary>
+    Exact,
+
+    /// <summary>
+    /// The same text written differently: other quotation marks or dashes, a word divided at the end of a line, ﬁ and fi, ² and 2, an accent apart from its letter,
+    /// a space before a punctuation mark, marks of Markdown. Every word and every number is the same.
+    /// </summary>
+    Normalized,
+
+    /// <summary>As <see cref="Normalized"/>, but some letters are large in one and small in the other. Only with <see cref="LocateOptions.IgnoreCase"/>.</summary>
+    IgnoringCase,
+}
+
+/// <summary>How <see cref="Document.Locate"/> searches.</summary>
+public sealed record LocateOptions
+{
+    /// <summary>The defaults.</summary>
+    public static LocateOptions Default { get; } = new();
+
+    /// <summary>Whether to give also places where only the size of letters differs. They are marked as <see cref="QuoteMatchKind.IgnoringCase"/>.</summary>
+    public bool IgnoreCase { get; init; }
+
+    /// <summary>
+    /// Whether the quotation may start or end inside a word or a number. Without it "art. 10" is not found in "art. 109", nor "5 EUR" in "2,5 EUR", because a document that
+    /// says 109 does not confirm 10.
+    /// </summary>
+    public bool PartsOfWords { get; init; }
+
+    /// <summary>Most places to give of each <see cref="QuoteMatchKind"/>.</summary>
+    public int MaxMatches { get; init; } = 100;
+
+    internal void Validate() => ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxMatches);
+}
+
+/// <summary>A place in a document where a quotation stands.</summary>
+/// <param name="Kind">How it agrees with the quotation.</param>
+/// <param name="Text">The text of the document in this place, to be shown instead of what a model claims it says.</param>
+public sealed record QuoteMatch(QuoteMatchKind Kind, string Text)
+{
+    /// <summary>
+    /// Where it is on the pages: one area for each line. Empty in formats without places on a page. Where the words of the page are not known (<see cref="ReadOptions.Words"/>)
+    /// it is the area of the whole block or cell.
+    /// </summary>
+    public IReadOnlyList<PageArea> Areas { get; init; } = [];
+
+    /// <summary>Which characters of which blocks it covers, in every format. Never empty.</summary>
+    public IReadOnlyList<QuoteRange> Ranges { get; init; } = [];
+
+    /// <summary>The page (slide, sheet) it starts on; null in formats without pages.</summary>
+    public int? Page { get; init; }
+
+    /// <summary>The page it ends on, the same as <see cref="Page"/> unless it goes on over the end of the page.</summary>
+    public int? LastPage { get; init; }
+}
+
+/// <summary>Characters of one block that belong to a quotation.</summary>
+/// <param name="Block">Index in <see cref="Document.Blocks"/>.</param>
+/// <param name="Start">First character of the text of the block (or cell).</param>
+/// <param name="Length">How many characters (UTF-16); 0 when only the name of the table or the mark in front of an item of a list belongs to the quotation.</param>
+public readonly record struct QuoteRange(int Block, int Start, int Length)
+{
+    /// <summary>Index in <see cref="Table.Cells"/>, when the block is a table and the text is that of a cell; otherwise null.</summary>
+    public int? Cell { get; init; }
+}

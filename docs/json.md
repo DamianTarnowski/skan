@@ -1,0 +1,70 @@
+# The JSON of a document
+
+`document.ToJson()` writes a document so that it can be kept, or read by a program in another language. `Document.FromJson(json)` reads it back. This page describes the shape, version **1**.
+
+```json
+{
+  "skan": 1,
+  "format": "pdf",
+  "pageCount": 12,
+  "info": { "title": "Lease", "language": "en", "created": "2026-01-31T12:00:00+01:00" },
+  "blocks": [
+    { "type": "heading", "text": "§ 1. Rent", "level": 2, "page": 1, "bounds": [72, 90.5, 180.2, 104] },
+    { "type": "paragraph", "text": "See art. 1092 of the act.", "page": 1, "bounds": [72, 110, 523, 122],
+      "spans": [{ "start": 12, "length": 1, "style": ["superscript"] }] },
+    { "type": "table", "rows": 2, "columns": 2, "headerRows": 1, "page": 1, "cells": [
+      { "row": 0, "column": 0, "text": "Month" }, { "row": 0, "column": 1, "text": "Rent" },
+      { "row": 1, "column": 0, "text": "May" }, { "row": 1, "column": 1, "text": "1 200,00", "number": 1200 }] }
+  ],
+  "pages": [{ "number": 1, "width": 595.276, "height": 841.89, "words": [["§", 72, 90.5, 78.1, 104], ["1.", 81, 90.5, 88, 104]] }]
+}
+```
+
+## Rules
+
+- What is empty, null or as usual is left out. `blocks` is always there. A missing property means its default, given below.
+- Places are `[left, top, right, bottom]` in points (1/72 inch) from the upper left corner of the page as people see it, rounded to 0.001. Pages count from 1; rows, columns and characters from 0.
+- `start` and `length` count UTF-16 units, as strings in .NET, Java and JavaScript do. In Python, use `text.encode("utf-16-le")` and double them.
+- `text` is the text as the file has it. The 2 of "109²" is an ordinary 2 with a span of the style `superscript`: a program that ignores the spans reads 1092.
+- New properties may appear without a new version, so pass over those you do not know. The version changes when a program that knows the older shape would misunderstand the new one.
+- Letters of all languages are written as they are, not as `\u` codes. `<` and `&` are not escaped either: do not paste the JSON into a web page as it is.
+
+## The document
+
+| Property | Type | |
+|---|---|---|
+| `skan` | number | Version of the shape: 1. Always there, except in a document inside an attachment. |
+| `format` | text | `pdf`, `docx`, `xlsx`, `pptx`, `odt`, `doc`, `html`, `csv`, `eml`, `msg`, `text`. Always there. |
+| `pageCount` | number | Pages of the file, read or not. Missing in formats without pages. |
+| `info` | object | `title`, `author`, `subject`, `keywords`, `language`, `producer` (texts), `created`, `modified` (ISO 8601). |
+| `mail` | object | `subject`, `from`, `to`, `cc` (texts), `date` (ISO 8601). |
+| `blocks` | array | The text in reading order, see below. |
+| `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`; `words`: each `[text, left, top, right, bottom]`. |
+| `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
+| `hidden` | array | Text people would not see: `text`, `reason` (`invisible`, `sameColour`, `tooSmall`, `outsidePage`, `marked`), `page`, `bounds`. |
+| `warnings` | array | `kind` (`needsOcr`, `unreadableText`, `damaged`, `leftOut`, `hiddenText`), `message`, `page`. |
+
+## Blocks
+
+Every block has `type`, and may have `page`, `bounds` and `role`: `body` (default), `pageHeader`, `pageFooter`, `footnote`, `comment`, `speakerNotes`.
+
+| `type` | Own properties |
+|---|---|
+| `heading` | `text`, `level` (1–6), `spans` |
+| `paragraph` | `text`, `spans` |
+| `listItem` | `text`, `spans`, `level` (how deep, default 0), `marker` ("1.", "b)"; missing for a bullet) |
+| `code` | `text`, `spans` |
+| `table` | `rows`, `columns`, `headerRows` (default 0: not known), `name`, `lastPage`, `cells` |
+| `picture` | `description`, `contentType`, `pixelWidth`, `pixelHeight`, `size`; with the option `Data` also `data` (Base64) |
+
+A **span** has `start`, `length`, `style` (any of `bold`, `italic`, `strikethrough`, `superscript`, `subscript`, `code`) and `link` (only `http:`, `https:` and `mailto:`).
+Spans come in order and do not overlap.
+
+A **cell** has `row`, `column`, `text`, and may have `rowSpan`, `columnSpan` (default 1), `number` (the value behind the text), `formula`, `address` ("B7"), `page`, `bounds`, `spans`.
+Cells come row by row; empty ones are left out.
+
+## Reading it back
+
+`FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), the order and the places of spans and cells, and
+the addresses of links. Whatever is wrong ends with a `JsonException` that says what and where, without quoting the document. Without the option `Data` the bytes of pictures
+and attachments are gone; everything else comes back the same, with places rounded.

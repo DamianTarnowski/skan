@@ -18,6 +18,11 @@ Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
 Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
+if (mode == "ai")
+{
+    AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
+    return;
+}
 if (mode == "lines")
 {
     // The lines of one page as the layout sees them, before columns are looked for.

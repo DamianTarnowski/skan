@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.DamianTarnowski/skan",
+  "title": "Skan",
+  "description": "Reads PDF, Office, HTML and mail files; finds quotations with their place; reports hidden text.",
+  "version": "0.1.0-preview.1",
+  "repository": { "url": "https://github.com/DamianTarnowski/skan", "source": "github" },
+  "packages": [
+    {
+      "registryType": "nuget",
+      "registryBaseUrl": "https://api.nuget.org/v3/index.json",
+      "identifier": "Skan.Tool",
+      "version": "0.1.0-preview.1",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "named", "name": "--root", "description": "Folder with the documents that may be read", "format": "filepath", "isRequired": false, "isRepeated": true }
+      ],
+      "environmentVariables": []
+    }
+  ]
+}

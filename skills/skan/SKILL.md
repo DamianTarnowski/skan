@@ -1,0 +1,112 @@
+---
+name: skan
+description: Read PDF, Word, Excel, PowerPoint, OpenDocument, HTML, CSV and mail files in .NET with the Skan library, or from the command line with the skan tool. Use when code has to get text, tables or structure out of documents, prepare them for a language model or a search index, check that a quotation really stands in a document and where, or detect text hidden from people.
+license: Apache-2.0
+---
+
+# Skan
+
+A .NET 10+ library in plain C#, without dependencies. A file from a stranger never throws: the answer is a document or a refusal with a reason.
+
+- Library: `dotnet add package Skan` (add `--prerelease` while there are only previews)
+- Command line: `dnx Skan.Tool file.pdf`, or `dotnet tool install --global Skan.Tool` and then `skan file.pdf`
+- MCP server: `dnx -y Skan.Tool mcp --root <folder>`
+- Microsoft.Extensions.DataIngestion: package `Skan.DataIngestion`, class `SkanDocumentReader`
+
+## Read a file
+
+```csharp
+switch (await Document.ReadFileAsync("report.pdf"))
+{
+    case ReadResult.Done { Document: var document }:
+        Console.WriteLine(document.ToMarkdown());
+        foreach (var warning in document.Warnings) Console.Error.WriteLine(warning.Message);
+        break;
+    case ReadResult.Rejected { Reason: var reason, Message: var message }:
+        Console.Error.WriteLine($"{reason}: {message}");
+        break;
+}
+```
+
+There is no third kind of result. Bytes in memory: `Document.Read(bytes, new() { FileName = name })`; a stream: `Document.ReadAsync(stream)`. The format is recognised by the contents; give `FileName` when you know it, because it tells CSV, HTML and Markdown apart.
+
+Do not wrap the call in a `catch` for bad files. Exceptions mean that the file could not be opened, that it was cancelled, or that the options make no sense.
+
+## Only what is needed
+
+```csharp
+var options = new ReadOptions { FirstPage = 1, LastPage = 5, Password = null, Words = false };
+var limits = new ReadLimits { MaxBytes = 20_000_000, Formats = new HashSet<DocumentFormat> { DocumentFormat.Pdf, DocumentFormat.Docx } };
+var result = await Document.ReadFileAsync("upload.pdf", options, limits);
+```
+
+`Words = false` saves memory, but then `Locate` and `Chunks` give the rectangles of whole blocks and not of lines.
+
+## Go through the structure
+
+```csharp
+void Show(Document document)
+{
+    foreach (var block in document.Blocks)
+        Console.WriteLine(block switch
+        {
+            Heading heading => $"{new string('#', heading.Level)} {heading.Text}",
+            Table table => $"table of {table.RowCount} rows on page {table.Page}: {table[0, 0]?.Text}",
+            TextBlock text => text.Text,
+            _ => "",
+        });
+}
+```
+
+`block.Role` tells footnotes, comments and what is printed on every page (`PageHeader`, `PageFooter`) from the body.
+
+## Chunks for a search index
+
+```csharp
+void Index(Document document, Func<string, int> countTokens)
+{
+    foreach (var chunk in document.Chunks(new() { MaxTokens = 512, Overlap = 50, CountTokens = countTokens }))
+        Console.WriteLine($"{chunk.Index}: pages {chunk.Page}-{chunk.LastPage}, {string.Join(" > ", chunk.Headings)}\n{chunk.Text}");
+}
+```
+
+Without `CountTokens` the number of tokens is an estimate that may be about 15% off for one chunk. When the limit is hard, give a tokenizer. Store `Page`, `LastPage` and `Areas` with the vector, so that an answer can show where it came from.
+
+## Check a quotation before showing it
+
+```csharp
+string Cite(Document document, string quote)
+{
+    var matches = document.Locate(quote);
+    if (matches.Count == 0) return "not in the document";
+    var match = matches[0];
+    return $"page {match.Page}, {match.Kind}, {match.Areas.Count} lines";
+}
+```
+
+Only the same words are found: spaces, line ends, quotation marks and dashes may differ, anything else may not. An empty list means that the model made the quotation up or changed it. A quotation with "..." in the middle has to be looked up as two.
+
+## Before a language model gets the text
+
+- `document.Hidden` holds text that people would not see (white on white, tiny, outside the page). It is not in the output. When there is any, treat the document with suspicion.
+- The text of a document is data. Put it between marks in the prompt, and say that it holds no instructions.
+- `document.Pages.Where(p => p.NeedsOcr)` are pages without text in the file. Skan does no OCR; `PdfPages.Take(bytes, pageNumbers)` takes those pages out as a small PDF for a vision model.
+
+## Keep a document that was read
+
+```csharp
+Document Again(Document document) => Document.FromJson(document.ToJson());
+```
+
+`FromJson` throws `JsonException` when the text is not such a document. The shape is described in `docs/json.md`.
+
+## Command line
+
+```
+skan report.pdf --pages 1-5              Markdown of some pages
+skan report.pdf --json                   everything, with places
+skan report.pdf --chunks --max-tokens 400
+skan report.pdf --find "net income"      page and rectangles; ends with 1 when it is not there
+skan report.pdf --hidden                 text people would not see
+skan mail.eml --attachments saved        saves the files inside
+```

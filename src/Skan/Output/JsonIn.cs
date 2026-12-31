@@ -1,0 +1,433 @@
+using System.Text;
+using System.Text.Json;
+
+namespace Skan.Output;
+
+/// <summary>
+/// Reads a document from JSON. The JSON may come from a stranger, so everything the rest of the library relies on is checked: places of spans, the order of cells, sizes.
+/// Whatever is wrong ends with a <see cref="JsonException"/>, and with nothing else.
+/// </summary>
+internal ref struct JsonIn
+{
+    private Utf8JsonReader _from;
+    private readonly ReadLimits _limits;
+    private long _characters;
+
+    private JsonIn(ReadOnlySpan<byte> json, ReadLimits limits)
+    {
+        _from = new(json, new JsonReaderOptions { MaxDepth = JsonShape.MostDepth });
+        _limits = limits;
+    }
+
+    public static Document Read(string json, ReadLimits limits)
+    {
+        if (json.Length > limits.MaxBytes) throw TooLarge();
+        var bytes = Encoding.UTF8.GetBytes(json);
+        return bytes.Length > limits.MaxBytes ? throw TooLarge() : Read(bytes, limits);
+
+        JsonException TooLarge() => new($"The JSON is over {limits.MaxBytes} bytes.");
+    }
+
+    private static Document Read(ReadOnlySpan<byte> json, ReadLimits limits)
+    {
+        var from = new JsonIn(json, limits);
+        try
+        {
+            from.Next();
+            var document = from.Document(0);
+            if (from._from.Read()) throw from.Wrong("Something follows the document.");
+            return document;
+        }
+        catch (InvalidOperationException) // the reader's answer to a string that is not valid UTF-16
+        {
+            throw from.Wrong("A text is not valid Unicode.");
+        }
+    }
+
+    private Document Document(int inside)
+    {
+        int? version = null, pageCount = null;
+        DocumentFormat? format = null;
+        DocumentInfo info = new();
+        MailInfo? mail = null;
+        List<Block> blocks = [];
+        List<DocumentPage> pages = [];
+        List<Attachment> attachments = [];
+        List<HiddenText> hidden = [];
+        List<Warning> warnings = [];
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+        {
+            switch (name)
+            {
+                case "skan":
+                    version = Whole();
+                    if (version is < 1 or > JsonShape.Version) throw Wrong($"Version {version} of the shape is not known here.");
+                    break;
+                case "format": format = Name(JsonShape.Formats); break;
+                case "pageCount": pageCount = Whole(); break;
+                case "info": info = Info(); break;
+                case "mail": mail = Mail(); break;
+                case "blocks": Start(JsonTokenType.StartArray); while (Item()) blocks.Add(Block()); break;
+                case "pages":
+                    Start(JsonTokenType.StartArray);
+                    while (Item())
+                    {
+                        if (pages.Count == _limits.MaxPages) throw Wrong($"There are over {_limits.MaxPages} pages.");
+                        pages.Add(Page());
+                    }
+                    break;
+                case "attachments": Start(JsonTokenType.StartArray); while (Item()) attachments.Add(Attachment(inside)); break;
+                case "hidden": Start(JsonTokenType.StartArray); while (Item()) hidden.Add(Hidden()); break;
+                case "warnings": Start(JsonTokenType.StartArray); while (Item()) warnings.Add(Warning()); break;
+                default: _from.Skip(); break;
+            }
+        }
+        if (inside == 0 && version is null) throw Wrong("This is not a document written by Skan: \"skan\" is missing.");
+        return new()
+        {
+            Format = format ?? throw Missing("format"), PageCount = pageCount, Info = info, Mail = mail, Blocks = blocks, Pages = pages, Attachments = attachments, Hidden = hidden, Warnings = warnings,
+        };
+    }
+
+    private DocumentInfo Info()
+    {
+        var info = new DocumentInfo();
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "title": info = info with { Title = Text() }; break;
+                case "author": info = info with { Author = Text() }; break;
+                case "subject": info = info with { Subject = Text() }; break;
+                case "keywords": info = info with { Keywords = Text() }; break;
+                case "language": info = info with { Language = Text() }; break;
+                case "producer": info = info with { Producer = Text() }; break;
+                case "created": info = info with { Created = Date() }; break;
+                case "modified": info = info with { Modified = Date() }; break;
+                default: _from.Skip(); break;
+            }
+        return info;
+    }
+
+    private MailInfo Mail()
+    {
+        var mail = new MailInfo();
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "subject": mail = mail with { Subject = Text() }; break;
+                case "from": mail = mail with { From = Text() }; break;
+                case "to": mail = mail with { To = Text() }; break;
+                case "cc": mail = mail with { Cc = Text() }; break;
+                case "date": mail = mail with { Date = Date() }; break;
+                default: _from.Skip(); break;
+            }
+        return mail;
+    }
+
+    private Block Block()
+    {
+        string? type = null, text = null, marker = null, tableName = null, description = null, contentType = null;
+        int? level = null, rows = null, columns = null, page = null, lastPage = null, width = null, height = null;
+        var headerRows = 0;
+        BlockRole role = default;
+        Bounds? bounds = null;
+        List<TextSpan> spans = [];
+        List<TableCell> cells = [];
+        byte[] data = [];
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "type": type = Text(); break;
+                case "text": text = Text(); break;
+                case "level": level = Whole(); break;
+                case "marker": marker = Text(); break;
+                case "name": tableName = Text(); break;
+                case "rows": rows = Whole(); break;
+                case "columns": columns = Whole(); break;
+                case "headerRows": headerRows = Whole(); break;
+                case "lastPage": lastPage = PageNumber(); break;
+                case "cells": Start(JsonTokenType.StartArray); while (Item()) cells.Add(Cell()); break;
+                case "description": description = Text(); break;
+                case "contentType": contentType = Text(); break;
+                case "pixelWidth": width = Whole(); break;
+                case "pixelHeight": height = Whole(); break;
+                case "data": data = Bytes(); break;
+                case "role": role = Name(JsonShape.Roles); break;
+                case "page": page = PageNumber(); break;
+                case "bounds": bounds = Bounds(); break;
+                case "spans": spans = Spans(); break;
+                default: _from.Skip(); break;
+            }
+        Block block = type switch
+        {
+            "heading" => new Heading(text ?? throw Missing("text"), level is >= 1 and <= 6 ? level.Value : throw Wrong("The level of a heading is from 1 to 6.")) { Spans = Checked(spans, text) },
+            "paragraph" => new Paragraph(text ?? throw Missing("text")) { Spans = Checked(spans, text) },
+            "listItem" => new ListItem(text ?? throw Missing("text")) { Level = level ?? 0, Marker = marker, Spans = Checked(spans, text) },
+            "code" => new Code(text ?? throw Missing("text")) { Spans = Checked(spans, text) },
+            "table" => Checked(new Table(rows ?? throw Missing("rows"), columns ?? throw Missing("columns"), cells) { Name = tableName, HeaderRows = headerRows, LastPage = lastPage }),
+            "picture" => new Picture { Description = description, ContentType = contentType, PixelWidth = width, PixelHeight = height, Data = data },
+            null => throw Missing("type"),
+            _ => throw Wrong("The type of a block is not known here."),
+        };
+        return block with { Role = role, Page = page, Bounds = bounds };
+    }
+
+    private TableCell Cell()
+    {
+        int? row = null, column = null;
+        var cell = new TableCell(0, 0, "");
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "row": row = Whole(); break;
+                case "column": column = Whole(); break;
+                case "text": cell = cell with { Text = Text() }; break;
+                case "rowSpan": cell = cell with { RowSpan = Whole() }; break;
+                case "columnSpan": cell = cell with { ColumnSpan = Whole() }; break;
+                case "number": cell = cell with { Number = Real() }; break;
+                case "formula": cell = cell with { Formula = Text() }; break;
+                case "address": cell = cell with { Address = Text() }; break;
+                case "page": cell = cell with { Page = PageNumber() }; break;
+                case "bounds": cell = cell with { Bounds = Bounds() }; break;
+                case "spans": cell = cell with { Spans = Spans() }; break;
+                default: _from.Skip(); break;
+            }
+        return cell with { Row = row ?? throw Missing("row"), Column = column ?? throw Missing("column"), Spans = Checked(cell.Spans, cell.Text) };
+    }
+
+    /// <summary>The outputs and the search count on cells that come row by row and lie inside the table.</summary>
+    private Table Checked(Table table)
+    {
+        if (table.HeaderRows > table.RowCount) throw Wrong("A table has more rows in its header than in all.");
+        int row = -1, column = -1;
+        foreach (var cell in table.Cells)
+        {
+            if (cell.Row < row || cell.Row == row && cell.Column <= column) throw Wrong("The cells of a table must come row by row, one for each place.");
+            if (cell.Row != row) Count(table.ColumnCount); // every row is written with all its columns
+            (row, column) = (cell.Row, cell.Column);
+            if (cell.RowSpan < 1 || cell.ColumnSpan < 1 || cell.RowSpan > table.RowCount - row || cell.ColumnSpan > table.ColumnCount - column) throw Wrong("A cell lies outside its table.");
+        }
+        return table;
+    }
+
+    private List<TextSpan> Spans()
+    {
+        var spans = new List<TextSpan>();
+        Start(JsonTokenType.StartArray);
+        while (Item())
+        {
+            int? start = null, length = null;
+            TextStyle style = 0;
+            string? link = null;
+            Start(JsonTokenType.StartObject);
+            while (Property() is { } name)
+                switch (name)
+                {
+                    case "start": start = Whole(); break;
+                    case "length": length = Whole(); break;
+                    case "style": Start(JsonTokenType.StartArray); while (Item()) style |= Name(JsonShape.Styles); break;
+                    case "link": link = Text(); break;
+                    default: _from.Skip(); break;
+                }
+            if (link is not null && !link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+                throw Wrong("A link is neither a web nor a mail address.");
+            spans.Add(new(start ?? throw Missing("start"), length ?? throw Missing("length"), style) { Link = link });
+        }
+        return spans;
+    }
+
+    private readonly IReadOnlyList<TextSpan> Checked(IReadOnlyList<TextSpan> spans, string text)
+    {
+        var at = 0;
+        foreach (var span in spans)
+        {
+            if (span.Start < at || span.Start > text.Length || span.Length > text.Length - span.Start) throw Wrong("The spans of a text must lie in it, in order and apart.");
+            at = span.Start + span.Length;
+        }
+        return spans;
+    }
+
+    private DocumentPage Page()
+    {
+        int? number = null;
+        var page = new DocumentPage(1);
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "number": number = PageNumber(); break;
+                case "name": page = page with { Name = Text() }; break;
+                case "width": page = page with { Width = Size() }; break;
+                case "height": page = page with { Height = Size() }; break;
+                case "content": page = page with { Content = Name(JsonShape.Contents) }; break;
+                case "words":
+                    var words = new List<Word>();
+                    Start(JsonTokenType.StartArray);
+                    while (Item())
+                    {
+                        Start(JsonTokenType.StartArray);
+                        Next();
+                        var text = Text();
+                        words.Add(new(text, Four()));
+                    }
+                    page = page with { Words = words };
+                    break;
+                default: _from.Skip(); break;
+            }
+        return page with { Number = number ?? throw Missing("number") };
+    }
+
+    private Attachment Attachment(int inside)
+    {
+        string? fileName = null;
+        var attachment = new Attachment("", default);
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "name": fileName = Text(); break;
+                case "contentType": attachment = attachment with { ContentType = Text() }; break;
+                case "description": attachment = attachment with { Description = Text() }; break;
+                case "relationship": attachment = attachment with { Relationship = Text() }; break;
+                case "inline": attachment = attachment with { IsInline = _from.TokenType is JsonTokenType.True || (_from.TokenType is JsonTokenType.False ? false : throw Unexpected()) }; break;
+                case "data": attachment = attachment with { Data = Bytes() }; break;
+                case "document":
+                    if (inside >= JsonShape.MostInside) throw Wrong("Mails lie too deep in one another.");
+                    attachment = attachment with { Inner = Document(inside + 1) };
+                    break;
+                default: _from.Skip(); break;
+            }
+        // The promise that it holds no folders is kept here too.
+        if (string.IsNullOrEmpty(fileName) || fileName.AsSpan().ContainsAny('/', '\\')) throw Wrong("The name of an attachment is missing or holds a folder.");
+        return attachment with { Name = fileName };
+    }
+
+    private HiddenText Hidden()
+    {
+        string? text = null;
+        HiddenReason? reason = null;
+        int? page = null;
+        Bounds? bounds = null;
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "text": text = Text(); break;
+                case "reason": reason = Name(JsonShape.Reasons); break;
+                case "page": page = PageNumber(); break;
+                case "bounds": bounds = Bounds(); break;
+                default: _from.Skip(); break;
+            }
+        return new(text ?? throw Missing("text"), reason ?? throw Missing("reason")) { Page = page, Bounds = bounds };
+    }
+
+    private Warning Warning()
+    {
+        string? message = null;
+        WarningKind? kind = null;
+        int? page = null;
+        Start(JsonTokenType.StartObject);
+        while (Property() is { } name)
+            switch (name)
+            {
+                case "message": message = Text(); break;
+                case "kind": kind = Name(JsonShape.Warnings); break;
+                case "page": page = PageNumber(); break;
+                default: _from.Skip(); break;
+            }
+        return new(kind ?? throw Missing("kind"), message ?? throw Missing("message")) { Page = page };
+    }
+
+    // ---- Values. The reader stands on the value when these are called, and on its last token after.
+
+    private void Next()
+    {
+        if (!_from.Read()) throw Wrong("The JSON ends too early.");
+    }
+
+    private readonly void Start(JsonTokenType token)
+    {
+        if (_from.TokenType != token) throw Unexpected();
+    }
+
+    /// <summary>The name of the next property, with the reader on its value; null at the end of the object. A null value counts as a property that is not there.</summary>
+    private string? Property()
+    {
+        while (true)
+        {
+            Next();
+            if (_from.TokenType == JsonTokenType.EndObject) return null;
+            var name = _from.ValueSpan.Length > 32 ? "" : _from.GetString()!;
+            Next();
+            if (_from.TokenType != JsonTokenType.Null) return name;
+        }
+    }
+
+    private bool Item()
+    {
+        Next();
+        return _from.TokenType != JsonTokenType.EndArray;
+    }
+
+    private string Text()
+    {
+        if (_from.TokenType != JsonTokenType.String) throw Unexpected();
+        Count(_from.ValueSpan.Length);
+        return _from.GetString()!;
+    }
+
+    /// <summary>Counts what the document holds, in bytes as they stand in the JSON, so a character counts for one or more.</summary>
+    private void Count(long characters)
+    {
+        // Three bytes hold a character of any language but the rarest, so a document that was within the limit when it was read is within it here.
+        if ((_characters += characters) > 6L * _limits.MaxCharacters) throw Wrong($"The text is over {_limits.MaxCharacters} characters.");
+    }
+
+    private readonly int Whole() => _from.TokenType == JsonTokenType.Number && _from.TryGetInt32(out var value) && value >= 0 ? value : throw Wrong("A whole number, not negative, was expected.");
+
+    private readonly int PageNumber() => Whole() is var page and > 0 ? page : throw Wrong("Pages are counted from 1.");
+
+    private readonly double Real() => _from.TokenType == JsonTokenType.Number && _from.TryGetDouble(out var value) && double.IsFinite(value) ? value : throw Wrong("A number was expected.");
+
+    private readonly double Size() => Real() is var size and >= 0 ? size : throw Wrong("A size is negative.");
+
+    private readonly DateTimeOffset Date() => _from.TokenType == JsonTokenType.String && _from.TryGetDateTimeOffset(out var value) ? value : throw Wrong("A date was expected, such as 2026-01-31T12:00:00+01:00.");
+
+    private readonly byte[] Bytes() => _from.TokenType == JsonTokenType.String && _from.TryGetBytesFromBase64(out var value) ? value : throw Wrong("Base64 was expected.");
+
+    private Bounds Bounds()
+    {
+        Start(JsonTokenType.StartArray);
+        return Four();
+    }
+
+    /// <summary>Four numbers and the end of the array.</summary>
+    private Bounds Four()
+    {
+        Next(); var left = Real();
+        Next(); var top = Real();
+        Next(); var right = Real();
+        Next(); var bottom = Real();
+        if (Item()) throw Unexpected();
+        return new(left, top, right, bottom);
+    }
+
+    private readonly T Name<T>((T Value, string Name)[] names) where T : struct, Enum
+    {
+        if (_from.TokenType == JsonTokenType.String)
+            foreach (var (value, name) in names)
+                if (_from.ValueTextEquals(name)) return value;
+        throw Wrong($"Not one of the names of {typeof(T).Name}.");
+    }
+
+    private readonly JsonException Unexpected() => Wrong($"{_from.TokenType} was not expected.");
+
+    private readonly JsonException Missing(string name) => Wrong($"\"{name}\" is missing.");
+
+    private readonly JsonException Wrong(string message) => new($"{message} (byte {_from.TokenStartIndex})");
+}
