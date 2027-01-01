@@ -222,7 +222,6 @@ public sealed record TableCell(int Row, int Column, string Text)
 public sealed record Picture : Block
 {
     private readonly Bytes _data;
-    private readonly long? _size;
 
     internal override string TypeName => "picture";
 
@@ -233,10 +232,10 @@ public sealed record Picture : Block
     public string? ContentType { get; init; }
 
     /// <summary>The file of the picture, when <see cref="ReadOptions.PictureData"/> asked for it. It comes from the document as it was, so treat it as a file from a stranger.</summary>
-    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value); }
+    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value, _data.Size); }
 
     /// <summary>How many bytes the file of the picture has, also when <see cref="Data"/> was left out of the JSON that the document was made from. 0 when the picture was not asked for.</summary>
-    public long Size { get => _size ?? Data.Length; init => _size = value; }
+    public long Size { get => _data.Size; init => _data = new(_data.Memory, value); }
 
     /// <summary>Width in pixels, when known.</summary>
     public int? PixelWidth { get; init; }

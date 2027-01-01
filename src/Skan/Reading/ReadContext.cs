@@ -60,7 +60,7 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
     /// </summary>
     public void Copies(long cells, long characters)
     {
-        Held(cells * 400);
+        Held(Math.Min(cells, long.MaxValue / 1000) * 400);
         Characters((int)Math.Min(characters, int.MaxValue));
     }
 
@@ -104,8 +104,15 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
     {
         var (said, warnings, hidden) = (_said, Warnings, Hidden);
         (_said, Warnings, Hidden) = ([], [], []);
-        var document = read() with { Warnings = Warnings, Hidden = Hidden };
-        (_said, Warnings, Hidden) = (said, warnings, hidden);
+        Document document;
+        try
+        {
+            document = read() with { Warnings = Warnings, Hidden = Hidden };
+        }
+        finally
+        {
+            (_said, Warnings, Hidden) = (said, warnings, hidden);
+        }
         foreach (var warning in document.Warnings) Warn(warning.Kind, warning.Message, warning.Page);
         return document;
     }

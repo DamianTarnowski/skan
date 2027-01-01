@@ -60,19 +60,21 @@ internal static class QuoteSearch
         if (word.IsEmpty) return true;
         var length = word.Length;
         var steps = MostSteps;
+        var isWhole = true;
         var (before, origin) = (text.Before, quote.Before);
         Find(key, word, Fallback(word), start =>
         {
             var end = start + length;
-            if (steps <= 0 || !Edges(key, before, start, end, options.PartsOfWords, dashFirst, dashLast, cut)) return false;
+            if (!Edges(key, before, start, end, options.PartsOfWords, dashFirst, dashLast, cut)) return false;
+            if (steps <= 0) return isWhole = false;
             for (var i = 1; i < length; i++)
                 if (!Agree(before[start + i], origin[skip + i])) { steps -= i; return false; }
             steps -= length;
             var hit = new Hit(dashFirst && start > 0 && key[start - 1] == '-' ? start - 1 : start, dashLast && end < key.Length && key[end] == '-' ? end + 1 : end);
-            if (!wanted(hit)) steps = 0;
+            if (!wanted(hit)) (steps, isWhole) = (0, false);
             return true;
         });
-        return steps > 0;
+        return isWhole;
     }
 
     /// <summary>A dash agrees with a dash; a hyphen before the end of a line agrees with anything, since nobody can tell what the word was.</summary>
@@ -141,7 +143,7 @@ internal static class QuoteSearch
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
             var lastClose = rest.LastIndexOf(')'); // looked for once, or a line of a million "](" would be gone through as often
-            var lastLink = rest.LastIndexOf("](");
+            var bracket = -1; // the next "]"
             for (var i = 0; inside && i < rest.Length; i++)
             {
                 var c = rest[i];
@@ -165,7 +167,12 @@ internal static class QuoteSearch
                     i += tag - 1;
                 }
                 else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
-                else if (c != '[' || lastLink <= i) to.Append(c);
+                else
+                {
+                    if (c == '[' && bracket < i) bracket = rest[i..].IndexOf(']') is >= 0 and var at ? i + at : rest.Length;
+                    // "[1]" stays as it is, and the brackets of "[a link](address)" go.
+                    if (c != '[' || bracket + 1 >= rest.Length || rest[bracket + 1] != '(' || lastClose < bracket) to.Append(c);
+                }
             }
             to.Append('\n');
         }

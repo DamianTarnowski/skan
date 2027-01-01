@@ -99,7 +99,10 @@ public sealed record DocumentPage(int Number)
 public readonly record struct Word(string Text, Bounds Bounds)
 {
     /// <summary>The word, with the punctuation that touches it.</summary>
-    public string Text { get => field ?? ""; init; } = Text;
+    public string Text { get => field ?? ""; init => field = OrNothing(value); } = OrNothing(Text);
+
+    // A word that nobody made, default(Word), is the same as one with an empty text.
+    private static string OrNothing(string? text) => string.IsNullOrEmpty(text) ? null! : text;
 
     private readonly ushort _confidence; // in ten-thousandths and one more, so that a page of words stays small and 0 stands for none
 
@@ -185,17 +188,16 @@ public sealed record Warning(WarningKind Kind, string Message)
 /// <param name="Data">Its bytes; empty when it is a mail inside an Outlook mail, which is not kept as a file. <see cref="Read"/> works for both.</param>
 public sealed record Attachment(string Name, ReadOnlyMemory<byte> Data)
 {
-    private readonly Bytes _data = new(Data);
-    private readonly long? _size;
+    private readonly Bytes _data = new(Data, 0);
 
     // Names under which Factur-X, ZUGFeRD, XRechnung and Order-X keep the data of an invoice in its PDF.
     private static readonly string[] Invoices = ["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml", "order-x.xml"];
 
     /// <summary>Its bytes; empty when it is a mail inside an Outlook mail, which is not kept as a file, and when they were left out of the JSON that the document was made from.</summary>
-    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value); }
+    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value, _data.Size); }
 
     /// <summary>How many bytes it has, also when <see cref="Data"/> was left out of the JSON that the document was made from.</summary>
-    public long Size { get => _size ?? Data.Length; init => _size = value; }
+    public long Size { get => _data.Size; init => _data = new(_data.Memory, value); }
 
     /// <summary>Type the file claims to have.</summary>
     public string? ContentType { get; init; }

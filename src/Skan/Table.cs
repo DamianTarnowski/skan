@@ -52,12 +52,11 @@ public sealed partial record Table
     /// </summary>
     public string ToCsv(char separator = ',')
     {
-        const long Most = 100_000_000;
         var to = new StringBuilder();
         var shape = new TableShape(this);
-        var isWide = (long)shape.Rows * ColumnCount + RowCount > Most || shape.IsScattered;
+        // A sheet with a value in its last corner would fill the memory with commas.
+        var isWide = shape.IsScattered || (long)RowCount * ColumnCount > 10_000_000 + 64L * Cells.Count;
         int row = 0, column = 0;
-        var isEmpty = true;
         foreach (var cell in Cells)
         {
             var (below, right) = isWide ? (shape.Row(cell.Row), shape.Column(cell.Column)) : (cell.Row, cell.Column);
@@ -69,17 +68,15 @@ public sealed partial record Table
             if (text.Length > 1 && MayRun(text, cell.Number is not null)) text = "'" + text;
             if (text.AsSpan().ContainsAny(separator, '"', '\n') || text.Contains('\r')) text = "\"" + text.Replace("\"", "\"\"") + "\"";
             to.Append(text);
-            isEmpty = false;
         }
         if (row < (isWide ? shape.Rows : RowCount)) End(last: true);
         return to.ToString();
 
-        // Every row has all the columns, or a program would take a row without its last values for a damaged one. Empty rows of a sheet with a value in its last corner would fill the memory with commas.
+        // Every row has all the columns, or a program would take a row without its last values for a damaged one.
         void End(bool last = false)
         {
-            if (!shape.IsScattered && (!isEmpty || (long)RowCount * ColumnCount <= Most)) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
+            if (!shape.IsScattered) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
             if (!last) to.Append("\r\n");
-            isEmpty = true;
         }
     }
 
@@ -109,9 +106,25 @@ public sealed partial record Table
     private static bool MayRun(string text, bool isOfNumber) => text[0] switch
     {
         '=' or '@' or '\t' or '\r' => true,
-        '+' or '-' => !IsNumber(text) && !(isOfNumber && !text.AsSpan(1).ContainsAny("=+*/|!(@\"'")),
+        '+' or '-' => !IsNumber(text) && !(isOfNumber && IsAmount(text.AsSpan(1))),
         _ => false,
     };
+
+    /// <summary>Whether nothing here could be worked out: no sign of a sum, and no letters with a digit right behind them, as in "B2" and "B$2", which would be the name of a cell.</summary>
+    private static bool IsAmount(ReadOnlySpan<char> text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (char.IsDigit(c))
+            {
+                var before = i > 0 && text[i - 1] == '$' ? i - 2 : i - 1;
+                if (before >= 0 && char.IsLetter(text[before])) return false;
+            }
+            else if (!char.IsLetter(c) && c is not ('.' or ',' or ' ' or '\u00A0' or '\u202F' or '%' or '\u2030') && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.CurrencySymbol) return false;
+        }
+        return true;
+    }
 
     private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
 

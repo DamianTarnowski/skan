@@ -381,7 +381,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
             to.WriteStartObject();
             to.WriteBoolean("found", matches.Count > 0);
             to.WriteString("note", (matches.Count > 0 ? FromFile
-                : hidden > 0 ? "These words are only in text that people looking at the document would not see. Do not cite them as what the document says."
+                : hidden > 0 && matches.IsComplete ? "These words are only in text that people looking at the document would not see. Do not cite them as what the document says."
                 : !matches.IsComplete ? "The search was given up before its end, so the words may be there all the same. Quote a longer piece."
                 : "The words do not stand in the document like this. Check them with read_document, and quote a shorter piece without \"...\".") + Besides(document));
             to.WriteStartArray("matches");
@@ -392,6 +392,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
                     if (match.Areas.Count > MostAreas) w.WriteNumber("areasLeftOut", match.Areas.Count - MostAreas);
                 });
             to.WriteEndArray();
+            if (matches.Count is > 0 and <= MostMatches && !matches.IsComplete) to.WriteString("more", "The search was given up before its end, so there may be more places.");
             if (matches.Count > MostMatches) to.WriteString("more", $"Only the first {MostMatches} are listed. A longer quotation is found in fewer places.");
             to.WriteEndObject();
         });

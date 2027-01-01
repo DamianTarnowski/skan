@@ -134,6 +134,7 @@ internal sealed class PageLayout(ReadContext context)
         // Tables that no lane parts from the text next to them: the text above, the table, the text below.
         foreach (var table in items.Where(i => i.Line is null).OrderBy(i => i.Box.Top).ToList())
         {
+            context.Work(items.Count);
             var middle = (table.Box.Top + table.Box.Bottom) / 2;
             Lines(items.FindAll(i => i.Line is not null && (i.Box.Top + i.Box.Bottom) / 2 < middle), output);
             if (table.Aside is { } aside) output.AddRange(aside); else output.Add(new() { Table = table.Table, Bounds = table.Box });
@@ -251,7 +252,7 @@ internal sealed class PageLayout(ReadContext context)
             var lanes = new List<(double From, double To)>();
             for (var k = from; k < rows.Count; k++)
             {
-                context.Work(4 + rows[k].Count * 2);
+                context.Work(4 + rows[k].Count * 2 + lanes.Count * 2L);
                 var next = Merge(lanes, rows[k]);
                 // Several columns that all go on under a wider gap are one table still.
                 var gap = k > from ? rows[k].Min(l => l.Top) - rows[k - 1].Max(l => l.Bottom) : 0;

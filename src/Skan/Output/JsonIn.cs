@@ -12,7 +12,7 @@ internal ref struct JsonIn
 {
     private Utf8JsonReader _from;
     private readonly ReadLimits _limits;
-    private long _characters, _places;
+    private long _characters, _inWords, _places;
 
     private JsonIn(ReadOnlySpan<byte> json, ReadLimits limits)
     {
@@ -173,7 +173,7 @@ internal ref struct JsonIn
         while (Property() is { } name)
             switch (name)
             {
-                case "type": type = Text(); break;
+                case "type": type = Name(); break;
                 case "text": text = Text(); break;
                 case "level": level = Whole(); break;
                 case "marker": marker = Text(); break;
@@ -209,7 +209,7 @@ internal ref struct JsonIn
             null => throw Missing("type"),
             _ => throw Wrong("The type of a block is not known here."),
         };
-        if (block is Picture picture && data.Length < size) block = picture with { Size = size };
+        if (block is Picture picture) block = picture with { Size = size };
         if (block is TextBlock whole && parts.Count > 0) block = whole with { Parts = Checked(parts, whole.Text) };
         return block with { Role = role, Page = page, Bounds = bounds, IsRecognized = isRecognized, Confidence = confidence };
     }
@@ -350,7 +350,8 @@ internal ref struct JsonIn
                     {
                         Start(JsonTokenType.StartArray);
                         Next();
-                        var text = Text();
+                        var text = Name();
+                        if ((_inWords += text.Length) > _limits.MaxCharacters) throw Wrong($"The words of the pages are over {_limits.MaxCharacters} characters.");
                         var word = new Word(text, Sides());
                         var isMore = Item();
                         if (isMore && _from.TokenType == JsonTokenType.Number)
@@ -396,7 +397,7 @@ internal ref struct JsonIn
             }
         // The promise that it holds no folders is kept here too.
         if (string.IsNullOrEmpty(fileName) || fileName.AsSpan().ContainsAny('/', '\\')) throw Wrong("The name of an attachment is missing or holds a folder.");
-        return attachment.Data.Length < size ? attachment with { Name = fileName, Size = size } : attachment with { Name = fileName };
+        return attachment with { Name = fileName, Size = size };
     }
 
     private SignatureClaim Signature()
@@ -591,11 +592,13 @@ internal ref struct JsonIn
         return _from.TokenType != JsonTokenType.EndArray;
     }
 
+    /// <summary>A text that is not counted here.</summary>
+    private readonly string Name() => _from.TokenType == JsonTokenType.String ? _from.GetString()! : throw Unexpected();
+
     private string Text()
     {
-        if (_from.TokenType != JsonTokenType.String) throw Unexpected();
-        var text = _from.GetString()!;
-        // The words of the pages hold the whole text once more.
+        var text = Name();
+        // Twice, because addresses, links, formulas and the names of attachments come on top of what the limit is about.
         if ((_characters += text.Length) > 2L * _limits.MaxCharacters) throw Wrong($"The text is over {_limits.MaxCharacters} characters.");
         return text;
     }

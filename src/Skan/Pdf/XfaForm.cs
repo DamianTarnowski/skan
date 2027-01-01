@@ -32,7 +32,9 @@ internal static class XfaForm
         var all = new MemoryStream();
         foreach (var part in parts)
         {
-            all.Write(file.Data(part).Span);
+            var piece = file.Data(part);
+            context.Held(piece.Length);
+            all.Write(piece.Span);
             if (all.Length > Largest) return null;
         }
         if (all.Length == 0) return null;
@@ -59,6 +61,7 @@ internal static class XfaForm
 
         var output = new List<Block>();
         var captions = new Dictionary<string, string>();
+        var shown = new Dictionary<string, bool>(); // whether a field of this name is there for people to see
         string? caption = null, group = null;
         var (isBox, isChoice) = (false, false);
         List<(bool IsSaved, List<string> Items)> columns = []; // what can be chosen: as it is shown, and as it is kept
@@ -67,7 +70,7 @@ internal static class XfaForm
             OnText = (names, text, isHidden) =>
             {
                 text = text.Trim();
-                if (!names.Contains("template") || text.Length == 0) return;
+                if (names.IndexOf("template") is not (0 or 1) || text.Length == 0) return;
                 if (names.Contains("items"))
                 {
                     if (columns.Count == 0 || columns.Count > 4) return;
@@ -90,6 +93,7 @@ internal static class XfaForm
             },
             OnField = (field, isHidden) =>
             {
+                if (field is not null) shown[field] = !isHidden || shown.GetValueOrDefault(field);
                 if (isBox)
                 {
                     // The first thing that can be chosen means that the box is ticked. Of boxes that exclude each other, the group holds the one that is.
@@ -115,7 +119,7 @@ internal static class XfaForm
         });
         if (output.Count == 0) return null;
         // What was filled in more often than the form has fields, in a row that was added to it for example.
-        foreach (var name in order) while (values[name].TryDequeue(out var more)) Say(Joined(captions.GetValueOrDefault(name) ?? name, more), false);
+        foreach (var name in order) while (values[name].TryDequeue(out var more)) Say(Joined(captions.GetValueOrDefault(name) ?? name, more), !shown.GetValueOrDefault(name, true));
         context.Warn(WarningKind.NoPlaces, "The form is drawn by programs of Adobe only (XFA). Its texts and what was filled in are given without their places, and its page, which only says so, was left out.");
         return output;
 
@@ -160,6 +164,7 @@ internal static class XfaForm
             at++;
             if (length > 0 && (name[0] == '#' || name.StartsWith("amp;"u8) || name.StartsWith("lt;"u8) || name.StartsWith("gt;"u8) || name.StartsWith("quot;"u8) || name.StartsWith("apos;"u8))) continue;
             output ??= new();
+            context.Held(at - done + 4);
             output.Write(data[done..at]);
             output.Write("amp;"u8);
             done = at;
@@ -176,7 +181,7 @@ internal static class XfaForm
         /// <summary>The text of each innermost element with the names of those around it, and whether it is there but not shown.</summary>
         public required Action<List<string>, string, bool> OnText { get; init; }
 
-        /// <summary>The beginning of some elements, with the one attribute that matters there.</summary>
+        /// <summary>The beginning of some elements of the template, with the one attribute that matters there. What was filled in may have elements of the same names.</summary>
         public Action<string, string?>? OnStart { get; init; }
 
         /// <summary>The end of each field, with its name.</summary>
@@ -191,6 +196,8 @@ internal static class XfaForm
         var names = new List<string>();
         var fields = new Stack<string?>();
         var text = new StringBuilder();
+        var formatted = 0; // how deep the outermost element stands that only formats text
+        var template = 0;
         var hidden = 0; // how deep the outermost part stands that is there but not shown
         try
         {
@@ -207,35 +214,40 @@ internal static class XfaForm
                             context.Warn(WarningKind.LeftOut, "Parts of the form that lie too deep in other parts were left out.");
                             return;
                         }
-                        var isField = reader.LocalName == "field";
+                        if (template == 0 && names.Count <= 1 && reader.LocalName == "template" && !reader.IsEmptyElement) template = names.Count + 1;
+                        var isField = template > 0 && reader.LocalName == "field";
+                        // Not by the name alone, because "a" and "b" may as well be fields of the form.
+                        var isInline = formatted > 0 || reader.NamespaceURI == "http://www.w3.org/1999/xhtml" || names is [.., "exData"];
                         if (isField) fields.Push(reader.GetAttribute("name"));
                         var isShown = reader.GetAttribute("presence") is null or "visible";
-                        if (reader.LocalName is "items" or "exclGroup" or "checkButton" or "choiceList") steps.OnStart?.Invoke(reader.LocalName, reader.GetAttribute(reader.LocalName == "items" ? "save" : "name"));
+                        if (template > 0 && reader.LocalName is "items" or "exclGroup" or "checkButton" or "choiceList") steps.OnStart?.Invoke(reader.LocalName, reader.GetAttribute(reader.LocalName == "items" ? "save" : "name"));
                         var isPicture = !reader.IsEmptyElement && reader.GetAttribute("contentType", "http://www.xfa.org/schema/xfa-data/1.0/")?.StartsWith("image/", StringComparison.Ordinal) == true;
                         if (reader.IsEmptyElement)
                         {
                             if (isField) steps.OnField?.Invoke(fields.Pop(), hidden > 0 || !isShown);
-                            if (reader.LocalName == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
-                            if (reader.LocalName is "p" or "br") text.Append(' ');
+                            if (template > 0 && reader.LocalName == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
+                            if (isInline && reader.LocalName is "p" or "br") text.Append(' ');
                             break;
                         }
                         names.Add(isPicture ? "image" : reader.LocalName);
                         if (hidden == 0 && !isShown) hidden = names.Count;
-                        if (!IsInline(reader.LocalName)) text.Clear();
+                        if (!isInline) text.Clear(); else if (formatted == 0) formatted = names.Count;
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace or XmlNodeType.Whitespace:
                         text.Append(reader.Value);
                         break;
                     case XmlNodeType.EndElement when names.Count > 0:
-                        if (IsInline(names[^1])) text.Append(names[^1] == "p" ? " " : "");
+                        if (formatted > 0) text.Append(names[^1] is "p" or "br" or "div" or "li" ? " " : "");
                         else
                         {
                             if (text.Length > 0 && names[^1] != "image") steps.OnText(names, text.ToString(), hidden > 0);
                             text.Clear();
                         }
-                        if (names[^1] == "field" && fields.TryPop(out var field)) steps.OnField?.Invoke(field, hidden > 0);
-                        if (names[^1] == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
+                        if (template > 0 && names[^1] == "field" && fields.TryPop(out var field)) steps.OnField?.Invoke(field, hidden > 0);
+                        if (template > 0 && names[^1] == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
                         if (names.Count == hidden) hidden = 0;
+                        if (names.Count == formatted) formatted = 0;
+                        if (names.Count == template) template = 0;
                         names.RemoveAt(names.Count - 1);
                         break;
                 }
@@ -247,7 +259,4 @@ internal static class XfaForm
             context.Warn(WarningKind.Damaged, "The description of the form is damaged. What comes after the damage is missing.");
         }
     }
-
-    /// <summary>Elements of formatted text, which go on the text around them.</summary>
-    private static bool IsInline(string name) => name is "p" or "span" or "b" or "i" or "a" or "sup" or "sub" or "body" or "html";
 }

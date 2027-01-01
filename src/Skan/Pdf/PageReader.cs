@@ -168,7 +168,13 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     /// <summary>A box to tick, or one of several that exclude each other. How it is drawn says nothing to a program, often not even a letter; whether it is ticked does.</summary>
     private void Box(Dict widget, Bounds place)
     {
-        var state = file.NameOf(widget["AS"]) ?? file.NameOf(Inherited(widget, "V"));
+        var state = file.NameOf(widget["AS"]);
+        if (state is null && file.NameOf(Inherited(widget, "V")) is { } value)
+        {
+            // What was chosen of several boxes is kept with all of them, so each has to have a look for it, or be the only one.
+            var states = file.Get(file.DictOf(widget["AP"])?["N"]) as Dict;
+            if (states is not null ? states[value] is not null : file.Get(file.DictOf(widget["Parent"])?["Kids"]) is not List<object?> { Count: > 1 } || widget["V"] is not null) state = value;
+        }
         var size = Math.Clamp(place.Height * 0.8, 1.5, 14);
         var (middle, half) = ((place.Left + place.Right) / 2, Math.Min(place.Width, size) / 2);
         var before = _page.Glyphs.Count;

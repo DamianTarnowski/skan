@@ -127,7 +127,6 @@ internal sealed class QuoteIndex
         // Says whether more places are wanted.
         bool Take(Stream stream, Hit hit, string words, bool plain, bool ignoringCase)
         {
-            if (ignoringCase ? anyCase.Count >= options.MaxMatches : normalized.Count >= options.MaxMatches && (!plain || exact.Count >= options.MaxMatches)) return false;
             var (from, last) = (stream.Text.Origins[hit.Start], stream.Text.Origins[hit.End - 1]);
             var (first, final) = (stream.SegmentAt(from), stream.SegmentAt(last));
             var segments = stream.Segments;
@@ -135,6 +134,7 @@ internal sealed class QuoteIndex
             var end = QuoteSearch.EndOf(segments[final].Text, last - segments[final].Base);
             var place = (segments[first].Block, segments[first].Cell, from);
             if (seen.Contains(place)) return true;
+            if (ignoringCase ? anyCase.Count >= options.MaxMatches : normalized.Count >= options.MaxMatches && (!plain || exact.Count >= options.MaxMatches)) return false;
             // Of a million places over the limit no texts are made.
             if (first == final && exact.Count >= options.MaxMatches && plain && !ignoringCase && QuoteSearch.Same(words.AsSpan().Trim(), segments[first].Text.AsSpan(from, end - from)))
             {

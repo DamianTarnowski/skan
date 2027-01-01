@@ -120,6 +120,33 @@ public class LedgerTests
     }
 
     [Fact]
+    public void A_table_under_a_column_of_text_beside_rows_keeps_its_first_column()
+    {
+        // Above, a text goes on beside the rows; below, the first column of another table stands where that text was.
+        static string Short(double y, string name, string quantity, string price, string sum) => At(300, y, name) + Right(420, y, quantity) + Right(480, y, price) + Right(540, y, sum);
+        static string Long(double y, string name, string quantity, string price, string sum) => At(60, y, name) + Right(420, y, quantity) + Right(480, y, price) + Right(540, y, sum);
+        var tables = Strict.Read(OnePage(Lines(60, 740, 12, [.. Enumerable.Repeat("text that goes on for many lines here", 16)])
+            + Short(704, "Paper", "2", "10.00", "20.00") + Short(692, "Ink", "1", "35.50", "35.50") + Short(680, "Pens", "10", "1.20", "12.00")
+            + Long(440, "Service", "Hours", "Price", "Sum") + Long(424, "Cleaning of the office", "12", "40.00", "480.00") + Long(408, "Repair of the roof", "30", "90.00", "2,700.00") + Long(392, "Garden", "8", "35.00", "280.00"))).Blocks.OfType<Table>().ToList();
+        Assert.Contains(tables, t => t[0, 0]?.Text == "Paper" && t.ColumnCount == 4);
+        var last = Assert.Single(tables, t => t.Cells.Any(c => c.Text == "2,700.00"));
+        Assert.Equal(["Repair of the roof", "30", "90.00", "2,700.00"], Row(last, 2));
+    }
+
+    [Fact]
+    public void A_row_without_its_first_thing_does_not_lose_the_second_to_it()
+    {
+        // The rows were set each for itself, and the name of the first is so long that it stands over the quantities of the others.
+        var table = Assert.Single(Strict.Read(OnePage(
+            At(60, 716, "Name", 10, "F2") + At(330, 716, "Qty", 10, "F2") + Right(430, 716, "Price", 10, "F2") + Right(540, 716, "Sum", 10, "F2")
+            + At(60, 700, "A long description of what was delivered to the site") + At(312, 700, "10") + Right(430, 700, "5.00") + Right(540, 700, "50.00")
+            + At(60, 680, "Short") + At(270, 680, "1") + Right(430, 680, "5.00") + Right(540, 680, "5.00")
+            + At(270, 660, "2") + Right(430, 660, "10.00") + Right(540, 660, "20.00"))).Blocks.OfType<Table>());
+        Assert.Equal(["Short", "1", "5.00", "5.00"], Row(table, 2));
+        Assert.Equal(["", "2", "10.00", "20.00"], Row(table, 3));
+    }
+
+    [Fact]
     public void Pages_full_of_rows_that_make_no_table_take_no_longer_than_others()
     {
         // Every row could begin a table, and none follows the one before.

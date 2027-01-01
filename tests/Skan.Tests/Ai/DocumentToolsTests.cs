@@ -67,6 +67,9 @@ public class DocumentToolsTests
         Assert.Equal(["yes", "yes"], await Found("The rate is 12%.", "12", "0.12"));
         Assert.Equal(["unsure", "yes"], await Found("It takes 12 days.", "12%", "12")); // 12 percent may be written in words, so the place is shown, but it confirms nothing
         Assert.Equal(["no"], await Found("The factor is 1200%.", "0.12%"));
+        Assert.Equal(["no"], await Found("The rate is 12%.", "0.12%"));
+        Assert.Equal(["no"], await Found("The factor is 1200%.", "12%"));
+        Assert.Equal(["yes"], await Found("The rate is 0%.", "0%"));
         Assert.Equal(["unsure"], await Found("It takes 12 days, and 1200% of patience.", "12%"));
         Assert.Equal(["yes"], await Found("It takes 12 days at 12 %.", "12%"));
     }

@@ -8,7 +8,7 @@ internal sealed partial class TableFinder
     /// <summary>White between two words that is more than a space, in heights of letters: in most fonts, and in those whose letters are all as wide as each other, where the space is as wide as they are.</summary>
     private const double Close = 0.42, CloseEven = 0.9;
 
-    private const int MostFields = 40;
+    private const int MostFields = 40, MostAsides = 16;
 
     private const int LongestFigure = 60; // longer ones are no numbers for people, and would be read again at every step
 
@@ -54,7 +54,8 @@ internal sealed partial class TableFinder
     {
         var output = new List<Ledger>();
         if (TableModel.IsBlind || words.Count < 8 || !words.Exists(w => IsAmount(w.Text))) return output;
-        _close = IsEven(words) ? CloseEven : Close;
+        var close = _close = IsEven(words) ? CloseEven : Close;
+        var asides = 0;
         var lines = LineBuilder.Rows(words, context).ConvertAll(Lined);
         context.Work(words.Count * 2L);
         if (!lines.Exists(l => l.IsEntry)) return output;
@@ -79,12 +80,19 @@ internal sealed partial class TableFinder
             }
             if (Made(lines, entries, output.Count > 0 ? output[^1].Table.Bounds.Bottom : double.MinValue, rules, out var beside) is not { } ledger)
             {
-                if (beside is { } text && depth < 2)
+                if (beside is { } text && depth < 2 && asides++ < MostAsides)
                 {
-                    // Once more without the column of text that stands beside the rows.
+                    // Once more without the column of text that stands beside the rows. Only for the tables at this height: one further down may have its first column there.
+                    double top = lines[i].Top, bottom = lines[entries[^1]].Bottom;
                     foreach (var more in Ledgers(page, frame, words.FindAll(w => w.Middle < text.Left || w.Middle > text.Right), depth + 1))
-                        if (!output.Exists(o => o.Table.Bounds.Top < more.Table.Bounds.Bottom && o.Table.Bounds.Bottom > more.Table.Bounds.Top)) output.Add(more);
-                    return output;
+                    {
+                        if (more.Table.Bounds.Top > bottom || more.Table.Bounds.Bottom < top || output.Exists(o => o.Table.Bounds.Top < more.Table.Bounds.Bottom && o.Table.Bounds.Bottom > more.Table.Bounds.Top)) continue;
+                        output.Add(more);
+                        bottom = Math.Max(bottom, more.Table.Bounds.Bottom);
+                    }
+                    _close = close;
+                    while (i + 1 < lines.Count && (lines[i + 1].Top + lines[i + 1].Bottom) / 2 < bottom) i++;
+                    continue;
                 }
                 i = entries[^1];
                 continue;
@@ -330,11 +338,21 @@ internal sealed partial class TableFinder
             for (var k = 0; k <= m; k++)
                 cost[i, k] = k < i ? double.MaxValue : Math.Min(cost[i, k - 1], cost[i - 1, k - 1] + Distance(row.Fields[i - 1], most.Fields[k - 1]));
         var output = most.Fields.ConvertAll(f => (f.Left, f.Right));
+        var own = new bool[m];
         for (int i = n, k = m; i > 0; k--)
         {
             if (k > i && cost[i, k] == cost[i, k - 1]) continue;
             output[k - 1] = (row.Fields[i - 1].Left, row.Fields[i - 1].Right);
+            own[k - 1] = true;
             i--;
+        }
+        // A column that this row has nothing in ends where those beside it begin, or it would take what is theirs.
+        for (var k = 0; k < m; k++)
+        {
+            if (own[k]) continue;
+            int before = Array.LastIndexOf(own, true, k), after = Array.IndexOf(own, true, k);
+            var left = before < 0 ? output[k].Left : Math.Max(output[k].Left, output[before].Right);
+            output[k] = (left, Math.Max(left, after < 0 ? output[k].Right : Math.Min(output[k].Right, output[after].Left)));
         }
         return output;
 

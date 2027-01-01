@@ -42,19 +42,21 @@ internal sealed class Listed<T> : ReadOnlyCollection<T>, IEquatable<Listed<T>>
     }
 }
 
-/// <summary>Bytes that are equal to others with the same contents.</summary>
-internal readonly struct Bytes(ReadOnlyMemory<byte> memory) : IEquatable<Bytes>
+/// <summary>The bytes of a file in a document, or only how many there were. They are equal to others with the same contents, and where there are bytes, nothing else says how many.</summary>
+internal readonly struct Bytes(ReadOnlyMemory<byte> memory, long size) : IEquatable<Bytes>
 {
     public ReadOnlyMemory<byte> Memory => memory;
 
-    public bool Equals(Bytes other) => memory.Span.SequenceEqual(other.Memory.Span);
+    public long Size => memory.IsEmpty ? size : memory.Length;
+
+    public bool Equals(Bytes other) => Size == other.Size && memory.Span.SequenceEqual(other.Memory.Span);
 
     public override bool Equals(object? other) => other is Bytes bytes && Equals(bytes);
 
     public override int GetHashCode()
     {
         var hash = new HashCode();
-        hash.Add(memory.Length);
+        hash.Add(Size);
         hash.AddBytes(memory.Span[..Math.Min(memory.Length, 64)]);
         return hash.ToHashCode();
     }

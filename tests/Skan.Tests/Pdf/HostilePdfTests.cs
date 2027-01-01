@@ -213,6 +213,9 @@ public class HostilePdfTests(ITestOutputHelper log)
             + Repeat(40_000, i => FormattableString.Invariant($"1 0 0 1 {i % 4 * 130 + 10 + i / 4 * 41 % 50} {840 - i / 4 * 0.08:0.00} Tm ({i % 97},50) Tj ")) + "ET"),
         ["rows of amounts with a small table in each"] = () => OnePage("0.1 w " + Repeat(700, i => FormattableString.Invariant($"500 {838 - i * 1.15:0.00} 20 1 re S 520 {838 - i * 1.15:0.00} 20 1 re S 540 {838 - i * 1.15:0.00} 20 1 re S ")) + "BT /F1 0.8 Tf "
             + Repeat(4_900, i => FormattableString.Invariant($"1 0 0 1 {(i % 7 < 4 ? i % 7 * 110 + 10 : 502 + (i % 7 - 4) * 20)} {838.2 - i / 7 * 1.15:0.00} Tm ({i % 97},50) Tj ")) + "ET"),
+        ["thousands of pieces in one row over rows of two"] = () => OnePage("BT /F1 0.02 Tf " + Repeat(20_000, i => FormattableString.Invariant($"1 0 0 1 {5 + i * 0.029:0.000} 800 Tm (a) Tj "))
+            + Repeat(40_000, i => FormattableString.Invariant($"1 0 0 1 {5 + i % 2 * 290} {799.97 - i / 2 * 0.03:0.000} Tm (a) Tj ")) + "ET"),
+        ["thousands of tagged tables over thousands of lines"] = () => Tagged(4_000, 4, 2, "", i => (20 + i % 160 * 3.5, 830 - i / 160 * 2), Repeat(5_000, i => At(20 + i % 4 * 140, 600 - i / 4 * 0.45, "abc def", 1))),
         ["a table over two thousand pages"] = () => ManyPages(2_000, p => Repeat(41, i => $"72 {770 - i * 18} m 500 {770 - i * 18} l S ") + Repeat(4, i => $"{72 + i * 142.6:0.0} 50 m {72 + i * 142.6:0.0} 770 l S ".Replace(',', '.')) + Repeat(40, i => At(80, 757 - i * 18, $"cell {p}") + At(222, 757 - i * 18, $"{i}") + At(365, 757 - i * 18, "x"))),
     };
 

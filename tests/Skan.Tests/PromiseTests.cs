@@ -43,7 +43,32 @@ public class PromiseTests
     }
 
     [Fact]
-    public void A_word_that_nobody_filled_is_empty() => Assert.Equal("", default(Word).Text);
+    public void A_word_that_nobody_filled_is_empty()
+    {
+        Assert.Equal("", default(Word).Text);
+        Assert.Equal(new Word("", default), default);
+        Assert.Equal(new Word("", default).GetHashCode(), default(Word).GetHashCode());
+    }
+
+    [Fact]
+    public void A_size_is_that_of_the_bytes_when_they_are_there()
+    {
+        byte[] data = [1, 2, 3];
+        Assert.Equal(new Picture { Data = data }, new Picture { Data = data, Size = 3 });
+        Assert.Equal(new Attachment("a", data).GetHashCode(), (new Attachment("a", data) { Size = 99 }).GetHashCode());
+        Assert.Equal(500, (new Picture { Size = 100 } with { Data = new byte[500] }).Size);
+        Assert.NotEqual(new Picture { Size = 100 }, new Picture { Size = 101 });
+        Assert.Equal(3, Assert.Single(Document.FromJson("""{"skan":1,"format":"pdf","blocks":[],"attachments":[{"name":"a.bin","data":"AQID","size":999999999}]}""").Attachments).Size);
+    }
+
+    [Fact]
+    public void The_words_of_the_pages_are_counted_apart_in_JSON()
+    {
+        var text = new string('a', 1_000);
+        var document = new Document { Format = DocumentFormat.Pdf, PageCount = 1, Blocks = [new Paragraph(text) { Page = 1 }], Pages = [new(1) { Words = [new(text, default)] }] };
+        Assert.Equal(document, Document.FromJson(document.ToJson(), new() { MaxCharacters = 1_000 }));
+        Assert.Throws<System.Text.Json.JsonException>(() => Document.FromJson(document.ToJson(), new() { MaxCharacters = 400 }));
+    }
 
     [Fact]
     public void A_search_says_whether_it_gave_all()
@@ -58,6 +83,9 @@ public class PromiseTests
         Assert.True(document.LocateNumber(100, 4) is { Count: 4, IsComplete: false });
         Assert.True(document.LocateDate(new(2026, 5, 1), 5) is { Count: 5, IsComplete: true });
         Assert.True(document.LocateDate(new(2026, 5, 1), 1) is { Count: 1, IsComplete: false });
+        // The last one that is wanted is also the last there is, whatever letters and ways to read the text it is found by.
+        Assert.True(Of(new Paragraph("HELLO world")).Locate("hello", new() { MaxMatches = 1, IgnoreCase = true }) is { Count: 1, IsComplete: true });
+        Assert.True(Of(new Paragraph("hello world")).Locate("**hello**", new() { MaxMatches = 1 }) is { Count: 1, IsComplete: true });
         // The most is a number for all kinds together, and the best come first.
         var mixed = Of(new Paragraph("the „thing”"), new Paragraph("the \"thing\""), new Paragraph("The \"Thing\""));
         Assert.Equal([QuoteMatchKind.Exact, QuoteMatchKind.Normalized], mixed.Locate("the \"thing\"", new() { MaxMatches = 2, IgnoreCase = true }).Select(m => m.Kind));
@@ -70,6 +98,7 @@ public class PromiseTests
         foreach (var quote in (string[])["2*3", "2**3", "2 * 3"]) Assert.Empty(document.Locate(quote));
         // What a model copies out of Markdown is still found, also when it was cut in the middle of the bold text.
         foreach (var quote in (string[])["the **rent** is due", "**rent is due", "rent* is due", "the [rent](https://example.com) is due"]) Assert.Single(document.Locate(quote));
+        Assert.Single(Of(new Paragraph("See [1] and the lease")).Locate("See [1] and [the lease](https://example.com)"));
     }
 
     [Fact]
@@ -93,7 +122,9 @@ public class PromiseTests
         Assert.Equal("Item,Amount,Currency\r\nRent,100,\r\n,,\r\n,,x", new Table(4, 3, [new(0, 0, "Item"), new(0, 1, "Amount"), new(0, 2, "Currency"), new(1, 0, "Rent"), new(1, 1, "100"), new(3, 2, "x")]).ToCsv());
         Assert.Equal(",\r\n,x", new Table(2, 2, [new(1, 1, "x")]).ToCsv());
         // A sheet with two values far apart is no table with a billion empty places.
-        Assert.InRange(new Table(1_000_000, 16_000, [new(0, 0, "a"), new(999_999, 15_999, "b")]).ToCsv().Length, 1_000_000, 3_000_000);
+        Assert.InRange(new Table(1_000_000, 16_000, [new(0, 0, "a"), new(999_999, 15_999, "b")]).ToCsv().Length, 2, 20);
+        Assert.All(new Table(500_000, 500, [.. Enumerable.Range(0, 50_000).Select(i => new TableCell(i, i % 3, "x")), new(499_999, 499, "y")]).ToCsv().Split("\r\n"), row => Assert.Equal(3, row.Count(c => c == ',')));
+        Assert.InRange(new Table(1, 100_000_000, []).ToCsv().Length, 0, 20);
     }
 
     [Theory]
@@ -105,6 +136,12 @@ public class PromiseTests
     [InlineData("+48 22 123", null, false)]
     [InlineData("-2+3+cmd|' /C calc'!A0", 1.0, true)]
     [InlineData("-cmd", null, true)]
+    [InlineData("-5 EUR", -5.0, false)]
+    [InlineData("-$1,234.50", -1234.5, false)]
+    [InlineData("+A1", 1.0, true)]
+    [InlineData("-1-A1", 1.0, true)]
+    [InlineData("-1&$B$2", 1.0, true)]
+    [InlineData("+1^9", 1.0, true)]
     public void A_cell_that_a_spreadsheet_would_run_is_disarmed_whatever_number_it_holds(string text, double? number, bool disarmed) =>
         Assert.Equal(disarmed ? "'" + text : text, new Table(1, 1, [new(0, 0, text) { Number = number }]).ToCsv(';'));
 

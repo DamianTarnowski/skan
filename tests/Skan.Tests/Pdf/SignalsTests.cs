@@ -114,6 +114,43 @@ public class SignalsTests
         Assert.Contains("- ☒ has a proxy", document.ToMarkdown());
     }
 
+    [Fact]
+    public void What_was_chosen_of_several_boxes_ticks_only_its_own()
+    {
+        // A program filled the form in and wrote only the value of the group, not the state of each box.
+        static string Ticks(bool hasLooks) => string.Join(' ', Strict.Read(With(b =>
+        {
+            var look = b.Stream("/Type/XObject/Subtype/Form/BBox[0 0 12 12]", Bytes(""));
+            var choice = b.Add("");
+            string Box(int y, string name) => $"{b.Add($"<</Type/Annot/Subtype/Widget/Parent {choice} 0 R/Rect[72 {y - 2} 84 {y + 10}]{(hasLooks ? $"/AP<</N<</{name} {look} 0 R/Off {look} 0 R>>>>" : "")}>>")} 0 R ";
+            var (yes, no) = (Box(700, "Yes"), Box(680, "No"));
+            b.Set(choice, $"<</FT/Btn/Ff 32768/T(vat)/V/Yes/Kids[{yes}{no}]>>");
+            b.Page(At(90, 700, "pays VAT") + At(90, 680, "does not"), $"/Annots[{yes}{no}]");
+        })).Blocks.OfType<TextBlock>().Select(t => t.Text));
+        Assert.Equal("☒ pays VAT ☐ does not", Ticks(true));
+        Assert.DoesNotContain("☒", Ticks(false)); // nobody can tell which one it is
+        // One box that has its value to itself needs no look.
+        Assert.Contains("☒ alone", Strict.Read(With(b => b.Page(At(90, 700, "alone"), $"/Annots[{b.Add("<</Type/Annot/Subtype/Widget/FT/Btn/T(a)/V/Yes/Rect[72 698 84 710]>>")} 0 R]"))).ToText());
+    }
+
+    [Fact]
+    public void Names_of_what_was_filled_in_are_not_taken_for_parts_of_the_form()
+    {
+        const string data = """<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form><a>100.00</a><b>200.00</b><items><line>Rent</line></items><field>7</field><total>300.00</total><secret>one</secret><secret>two</secret></form></xfa:data></xfa:datasets>""";
+        const string template = """
+            <template><subform><field name="a"><caption><value><text>Net</text></value></caption></field><field name="b"><caption><value><text>Tax</text></value></caption></field>
+            <field name="use"><ui><checkButton/></ui><caption><value><text>for living</text></value></caption><items><text>Y</text></items></field>
+            <draw><value><exData contentType="text/html"><body xmlns="http://www.w3.org/1999/xhtml"><p>First<br></br>second</p></body></exData></value></draw>
+            <field name="secret" presence="hidden"/></subform></template>
+            """;
+        foreach (var xml in (string[])[template + data, data + template])
+        {
+            var document = Xfa($"<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">{xml}</xdp:xdp>");
+            Assert.Equal(["Net: 100.00", "Tax: 200.00", "☐ for living", "First second", "line: Rent", "field: 7", "total: 300.00"], document.Blocks.Select(b => ((Paragraph)b).Text));
+            Assert.Equal(["one", "secret: two"], document.Hidden.Select(h => h.Text));
+        }
+    }
+
     private static Document Xfa(string xml) => Strict.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", System.Text.Encoding.UTF8.GetBytes(xml))} 0 R>>"; }));
 
     [Fact]
