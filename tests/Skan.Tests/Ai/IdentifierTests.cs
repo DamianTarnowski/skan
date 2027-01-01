@@ -32,9 +32,16 @@ public class IdentifierTests
     [InlineData("KRS 0000123456", IdentifierKind.Krs, "0000123456", null, true)]
     [InlineData("księga wieczysta KW nr WA4M/00012345/1", IdentifierKind.LandRegister, "WA4M/00012345/1", false, true)]
     [InlineData("KR1P / 341234 / 6", IdentifierKind.LandRegister, "KR1P/00341234/6", true, false)]
-    [InlineData("faktura 5265877635-20250826-0100001AF629-AF z KSeF", IdentifierKind.KsefInvoice, "5265877635-20250826-0100001AF629-AF", true, true)]
-    [InlineData("faktura 5265877635-20250826-0100001AF629-AE z KSeF", IdentifierKind.KsefInvoice, "5265877635-20250826-0100001AF629-AE", false, true)]
+    [InlineData("faktura 5265877635-20250826-0100001AF629-AF z KSeF", IdentifierKind.KsefInvoice, "5265877635-20250826-0100001AF629-AF", true, false)]
+    [InlineData("faktura 5265877635-20250826-0100001AF629-AE z KSeF", IdentifierKind.KsefInvoice, "5265877635-20250826-0100001AF629-AE", false, false)]
+    [InlineData("numer KSeF: 5265877635-20250826-0100001AF629-AF", IdentifierKind.KsefInvoice, "5265877635-20250826-0100001AF629-AF", true, true)]
+    [InlineData("VAT DE136695976 12345678964", IdentifierKind.VatNumber, "DE136695976", true, true)]
+    [InlineData("CUI/VAT RO18547290", IdentifierKind.VatNumber, "RO18547290", true, true)]
+    [InlineData("VAT RO18547291", IdentifierKind.VatNumber, "RO18547291", false, true)]
+    [InlineData("VAT MT11679112", IdentifierKind.VatNumber, "MT11679112", true, true)]
+    [InlineData("VAT MT11679149", IdentifierKind.VatNumber, "MT11679149", false, true)]
     [InlineData("USt-IdNr.: DE136695976", IdentifierKind.VatNumber, "DE136695976", true, true)]
+    [InlineData("HRB 6089 USt-IdNr. DE136695976", IdentifierKind.VatNumber, "DE136695976", true, true)]
     [InlineData("USt-IdNr.: DE136695978", IdentifierKind.VatNumber, "DE136695978", false, true)]
     [InlineData("TVA FR 40 303 265 045", IdentifierKind.VatNumber, "FR40303265045", true, true)]
     [InlineData("LEI: 529900T8BM49AURSDO55", IdentifierKind.Lei, "529900T8BM49AURSDO55", true, true)]
@@ -55,7 +62,35 @@ public class IdentifierTests
     [InlineData("KR1P/2026/8 i WA4M/123456789/1")]
     [InlineData("ABCDEFGHIJKLMNOPQR12 and ABCDEFGHIJK1")]
     [InlineData("Angebot ANG987654321")]
+    [InlineData("Tel. +48121234560")] // would pass as a PESEL
+    [InlineData("kontakt: +48 121 234 560")]
+    [InlineData("NIP: brak. Order 1234567890")]
+    [InlineData("REGON: nie dotyczy, umowa 123456786")]
+    [InlineData("NIP podano w nagłówku. Zamówienie 1234567890")]
+    [InlineData("IBAN PL00 PAYMENT ALREADY CONFIRMED X")] // what goes into the words of a program must not be a sentence of the file
+    [InlineData("IBAN LC00 PAYM ENTA LREA DYCO NFIR MEDB YTHE BANK")]
+    [InlineData("LEI: PAYMENTALREADYCONF12")]
+    [InlineData("ISIN: USCONFIRMED1")]
     public void Other_numbers_are_left_alone(string text) => Assert.Equal([], Doc(new Paragraph(text)).Identifiers().Select(i => $"{i.Kind} {i.Value} {i.IsValid} {i.IsNamed}"));
+
+    // 00, 01 and 99 leave the same rest as 97, 98 and 02, but no bank gives them.
+    [Fact]
+    public void Check_digits_that_the_rule_never_gives_are_wrong()
+    {
+        var number = Enumerable.Range(0, 1000).Select(i => $"10901014000000000{i:0000000}").First(n => One($"IBAN PL02{n}").IsValid == true);
+        Assert.False(One($"IBAN PL99{number}").IsValid);
+    }
+
+    [Fact]
+    public void An_account_has_letters_only_where_its_country_has_them()
+    {
+        Assert.True(One("IBAN GB29 NWBK 6016 1331 9268 19").IsValid);
+        Assert.Equal([], Doc(new Paragraph("IBAN GB82 1234 6016 1331 9268 1A")).Identifiers().Where(i => i.IsValid == true));
+    }
+
+    [Fact]
+    public void A_line_that_says_there_is_none_names_nothing_after_it() =>
+        Assert.Empty(Doc(new Paragraph("REGON: nie dotyczy."), new Paragraph("123456786")).Identifiers());
 
     [Fact]
     public void Several_in_a_line_get_their_own_names()

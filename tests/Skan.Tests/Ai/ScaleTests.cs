@@ -176,6 +176,7 @@ public class ScaleTests
         var table = (Table)document.Blocks[0];
         Assert.Equal([null, null, null, 1_234_567m, null, 1_234_500m], table.Values().Zip(document.ScalesOf(table), (v, s) => v * s).Select((v, i) => i == 1 ? null : v));
         Assert.Equal(1000, Assert.Single(document.LocateNumber(1_234_567)).Scale); // of what is printed
+        Assert.Equal([1000m, 1000m], [document.ScalesOf(table, asPrinted: true)[3], document.ScalesOf(table, asPrinted: true)[5]]);
     }
 
     [Theory]
@@ -230,6 +231,20 @@ public class ScaleTests
         Assert.Equal("?", Scales(document));
         Assert.Null(Assert.Single(document.LocateNumber(7)).Scale);
         Assert.Equal(QuoteMatchKind.Uncertain, Assert.Single(document.LocateNumber(7_000)).Kind);
+    }
+
+    [Theory]
+    [InlineData("TEUR 1.25", "1")] // an amount, and no date
+    [InlineData("Amounts are NOT (in millions of euros)", "1")]
+    [InlineData("Not audited (in millions of euros)", "1000000")]
+    public void A_line_that_says_something_else_is_no_heading(string line, string scale) => Assert.Equal(scale, Scales(With(new Paragraph(line), Table(["Item", "Value"], ["Sales", "1,234"]))));
+
+    [Fact]
+    public void The_year_of_a_founding_is_no_amount()
+    {
+        var document = With(Table(["in TEUR", "Founded", "Capital"], ["Firm A", "1999", "1,234"], ["Firm B", "1899", "5,678"]));
+        var scales = document.ScalesOf((Table)document.Blocks[0]);
+        Assert.Equal([1m, 1000m, 1m, 1000m], [scales[4], scales[5], scales[7], scales[8]]);
     }
 
     [Fact]

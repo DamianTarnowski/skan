@@ -28,11 +28,13 @@ internal sealed class ValueIndex
     public int IndexOf(Table table) => _tables.GetValueOrDefault(table, -1);
 
     /// <summary>What the values of a table are to be multiplied by, which are those behind its cells where there are such. A cell that shows 1234567 as "1 235" in thousands holds the full amount already.</summary>
-    public IReadOnlyList<decimal?> ScalesOfValues(int block)
+    /// <param name="block">Which block the table is.</param>
+    /// <param name="asPrinted">Whether what the cells show is meant instead.</param>
+    public IReadOnlyList<decimal?> ScalesOfValues(int block, bool asPrinted)
     {
         var (printed, table) = (_scales[block], (Table)_document.Blocks[block]);
         var (all, reader) = (new decimal?[printed.Length], new TextValues());
-        for (var i = 0; i < all.Length; i++) all[i] = printed[i].Noughts == 0 || ExactNumber.Of(table.Cells[i]) is { } exact && !IsShown(table.Cells[i], exact) ? 1 : printed[i].IsSure ? printed[i].Times : null;
+        for (var i = 0; i < all.Length; i++) all[i] = printed[i].Noughts == 0 || !asPrinted && ExactNumber.Of(table.Cells[i]) is { } exact && !IsShown(table.Cells[i], exact) ? 1 : printed[i].IsSure ? printed[i].Times : null;
         return all;
 
         bool IsShown(TableCell cell, decimal exact)
@@ -150,7 +152,7 @@ internal sealed class ValueIndex
             if (pair.Digits is not { } digits) { all.Add(new(pair.Words.Value, words)); continue; }
             all.Add(new(pair.Words.Value, words)
             {
-                Digits = pair.Agrees == true ? pair.Words.Value : SpelledIndex.Value(digits, pair.Words.Value),
+                Digits = pair.Agrees == true ? pair.Words.Value : pair.Said,
                 DigitsPlace = found.At(QuoteMatchKind.Exact, pair.DigitsPlace, digits.Start, digits.End + digits.Word, digits.Under),
             });
         }

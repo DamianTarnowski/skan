@@ -235,17 +235,20 @@ internal sealed class ScaleReader
     /// <summary>The 1 of "TEUR1)"</summary>
     private bool IsNote(ReadOnlySpan<char> text, int i) => IsKind(i, Kind.Digits) && Touches(i) && _tokens[i].End - _tokens[i].Start == 1 && (i + 1 == _tokens.Count || IsMark(text, i + 1, ")"));
 
-    /// <summary>The 31 of 31.12.2024</summary>
-    private bool IsDate(int i) => IsShort(i) && IsKind(i + 1, Kind.Mark) && Touches(i + 1) && IsShort(i + 2) && Touches(i + 2);
+    /// <summary>The 31 of 31.12.2024 and of 31.12., but not the 1 of 1.25</summary>
+    private bool IsDate(int i) => IsShort(i) && IsKind(i + 1, Kind.Mark) && Touches(i + 1) && IsShort(i + 2) && Touches(i + 2) && IsKind(i + 3, Kind.Mark) && Touches(i + 3);
 
     private bool IsShort(int i) => IsKind(i, Kind.Digits) && _tokens[i].End - _tokens[i].Start <= 2;
 
     /// <summary>"in euros, not in thousands of euros"</summary>
     private bool IsDenied(ReadOnlySpan<char> text, int from)
     {
-        for (var i = from - 1; i >= from - 3 && IsKind(i, Kind.Word); i--)
-            if (text[_tokens[i].Start.._tokens[i].End] is "not" or "Not" or "NOT" or "nie" or "Nie" or "NIE" or "nicht" or "Nicht" or "non" or "pas" or "no" or "ne" or "never") return true;
-        return false;
+        var i = from - 1;
+        for (; i >= from - 3 && IsKind(i, Kind.Word); i--) if (IsNo(text[_tokens[i].Start.._tokens[i].End])) return true;
+        // "NOT (in millions)", while "not audited (in millions)" denies something else.
+        return IsMark(text, i, "([\"") && IsKind(i - 1, Kind.Word) && IsNo(text[_tokens[i - 1].Start.._tokens[i - 1].End]);
+
+        static bool IsNo(ReadOnlySpan<char> word) => word is "not" or "Not" or "NOT" or "nie" or "Nie" or "NIE" or "nicht" or "Nicht" or "NICHT" or "non" or "pas" or "no" or "ne" or "never";
     }
 
     /// <summary>Whether the text ends inside brackets, as "(last year: TEUR" does when the number stands in the next block.</summary>

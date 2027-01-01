@@ -37,7 +37,8 @@ internal sealed class TableScales(ScaleReader reader)
     private const int FreeCopies = 1_000_000;
 
     /// <summary>First words of a heading over numbers that count something else than money, however long it is.</summary>
-    private static readonly FrozenSet<string> Counts = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "anzahl", "liczba", "number", "szt", "ilość", "quantity", "qty", "menge", "kurs", "stawka", "stopa", "rate");
+    private static readonly FrozenSet<string> Counts = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "anzahl", "liczba", "number", "szt", "ilość", "quantity", "qty", "menge", "kurs", "stawka", "stopa", "rate",
+        "founded", "established", "założona", "założono", "gegründet", "gründungsjahr");
 
     /// <summary>The same of a short one. "Notes payable" are an amount, and so is what is due in "30 days".</summary>
     private static readonly FrozenSet<string> Short = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
@@ -91,10 +92,10 @@ internal sealed class TableScales(ScaleReader reader)
         var cells = table.Cells;
         var scales = new CellScale[cells.Count];
         Array.Fill(scales, CellScale.None);
+        if (cells.Count == 0) { headings = over; return scales; }
         var own = headings = new Headings { Whole = over.Whole };
         foreach (var (place, scale) in over.Columns) own.Set(place, scale);
         own.Without.UnionWith(over.Without);
-        if (cells.Count == 0) return scales;
         TellYears(cells, contents);
         if (table.Name is { } name && reader.Read(name, ScalePlace.Caption) is { } named) own.Whole = new(named.Noughts, true);
         int[] places = [.. new SortedSet<int>(cells.Select(c => c.Column))];

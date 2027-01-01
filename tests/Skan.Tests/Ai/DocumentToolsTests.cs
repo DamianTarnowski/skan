@@ -232,8 +232,30 @@ public class DocumentToolsTests
         var table = new Table(4, 2, [new(0, 0, "Item"), new(0, 1, "2025"), new(1, 0, "Sales"), new(1, 1, "7"), new(2, 0, "Costs"), new(2, 1, "6"), new(3, 0, "Fee"), new(3, 1, "5 EUR")]) { HeaderRows = 1 };
         var answer = await AskJson(With(new Paragraph("in thousands"), table), "read_tables", ("table", 1));
         Assert.Equal(1000, answer.GetProperty("scale").GetInt32());
-        Assert.Equal("""[{"row":"Fee","column":"2025","printed":"5 EUR","scale":1}]""", answer.GetProperty("except").GetRawText());
+        Assert.Equal("""[{"row":"Fee","number":3,"column":"2025","printed":"5 EUR","scale":1}]""", answer.GetProperty("except").GetRawText());
         Assert.Contains("\"except\" lists", answer.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task Cells_that_differ_are_told_with_the_rows_that_are_shown()
+    {
+        // Every second row is in full, so that there are far more of them than one answer lists.
+        var table = new Table(1001, 2, [new(0, 0, "Item"), new(0, 1, "2025"), .. Enumerable.Range(1, 1000).SelectMany(i => (TableCell[])[new(i, 0, "Fee"), new(i, 1, i % 2 == 0 ? "5 EUR" : $"{i}")])]) { HeaderRows = 1 };
+        var document = With(new Paragraph("in thousands"), table);
+        var first = await AskJson(document, "read_tables", ("table", 1));
+        Assert.Equal(100, first.GetProperty("except").GetArrayLength());
+        Assert.Equal(2, first.GetProperty("except")[0].GetProperty("number").GetInt32());
+        Assert.True(first.GetProperty("moreExceptions").GetBoolean());
+        var last = await AskJson(document, "read_tables", ("table", 1), ("first_row", 901));
+        Assert.Equal([.. Enumerable.Range(0, 50).Select(i => 902 + 2 * i)], last.GetProperty("except").EnumerateArray().Select(e => e.GetProperty("number").GetInt32()));
+    }
+
+    [Fact]
+    public async Task A_sheet_that_shows_thousands_is_told_as_it_is_shown()
+    {
+        var table = new Table(2, 2, [new(0, 0, "in thousands"), new(0, 1, "2025"), new(1, 0, "Sales"), new(1, 1, "1 235") { Number = 1_234_567 }]) { HeaderRows = 1 };
+        Assert.Contains("the printed number times this: 1000", await Ask(DocumentTools.For(With(table)), "read_document"));
+        Assert.DoesNotContain("scale", (await AskJson(With(table), "read_tables", ("table", 1))).GetRawText()); // which gives the full amounts
     }
 
     [Fact]

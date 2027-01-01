@@ -13,7 +13,7 @@ internal static class Checks
 
     private const string ScaleNote = " \"scale\" says that the table gives its numbers in thousands or millions: the full amount is what is printed times the scale. Never state the printed number without it. "
         + "\"unsure\" means that it is only likely, since the words that say so stand far from the table: look for them, or tell the user.";
-    private const string ExceptNote = " \"except\" lists cells of these columns that have another scale, 1 for those printed in full.";
+    private const string ExceptNote = " \"except\" lists cells of these columns that have another scale, 1 for those printed in full; \"number\" counts the rows as first_row does.";
 
     /// <summary>Says for each value whether it stands in the document, and where, with the words around it or the names of its row and column.</summary>
     public static void Values(Utf8JsonWriter to, Document document, IReadOnlyList<string> values)
@@ -153,22 +153,28 @@ internal static class Checks
         to.WriteNumber("table", number);
         Pages(to, table);
         if (table.Name is { } name) to.WriteString("name", Json.Short(name, 300));
-        var (isScaled, hasExceptions) = Scales(to, document, table);
+        // Which rows fit is found out first, since only what differs in these is told.
+        var (index, written) = (0, 0);
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (++index < firstRow) continue;
+            var length = row.GetRawText().Length;
+            // The first one is always given, or nobody would ever get past it.
+            if (written > 0 && written + length > most) { index--; break; }
+            written += length;
+        }
+        var (isScaled, hasExceptions) = Scales(to, document, table, firstRow, index);
         if (note)
         {
             to.WriteNumber("records", rows.GetArrayLength());
             to.WriteNumber("first", firstRow);
         }
         to.WriteStartArray("rows");
-        var (index, written, isCut) = (0, 0, false);
-        foreach (var row in rows.EnumerateArray())
+        var isCut = false;
+        foreach (var row in rows.EnumerateArray().Take(index).Skip(firstRow - 1))
         {
-            if (++index < firstRow) continue;
             var text = row.GetRawText();
-            // The first one is always given, or nobody would ever get past it.
-            if (written > 0 && written + text.Length > most) { index--; break; }
             if (text.Length > most) isCut = Beginning(to, row, most); else to.WriteRawValue(text);
-            written += text.Length;
         }
         to.WriteEndArray();
         if (note)
@@ -184,7 +190,7 @@ internal static class Checks
         foreach (var table in document.Blocks.OfType<Table>())
         {
             if (table.Page is { } page && (page > last || (table.LastPage ?? page) < first)) continue;
-            foreach (var scale in document.ScalesOf(table).Distinct())
+            foreach (var scale in document.ScalesOf(table, asPrinted: true).Distinct())
             {
                 if (scale is null or 1) continue;
                 if (!found.TryGetValue(scale.Value, out var known)) known = ([], 0);
@@ -221,19 +227,23 @@ internal static class Checks
         };
     }
 
-    /// <summary>Says by what the numbers of a table are to be multiplied: once when it is the same for all of them, otherwise for each column, and then for the cells that are no such.</summary>
-    private static (bool IsScaled, bool HasExceptions) Scales(Utf8JsonWriter to, Document document, Table table)
+    /// <summary>Says by what the numbers of a table are to be multiplied: once when it is the same for all of them, otherwise for each column, and then for the cells that are no such in some rows.</summary>
+    private static (bool IsScaled, bool HasExceptions) Scales(Utf8JsonWriter to, Document document, Table table, int first, int last)
     {
         var scales = document.ScalesOf(table);
         if (scales.All(s => s == 1)) return default;
-        var columns = new Dictionary<string, List<(TableRecord Row, TableField Field, decimal? Scale)>>();
+        var columns = new Dictionary<string, List<(int Number, TableRecord Row, TableField Field, decimal? Scale)>>();
+        var number = 0;
         foreach (var record in table.Records(document.FindDecimalMark()))
+        {
+            number++;
             foreach (var field in record.Fields)
             {
                 if (field.Value is null || field.Text.Contains('%')) continue;
                 if (!columns.TryGetValue(field.Name, out var known)) columns[field.Name] = known = [];
-                known.Add((record, field, scales[field.Cell]));
+                known.Add((number, record, field, scales[field.Cell]));
             }
+        }
         // What most of a column has is said for all of it.
         var said = columns.Select(c => (Name: c.Key, Cells: c.Value, Scale: c.Value.GroupBy(v => v.Scale).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).First().Key)).Where(c => c.Cells.Exists(v => v.Scale != 1)).ToList();
         if (said.Count == 0) return default;
@@ -243,14 +253,16 @@ internal static class Checks
             to.WriteStartObject("scale");
             foreach (var (column, _, scale) in said.Take(MostColumns)) if (scale is null) to.WriteString(Json.Short(column, 200), "unsure"); else to.WriteNumber(Json.Short(column, 200), scale.Value);
             to.WriteEndObject();
+            if (said.Count > MostColumns) to.WriteNumber("columnsWithScaleLeftOut", said.Count - MostColumns);
         }
-        var others = said.SelectMany(c => c.Cells.Where(v => v.Scale != c.Scale)).Take(MostListed + 1).ToList();
+        var others = said.SelectMany(c => c.Cells.Where(v => v.Scale != c.Scale && v.Number >= first && v.Number <= last)).Take(MostListed + 1).ToList();
         if (others.Count == 0) return (true, false);
         to.WriteStartArray("except");
-        foreach (var (row, field, scale) in others.Take(MostListed))
+        foreach (var (count, row, field, scale) in others.Take(MostListed))
         {
             to.WriteStartObject();
-            if (row.Label is { } label) to.WriteString("row", Json.Short(label, 200)); else to.WriteNumber("rowNumber", row.Row + 1);
+            if (row.Label is { } label) to.WriteString("row", Json.Short(label, 200));
+            to.WriteNumber("number", count);
             to.WriteString("column", Json.Short(field.Name, 200));
             to.WriteString("printed", Json.Short(field.Text, 100));
             if (scale is null) to.WriteString("scale", "unsure"); else to.WriteNumber("scale", scale.Value);

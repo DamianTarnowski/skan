@@ -4,6 +4,9 @@ using System.Text;
 
 namespace Skan.Values;
 
+/// <summary>A currency, as far as two of them have to be told apart. All dollars are one, and so are all crowns.</summary>
+internal enum Currency : byte { None, Zloty, Euro, Dollar, Pound, Franc, Crown }
+
 /// <summary>A number written in words at characters <paramref name="Start"/> to <paramref name="End"/> of a text.</summary>
 /// <param name="Start">Where it starts.</param>
 /// <param name="End">Where it ends, with the currency and the hundredths that belong to it.</param>
@@ -17,6 +20,8 @@ internal readonly record struct SpelledNumber(int Start, int End, decimal Value,
     public bool IsAmbiguous { get; init; }
     /// <summary>Whether it is an amount in cents alone: "fifty cents" is 0.50, and digits beside it may say 50.</summary>
     public bool IsInCents { get; init; }
+    /// <summary>The currency, when it is a known one.</summary>
+    public Currency Currency { get; init; }
 }
 
 /// <summary>Reads numbers written in words, in Polish, English and German: "jeden tysiąc dwieście trzydzieści cztery złote 50/100", "thirty", "eintausendzweihundert Euro".</summary>
@@ -66,9 +71,18 @@ internal sealed class SpelledReader
     private static readonly FrozenDictionary<string, Word>.AlternateLookup<ReadOnlySpan<char>> Known = Words.GetAlternateLookup<ReadOnlySpan<char>>();
 
     /// <summary>Currencies as they are written after a number in words, without marks.</summary>
-    private static readonly FrozenSet<string> Money = FrozenSet.Create(StringComparer.Ordinal,
-        "zl", "pln", "zloty", "zlote", "zlotych", "zlotego", "zlotymi", "zlotowki", "eur", "euro", "euros", "usd", "dollar", "dollars", "dolar", "dolary", "dolarow", "gbp", "pound", "pounds", "funt", "funty", "funtow", "chf", "franken",
-        "frank", "franki", "frankow", "franc", "francs", "czk", "koron", "korony", "korona", "kronen", "sek", "nok", "dkk");
+    private static readonly FrozenDictionary<string, Currency> Money = new (Currency Currency, string Words)[]
+    {
+        (Currency.Zloty, "zl pln zloty zlote zlotych zlotego zlotymi zlotowki"), (Currency.Euro, "eur euro euros"), (Currency.Pound, "gbp pound pounds funt funty funtow"),
+        (Currency.Dollar, "usd dollar dollars dolar dolary dolarow"), (Currency.Franc, "chf franken frank franki frankow franc francs"), (Currency.Crown, "czk koron korony korona kronen sek nok dkk"),
+    }.SelectMany(m => m.Words.Split(' '), (m, word) => KeyValuePair.Create(word, m.Currency)).ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>What a word or a sign says by itself.</summary>
+    public Currency CurrencyOf(ReadOnlySpan<char> word) => word switch
+    {
+        "$" => Currency.Dollar, "\u20AC" => Currency.Euro, "\u00A3" => Currency.Pound, { Length: 0 or > 10 } => Currency.None,
+        _ => Money.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Plain(word), out var known) ? known : Currency.None,
+    };
 
     /// <summary>"Six (6,000,000) Million shares"</summary>
     public static bool IsScale(ReadOnlySpan<char> word) => word.Length <= 10 && Scales.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word);
@@ -425,13 +439,13 @@ internal sealed class SpelledReader
     private SpelledNumber With(ReadOnlySpan<char> text, int start, int end, decimal value, int words)
     {
         var parts = Fraction(text, end, out var afterFraction);
-        var hasMoney = Currency(text, parts is null ? end : afterFraction, out var afterMoney);
+        var hasMoney = IsMoney(text, parts is null ? end : afterFraction, out var afterMoney, out var currency);
         if (parts is null && hasMoney && (parts = Fraction(text, afterMoney, out afterFraction)) is not null) afterMoney = afterFraction;
         else if (parts is null && hasMoney && Small(text, afterMoney, out afterFraction) is { } small) (parts, afterMoney) = (small, afterFraction);
         else if (parts is not null && !hasMoney) (hasMoney, afterMoney) = (true, afterFraction); // nobody writes 50/100 of anything else
         if (!hasMoney && Percent(text, end) is > 0 and var percent) return new(start, percent, value, words, false, true);
         if (!hasMoney && Cents(text, end) is > 0 and var cents) return new(start, cents, value / 100m, words, true) { IsInCents = true };
-        return new(start, hasMoney ? afterMoney : end, value + (parts ?? 0) / 100m, words, hasMoney);
+        return new(start, hasMoney ? afterMoney : end, value + (parts ?? 0) / 100m, words, hasMoney) { Currency = currency };
     }
 
     private int Cents(ReadOnlySpan<char> text, int at)
@@ -517,19 +531,19 @@ internal sealed class SpelledReader
         return stop;
     }
 
-    private bool Currency(ReadOnlySpan<char> text, int at, out int end)
+    private bool IsMoney(ReadOnlySpan<char> text, int at, out int end, out Currency currency)
     {
-        end = at;
+        (end, currency) = (at, Currency.None);
         for (var words = 0; words < 4; words++)
         {
             var from = at;
             while (at < text.Length && at - from < MostBetween && (char.IsWhiteSpace(text[at]) || text[at] == '.' && words > 0)) at++;
             if (at == text.Length) return false;
-            if (char.GetUnicodeCategory(text[at]) == UnicodeCategory.CurrencySymbol) { end = at + 1; return true; }
+            if (char.GetUnicodeCategory(text[at]) == UnicodeCategory.CurrencySymbol) { (end, currency) = (at + 1, CurrencyOf(text.Slice(at, 1))); return true; }
             var stop = EndOfWord(text, at);
             if (stop == at || at == from || stop - at > LongestWord) return false;
             var word = Plain(text[at..stop]);
-            if (Money.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word)) { end = stop; return true; }
+            if (Money.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(word, out currency)) { end = stop; return true; }
             if (!OfMoney.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word)) return false;
             at = stop;
         }

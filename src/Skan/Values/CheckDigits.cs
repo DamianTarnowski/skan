@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace Skan.Values;
@@ -5,16 +6,44 @@ namespace Skan.Values;
 /// <summary>The arithmetic of check digits, for numbers without spaces.</summary>
 internal static class CheckDigits
 {
-    /// <summary>How long the account numbers of a country are, from the IBAN registry; 0 when it has none.</summary>
-    public static int LengthOfIban(char first, char second)
+    /// <summary>How the account numbers of each country are built after the two check digits, as the IBAN registry says: n for digits, a for letters, c for both. Poland has 24 digits.</summary>
+    private static readonly FrozenDictionary<string, string> Accounts = (
+        "AD8n12c AE19n AL8n16c AT16n AZ4a20c BA16n BE12n BG4a6n8c BH4a14c BI23n BR23n1a1c BY4c4n16c CH5n12c CR18n CY8n16c CZ20n DE18n DJ23n DK14n DO4c20n EE16n EG25n ES20n FI14n FK2a12n FO14n FR10n11c2n GB4a14n GE2a16n GI4a15c GL14n "
+        + "GR7n16c GT24c HN4a20n HR17n HU24n IE4a14n IL19n IQ4a15n IS22n IT1a10n12c JO4a4n18c KW4a22c KZ3n13c LB4n20c LC4a24c LI5n12c LT16n LU3n13c LV4a13c LY21n MC10n11c2n MD20c ME18n MK3n10c2n MN16n MR23n MT4a5n18c MU4a19n3a NI4a20n "
+        + "NL4a10n NO11n OM3n16c PK4a16c PL24n PS4a21c PT21n QA4a21c RO4a16c RS18n RU14n15c SA2n18c SC4a20n3a SD14n SE20n SI15n SK20n SM1a10n12c SO19n ST21n SV4a20n TL19n TN20n TR6n16c UA6n19c VA18n VG4a16n XK16n YE4a4n18c")
+        .Split(' ').ToFrozenDictionary(a => a[..2], a => Spread(a.AsSpan(2)), StringComparer.Ordinal);
+
+    private static readonly FrozenDictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> ByCountry = Accounts.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    private static string Spread(ReadOnlySpan<char> form)
     {
-        var at = Ibans.IndexOf([first, second], StringComparison.Ordinal);
-        return at < 0 || at % 5 != 0 ? 0 : (Ibans[at + 2] - '0') * 10 + Ibans[at + 3] - '0';
+        var (all, count) = (new System.Text.StringBuilder(), 0);
+        foreach (var c in form) if (char.IsAsciiDigit(c)) count = count * 10 + c - '0'; else { all.Append(c, count); count = 0; }
+        return all.ToString();
     }
 
-    private const string Ibans =
-        "AD24 AE23 AL28 AT20 AZ28 BA20 BE16 BG22 BH22 BI27 BR29 BY28 CH21 CR22 CY28 CZ24 DE22 DJ27 DK18 DO28 EE20 EG29 ES24 FI18 FK18 FO18 FR27 GB22 GE22 GI23 GL18 GR27 GT28 HN28 HR21 HU28 IE22 IL23 IQ23 IS26 IT27 JO30 KW30 KZ20 "
-        + "LB28 LC32 LI21 LT20 LU20 LV21 LY25 MC27 MD24 ME22 MK19 MN20 MR27 MT31 MU30 NI28 NL18 NO15 OM23 PK24 PL28 PS29 PT25 QA29 RO24 RS22 RU33 SA24 SC31 SD18 SE24 SI19 SK24 SM27 SO23 ST25 SV28 TL23 TN24 TR26 UA29 VA22 VG24 XK20 YE30 ";
+    /// <summary>How long the account numbers of a country are; 0 when it has none.</summary>
+    public static int LengthOfIban(ReadOnlySpan<char> country) => ByCountry.TryGetValue(country, out var form) ? form.Length + 4 : 0;
+
+    /// <summary>Whether an account number of the right length is right; <paramref name="isLikely"/> tells of a wrong one whether it has enough digits to be one at all, and is not a sentence in capitals.</summary>
+    public static bool Iban(ReadOnlySpan<char> text, out bool isLikely)
+    {
+        var form = ByCountry[text[..2]];
+        var (digits, found, all, isRight) = (0, 0, 0, true);
+        for (var i = 0; i < form.Length; i++)
+        {
+            var isDigit = char.IsAsciiDigit(text[i + 4]);
+            if (isDigit) all++;
+            if (form[i] == 'n') { digits++; if (isDigit) found++; else isRight = false; } else isRight &= form[i] == 'c' || !isDigit;
+        }
+        isLikely = found * 4 >= digits * 3 && all * 2 >= form.Length;
+        return isRight && Is97(text, 4);
+    }
+
+    /// <summary>Whether the check digits are those that the rule gives. It gives 02 to 98; 00, 01 and 99 would leave the same rest as some of these.</summary>
+    private static bool Is97(ReadOnlySpan<char> text, int front) => Mod97(text, front) == 1 && (front > 0 ? Two(text, 2) : Two(text, text.Length - 2)) is >= 2 and <= 98;
+
+    public static bool Lei(ReadOnlySpan<char> text) => Is97(text, 0);
 
     /// <summary>ISO 7064 mod 97-10 over letters and digits. What an IBAN has at its front counts last.</summary>
     public static int Mod97(ReadOnlySpan<char> text, int front = 0)
@@ -27,8 +56,6 @@ internal static class CheckDigits
         }
         return rest;
     }
-
-    public static bool Iban(ReadOnlySpan<char> text) => text[4..].Length > 0 && Mod97(text, 4) == 1;
 
     private static int Sum(ReadOnlySpan<char> digits, ReadOnlySpan<byte> weights)
     {
@@ -148,12 +175,13 @@ internal static class CheckDigits
             case "HU": if (!isDigits || d.Length != 8) return false; isValid = Sum(d, [9, 7, 3, 1, 9, 7, 3, 1]) % 10 == 0; return true;
             case "IT": if (!isDigits || d.Length != 11) return false; isValid = Luhn(d) && d[..7].ContainsAnyExcept('0'); return true;
             case "LU": if (!isDigits || d.Length != 8) return false; isValid = int.Parse(d[..6], NumberStyles.None, CultureInfo.InvariantCulture) % 89 == Two(d, 6); return true;
-            case "MT": if (!isDigits || d.Length != 8 || d[0] == '0') return false; isValid = Sum(d, [3, 4, 6, 7, 8, 9, 10, 1]) % 37 == 0; return true;
+            case "MT": if (!isDigits || d.Length != 8 || d[0] == '0') return false; isValid = 37 - Sum(d, [3, 4, 6, 7, 8, 9]) % 37 == Two(d, 6); return true;
             case "NL": if (d.Length != 12 || d[9] != 'B' || d[..9].ContainsAnyExceptInRange('0', '9') || d[10..].ContainsAnyExceptInRange('0', '9') || d[10..] is "00") return false; isValid = Dutch(d) || Mod97(text) == 1; return true;
             case "PT": if (!isDigits || d.Length != 9 || d[0] == '0') return false; isValid = (11 - Sum(d, [9, 8, 7, 6, 5, 4, 3, 2]) % 11) % 11 % 10 == d[8] - '0'; return true;
             case "SE": if (!isDigits || d.Length != 12 || d[10..] is not "01") return false; isValid = Luhn(d[..10]); return true;
             case "SI": if (!isDigits || d.Length != 8 || d[0] == '0') return false; isValid = 11 - Sum(d, [8, 7, 6, 5, 4, 3, 2]) % 11 is var check && (check == 10 ? 0 : check) == d[7] - '0'; return true;
             case "SK": if (!isDigits || d.Length != 10) return false; isValid = Slovak(d); return true;
+            case "RO": if (!isDigits || d.Length is < 2 or > 10 || d[0] == '0') return false; isValid = Romanian(d); return true;
             case "BG": return isDigits && d.Length is 9 or 10;
             case "CY": return d.Length == 9 && !d[..8].ContainsAnyExceptInRange('0', '9') && char.IsAsciiLetterUpper(d[8]);
             case "CZ": return isDigits && d.Length is >= 8 and <= 10;
@@ -161,8 +189,14 @@ internal static class CheckDigits
             case "IE": return d.Length is 8 or 9 && char.IsAsciiDigit(d[0]) && !d[2..7].ContainsAnyExceptInRange('0', '9') && char.IsAsciiLetterUpper(d[7]) && (d.Length == 8 || char.IsAsciiLetterUpper(d[8]));
             case "LT": return isDigits && d.Length is 9 or 12;
             case "LV": return isDigits && d.Length == 11;
-            case "RO": return isDigits && d.Length is >= 6 and <= 10;
             default: return false;
+        }
+
+        // The weights belong to the places from the right.
+        static bool Romanian(ReadOnlySpan<char> d)
+        {
+            ReadOnlySpan<byte> weights = [7, 5, 3, 2, 1, 7, 5, 3, 2];
+            return Sum(d, weights[(10 - d.Length)..]) * 10 % 11 % 10 == d[^1] - '0';
         }
 
         static bool Austrian(ReadOnlySpan<char> d)

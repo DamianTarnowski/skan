@@ -37,6 +37,6 @@ public sealed record DocumentIdentifier(IdentifierKind Kind, string Value, Quote
     /// </summary>
     public bool? IsValid { get; init; }
 
-    /// <summary>Whether the words around it say what it is, such as "NIP:" before it or in the heading of its column. One that is not named was recognized by its form and by its check digits alone.</summary>
+    /// <summary>Whether the words around it say what it is, such as "NIP:" before it or in the heading of its column. One that is not named was recognized by its form, its check digits or both.</summary>
     public bool IsNamed { get; init; }
 }

@@ -58,7 +58,7 @@ internal sealed class DocumentScales
                     if (_last is not { } known || known.Block != i) return default;
                     // A heading that was taken for a table of its own says what it says. Rows that go on, over the page or beside, most likely mean the same as those before.
                     // One with far more columns is no heading of this one, and is not to be handed on from each small table to the next.
-                    if (last.Page == table.Page && !known.Headings.HasAmounts && (seen == 0 || known.Columns == table.ColumnCount) && known.Headings.Size <= 2L * table.ColumnCount + FewColumns) return (null, null, known.Headings);
+                    if (last.Page == table.Page && !known.Headings.HasAmounts && (seen == 0 || known.Columns == table.ColumnCount) && known.Headings.Size <= 2L * Math.Min(table.ColumnCount, table.Cells.Count) + FewColumns) return (null, null, known.Headings);
                     return seen == 0 && (last.Page == table.Page || known.Columns == table.ColumnCount && table.HeaderRows == 0) && known.Headings.Whole.Noughts > 0 ? (known.Headings.Whole with { IsSure = false }, null, null) : default;
                 case TextBlock text when text.Page == table.Page:
                     if (_reader.Units(text.Text) is { } units)

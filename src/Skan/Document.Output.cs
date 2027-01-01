@@ -141,8 +141,8 @@ public sealed partial record Document
 
     /// <summary>
     /// Gives the numbers that stand for companies, people, accounts and papers, with their places: bank accounts (IBAN), Polish NIP, REGON, PESEL, KRS, land registers and invoices in KSeF, VAT numbers of
-    /// the European Union, LEI and ISIN. Each one's check digits are worked out, so that a mistyped account is seen before money goes there. A number that is wrong is given only where the document says what it is meant
-    /// to be: "NIP: 123-456-78-90". Useful too for hiding personal data before a text goes elsewhere, but not as the only means: a number that is misspelt and not named is not recognized.
+    /// the European Union, LEI and ISIN. Each one's check digits are worked out, so that a mistyped account is seen before money goes there. A number that is wrong is given where the document says what it is meant
+    /// to be, "NIP: 123-456-78-90", or where its form leaves no doubt, such as an account in groups of four. Useful too for hiding personal data before a text goes elsewhere, but not as the only means: a number that is misspelt and not named is not recognized.
     /// </summary>
     public IReadOnlyList<DocumentIdentifier> Identifiers() => ValueIndex.Of(this).Identifiers();
 
@@ -153,12 +153,13 @@ public sealed partial record Document
     /// in the document says that its amounts are in thousands.
     /// </summary>
     /// <param name="table">A table of this document.</param>
+    /// <param name="asPrinted">Whether the numbers as the cells show them are meant, which is what <see cref="ToMarkdown"/> and a <see cref="Chunk"/> hold. It matters only for a sheet that shows its full amounts in thousands.</param>
     /// <exception cref="ArgumentException">The table is not one of the <see cref="Blocks"/>.</exception>
-    public IReadOnlyList<decimal?> ScalesOf(Table table)
+    public IReadOnlyList<decimal?> ScalesOf(Table table, bool asPrinted = false)
     {
         ArgumentNullException.ThrowIfNull(table);
         var values = ValueIndex.Of(this);
-        return values.IndexOf(table) is >= 0 and var block ? values.ScalesOfValues(block) : throw new ArgumentException("The table does not belong to this document.", nameof(table));
+        return values.IndexOf(table) is >= 0 and var block ? values.ScalesOfValues(block, asPrinted) : throw new ArgumentException("The table does not belong to this document.", nameof(table));
     }
 
     /// <summary>

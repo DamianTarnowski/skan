@@ -176,11 +176,35 @@ public class NumbersInWordsTests
     [InlineData("fifty cents ($50)", "0.5", "50")]
     [InlineData("USD 600. USD 500, in words: six hundred dollars", "600", "500")]
     [InlineData("EUR 2000 (in Worten: tausend Euro)", "1000", "2000")]
+    [InlineData("USD 600 deposit, balance USD 500 (in words: six hundred dollars)", "600", "500")]
+    [InlineData("two (3) million dollars", "2", "3")]
+    [InlineData("one thousand dollars ($2000)", "1000", "2000")]
+    [InlineData("0.50 cents (fifty cents)", "0.5", "0.005")]
+    [InlineData("60 cents (fifty cents)", "0.5", "0.60")]
+    [InlineData("wartość nominalna 0,80 gr (osiemdziesiąt groszy)", "0.8", "0.008")]
+    [InlineData("fifty cents (60)", "0.5", "0.60")]
     public void No_difference_is_kept_quiet(string text, string words, string digits)
     {
         var number = One(text);
         Assert.Equal((decimal.Parse(words, CultureInfo.InvariantCulture), (decimal?)decimal.Parse(digits, CultureInfo.InvariantCulture), (bool?)false), (number.Value, number.Digits, number.Agrees));
     }
+
+    [Theory]
+    [InlineData("5% (five dollars)")]
+    [InlineData("five days (5 years)")]
+    [InlineData("100 USD (one hundred euros)")]
+    [InlineData("one hundred dollars (\u20AC100)")]
+    [InlineData("Price: 100 USD\n\nIn words: one hundred euros")]
+    public void The_same_number_of_something_else_is_not_the_same(string text) => Assert.DoesNotContain(Read(text).NumbersInWords(), n => n.Agrees == true);
+
+    [Theory]
+    [InlineData("ten dollars a month ($10 per month)")]
+    [InlineData("one dollar (100 cents)")]
+    [InlineData("one hundred US dollars (US$100)")]
+    [InlineData("one hundred Canadian dollars (CAD 100)")]
+    [InlineData("Kwota 1230,00 zł, w tym VAT 230,00 zł (słownie: jeden tysiąc dwieście trzydzieści złotych)")]
+    [InlineData("Price: 100 EUR\n\nPrice: 100 USD\n\nIn words: one hundred euros")]
+    public void The_same_in_another_writing_is_the_same(string text) => Assert.True(One(text).Agrees);
 
     [Fact]
     public void Words_that_say_more_than_the_digits_beside_them_are_found()

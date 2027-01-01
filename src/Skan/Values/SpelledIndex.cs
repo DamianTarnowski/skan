@@ -6,7 +6,11 @@ using Skan.Quotes;
 namespace Skan.Values;
 
 /// <summary>A number in words, the one in digits that goes with it, when there is one, and whether both say the same.</summary>
-internal readonly record struct SpelledPair(ValueIndex.Place Place, SpelledNumber Words, ValueIndex.Place DigitsPlace, PrintedNumber? Digits, bool? Agrees, bool IsTold);
+internal readonly record struct SpelledPair(ValueIndex.Place Place, SpelledNumber Words, ValueIndex.Place DigitsPlace, PrintedNumber? Digits, bool? Agrees, bool IsTold)
+{
+    /// <summary>What the digits say in the unit of the words: 0.6 for "60 cents" beside "fifty cents", which is 0.5.</summary>
+    public decimal Said { get; init; }
+}
 
 /// <summary>All numbers of a document that are written in words. Made at the first question about a number.</summary>
 internal sealed class SpelledIndex
@@ -28,10 +32,13 @@ internal sealed class SpelledIndex
     private enum Kind : byte { None, Money, Percent, Share, Minute, Hour, Day, Week, Month, Year }
 
     private readonly ValueIndex _values;
+    /// <summary>The currency beside each number in digits.</summary>
+    private readonly Currency[] _currencies;
 
     private SpelledIndex(Document document)
     {
         _values = ValueIndex.Of(document);
+        _currencies = new Currency[_values.Numbers.Count];
         var reader = new SpelledReader();
         var (found, all, next) = (new List<SpelledNumber>(), new List<SpelledPair>(), 0);
         for (var i = 0; i < document.Blocks.Count; i++)
@@ -45,13 +52,14 @@ internal sealed class SpelledIndex
             for (var c = 0; c < table.Cells.Count; c++) Read(new(i, c), QuoteIndex.Shown(table.Cells[c].Text, table.Cells[c].Spans));
         }
 
-        Dictionary<decimal, List<int>>? digits = null;
+        (decimal Size, int At)[]? digits = null;
         List<SpelledPair> pairs = [], alone = [];
         foreach (var one in all)
         {
             var (pair, words) = (one, one.Words);
             // An invoice says its sum in words on a line of its own. The digits are then those nearest before it that say the same.
-            if (pair.Digits is null && (pair.IsTold || words is { HasMoney: true, Words: > 1 }) && Elsewhere(pair, digits ??= Sizes()) is { } at) pair = pair with { DigitsPlace = _values.Numbers[at].Place, Digits = _values.Numbers[at].Number, Agrees = true };
+            if (pair.Digits is null && (pair.IsTold || words is { HasMoney: true, Words: > 1 }) && Elsewhere(pair, digits ??= Sizes()) is { } at)
+                pair = pair with { DigitsPlace = _values.Numbers[at].Place, Digits = _values.Numbers[at].Number, Agrees = true };
             var isNumber = !words.IsAmbiguous || (Math.Abs(words.Value) == 10 ? reader.IsTenNumber : reader.IsElfNumber);
             if (pair.Digits is not null || pair.IsTold || words.HasMoney && isNumber) pairs.Add(pair);
             if (one is { Agrees: true, Digits: { } same } && same.Says(words.Value) != 0 && (!words.IsPercentage || same.Of == 100)) continue;
@@ -66,11 +74,14 @@ internal sealed class SpelledIndex
             if (text.Length < 3) return;
             found.Clear();
             reader.Read(text, found);
+            for (var i = first; i < next; i++) _currencies[i] = CurrencyOf(reader, text, _values.Numbers[i].Number);
             foreach (var words in found)
             {
                 var isTold = false;
                 var number = After(text, words, first, next) ?? Before(text, words, first, next, out isTold);
-                all.Add(number is { } at ? new(place, words, place, _values.Numbers[at].Number, Agree(text, words, _values.Numbers[at].Number), isTold) : new(place, words, place, null, null, isTold));
+                if (number is not { } at) { all.Add(new(place, words, place, null, null, isTold)); continue; }
+                var digits = _values.Numbers[at].Number;
+                all.Add(new(place, words, place, digits, Agree(text, words, digits), isTold) { Said = Said(text, words, digits) });
             }
         }
     }
@@ -87,16 +98,24 @@ internal sealed class SpelledIndex
         end += at + 1;
         // "from three to ten (3-10) days" has two, and the one that says the same is meant.
         var last = first;
-        for (; last < to && _values.Numbers[last].Number.Start < end; last++) if (Agree(text, words, _values.Numbers[last].Number)) return last;
+        for (; last < to && _values.Numbers[last].Number.Start < end; last++) if (Agree(text, words, _values.Numbers[last].Number) && !IsOther(text, words, last)) return last;
         // "for two reasons (1)", "three years (Article 5)", "one and one-half (1 ½)" and "one year (12 months)" are no mistakes: what stands in the brackets must be the same said again.
         var number = _values.Numbers[first].Number;
+        if (Agree(text, words, number)) return null; // as many of something else
         if (!isSure || last != first + 1 || Passed(text, at + 1, false, out var isBare, out var before) < number.Start || !isBare) return null;
         if (Passed(text, number.End + number.Word, false, out isBare, out var after) != end || !isBare) return null;
         var (behind, stop) = (end + 1, end + 1);
         while (behind < text.Length && behind - end < LongestCurrency && char.IsWhiteSpace(text[behind])) behind++;
         for (stop = behind; stop < text.Length && stop - behind < LongestCurrency && char.IsLetter(text[stop]); stop++) { }
-        if (SpelledReader.IsScale(text.AsSpan(behind, stop - behind))) return null;
-        return IsSameKind(KindOf(words, kind), KindOf(number, before != Kind.None ? before : after)) && !(IsYear(number) && Math.Abs(words.Value) < 1900) ? first : null;
+        // "Six (6,000,000) Million" is the same said twice, "two (3) million" is not.
+        if (SpelledReader.IsScale(text.AsSpan(behind, stop - behind)) && IsTimesAScale(Size(number), words.Value)) return null;
+        return IsSameKind(KindOf(words, kind), KindOf(number, before != Kind.None ? before : after)) && !(IsYear(number) && !number.HasUnit && Math.Abs(words.Value) < 1900) ? first : null;
+
+        static bool IsTimesAScale(decimal number, decimal words)
+        {
+            foreach (var scale in (ReadOnlySpan<decimal>)[100, 1_000, 1_000_000, 1_000_000_000]) if (words > 0 && number / words == scale) return true;
+            return false;
+        }
     }
 
     /// <summary>30 (thirty) days, 1 230,00 zł (słownie: jeden tysiąc dwieście trzydzieści złotych), EUR 500, in words: five hundred</summary>
@@ -109,11 +128,13 @@ internal sealed class SpelledIndex
         var number = _values.Numbers[last].Number;
         var end = Math.Min(number.End + number.Word, at);
         if (at - end > Near) return null;
-        if (Agree(text, words, number)) return last;
+        if (Agree(text, words, number)) return IsOther(text, words, last) ? null : last;
+        var isBeside = Passed(text.AsSpan(0, at), end, false, out var isOfUnits, out _) >= at && isOfUnits;
         // "1 230 zł, in it 230 zł of VAT, in words: one thousand two hundred and thirty" means the first one, as long as it is one sentence.
+        // But "USD 600 deposit, balance USD 500 (in words: six hundred dollars)" is a mistake, since the bracket stands right after its number.
         if (isTold)
             for (var i = last - 1; i >= from && at - _values.Numbers[i].Number.End <= Far && !HasEnd(text.AsSpan(_values.Numbers[i].Number.End, at - _values.Numbers[i].Number.End)); i--)
-                if (Agree(text, words, _values.Numbers[i].Number)) return i;
+                if (Agree(text, words, _values.Numbers[i].Number) && !IsOther(text, words, i) && (!isBeside || IsPartOfIt(text.AsSpan(_values.Numbers[i].Number.End, at - _values.Numbers[i].Number.End)))) return i;
         if (Passed(text.AsSpan(0, at), end, isTold, out var isSure, out var kind) < at || !isSure) return null;
         Passed(text, words.End, false, out _, out var after);
         return IsSameKind(KindOf(words, after), KindOf(number, kind)) && !(IsYear(number) && !number.HasUnit && !isTold && Math.Abs(words.Value) < 1900) ? last : null;
@@ -121,6 +142,13 @@ internal sealed class SpelledIndex
         static bool HasEnd(ReadOnlySpan<char> text)
         {
             for (var i = 0; i + 1 < text.Length; i++) if (text[i] is '.' or ';' && char.IsWhiteSpace(text[i + 1])) return true;
+            return false;
+        }
+
+        // What is said between two numbers of which the second is a part of the first.
+        static bool IsPartOfIt(ReadOnlySpan<char> text)
+        {
+            foreach (var word in (ReadOnlySpan<string>)["w tym", "VAT", "incl", "inkl", "davon", "darin", "MwSt", "USt", " tax"]) if (text.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
     }
@@ -136,53 +164,91 @@ internal sealed class SpelledIndex
         return from;
     }
 
-    /// <summary>All numbers in digits by what they say.</summary>
-    private Dictionary<decimal, List<int>> Sizes()
+    /// <summary>All numbers in digits by what they say, and those that say the same in their order.</summary>
+    private (decimal Size, int At)[] Sizes()
     {
-        var sizes = new Dictionary<decimal, List<int>>();
+        var sizes = new List<(decimal Size, int At)>(_values.Numbers.Count);
         for (var i = 0; i < _values.Numbers.Count; i++)
         {
             var number = _values.Numbers[i].Number;
-            Add(Size(number));
-            if (number.Doubt != 0 && number.Value != 0) Add(Size(number with { Value = number.Other }));
-
-            void Add(decimal size)
-            {
-                if (!sizes.TryGetValue(size, out var places)) sizes[size] = places = [];
-                places.Add(i);
-            }
+            sizes.Add((Size(number), i));
+            if (number.Doubt != 0 && number.Value != 0) sizes.Add((Size(number with { Value = number.Other }), i));
         }
-        return sizes;
+        sizes.Sort();
+        return [.. sizes];
     }
 
     /// <summary>The nearest one before the words that says the same, or the first one after them.</summary>
-    private int? Elsewhere(in SpelledPair pair, Dictionary<decimal, List<int>> sizes)
+    private int? Elsewhere(in SpelledPair pair, (decimal Size, int At)[] sizes)
     {
-        if (!sizes.TryGetValue(Math.Abs(pair.Words.Value), out var same)) return null;
-        var place = pair.Place;
-        int from = 0, to = same.Count;
+        const int most = 8;
+        var (size, place) = (Math.Abs(pair.Words.Value), pair.Place);
+        int from = 0, to = sizes.Length;
         while (from < to)
         {
             var middle = (from + to) >>> 1;
-            var at = _values.Numbers[same[middle]].Place;
-            if (at.Block < place.Block || at.Block == place.Block && at.Cell <= place.Cell) from = middle + 1; else to = middle;
+            var at = _values.Numbers[sizes[middle].At].Place;
+            if (sizes[middle].Size < size || sizes[middle].Size == size && (at.Block < place.Block || at.Block == place.Block && at.Cell <= place.Cell)) from = middle + 1; else to = middle;
         }
-        var nearest = same[Math.Max(0, from - 1)];
-        return Says(pair.Words.Value, _values.Numbers[nearest].Number) ? nearest : null;
+        for (var i = from - 1; i >= Math.Max(0, from - most) && sizes[i].Size == size; i--) if (Fits(pair, sizes[i].At)) return sizes[i].At;
+        for (var i = from; i < Math.Min(sizes.Length, from + most) && sizes[i].Size == size; i++) if (Fits(pair, sizes[i].At)) return sizes[i].At;
+        return null;
+
+        bool Fits(in SpelledPair pair, int at) => _values.Numbers[at].Number is { Of: 1 } number && Says(pair.Words.Value, number) && !(pair.Words.Currency != Currency.None && _currencies[at] != Currency.None && _currencies[at] != pair.Words.Currency);
     }
 
     /// <summary>What the digits say without their sign.</summary>
     private static decimal Size(in PrintedNumber number) => number.Value * (number.Noughts switch { 3 => 1_000m, 6 => 1_000_000m, 9 => 1_000_000_000m, 12 => 1_000_000_000_000m, _ => 1m });
 
-    /// <summary>What the digits say beside words that say <paramref name="words"/>.</summary>
-    public static decimal Value(in PrintedNumber number, decimal words) => words < 0 && number.Sign == Sign.Minus ? -Size(number) : Size(number);
+    /// <summary>What the digits say beside some words, in the unit of these.</summary>
+    private static decimal Said(string text, in SpelledNumber words, in PrintedNumber number)
+    {
+        var size = Size(number);
+        if (IsInCents(text, number) || words.IsInCents && !number.HasUnit && size >= 1) size *= 0.01m;
+        return words.Value < 0 && number.Sign == Sign.Minus ? -size : size;
+    }
+
+    /// <summary>50 cents, 50 gr</summary>
+    private static bool IsInCents(string text, in PrintedNumber digits)
+    {
+        var at = digits.End;
+        while (at < text.Length && at - digits.End < SpelledReader.MostBetween && char.IsWhiteSpace(text[at])) at++;
+        var end = at;
+        while (end < text.Length && end - at <= LongestCurrency && char.IsLetter(text[end])) end++;
+        return end > at && SpelledReader.IsHundredth(text.AsSpan(at, end - at));
+    }
 
     private static bool Agree(string text, in SpelledNumber words, in PrintedNumber digits)
     {
-        if (!words.IsInCents) return Says(words.Value, digits);
-        // "fifty cents (50 cents)", but not "fifty cents ($50)"
-        var isInCents = Passed(text, digits.End, false, out _, out _) is var end && SpelledReader.IsHundredth(text.AsSpan(digits.End, Math.Min(end, text.Length) - digits.End).Trim());
-        return isInCents || !digits.HasUnit ? Says(words.Value * 100, digits) || !isInCents && Says(words.Value, digits) : Says(words.Value, digits);
+        if (words.HasMoney && IsInCents(text, digits)) return Says(words.Value, digits with { Value = digits.Value * 0.01m });
+        // "fifty cents (50)", but not "fifty cents ($50)"
+        return words.IsInCents && !digits.HasUnit && Says(words.Value * 100, digits) || Says(words.Value, digits);
+    }
+
+    /// <summary>Whether both count something, and not the same: "5% (five dollars)", "five days (5 years)", "100 USD (one hundred euros)".</summary>
+    private bool IsOther(string text, in SpelledNumber words, int at)
+    {
+        var number = _values.Numbers[at].Number;
+        Passed(text, words.End, false, out var isSure, out var kind);
+        var said = KindOf(words, isSure ? kind : Kind.None);
+        Passed(text, number.End + number.Word, false, out isSure, out kind);
+        var printed = number.Of != 1 ? Kind.Percent : number.HasUnit && number.Word == 0 ? Kind.Money : isSure ? kind : Kind.None;
+        return !IsSameKind(said, printed) || words.Currency != Currency.None && _currencies[at] != Currency.None && _currencies[at] != words.Currency;
+    }
+
+    /// <summary>The currency right before a number or right after it.</summary>
+    private static Currency CurrencyOf(SpelledReader reader, string text, in PrintedNumber number)
+    {
+        var start = number.Start;
+        while (start > 0 && number.Start - start < 3 && char.IsWhiteSpace(text[start - 1])) start--;
+        var from = start;
+        if (from > 0 && char.GetUnicodeCategory(text[from - 1]) == UnicodeCategory.CurrencySymbol) from--; else while (from > 0 && start - from < 5 && char.IsLetter(text[from - 1])) from--;
+        if (reader.CurrencyOf(text.AsSpan(from, start - from)) is var before and not Currency.None) return before;
+        var at = number.End + number.Word;
+        while (at < text.Length && at - number.End - number.Word < SpelledReader.MostBetween && char.IsWhiteSpace(text[at])) at++;
+        var end = at;
+        if (end < text.Length && char.GetUnicodeCategory(text[end]) == UnicodeCategory.CurrencySymbol) end++; else while (end < text.Length && end - at <= LongestCurrency && char.IsLetter(text[end])) end++;
+        return reader.CurrencyOf(text.AsSpan(at, end - at));
     }
 
     private static bool Says(decimal words, in PrintedNumber digits)

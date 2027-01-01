@@ -18,17 +18,20 @@ internal sealed class IdentifierReader
 
     private enum Label : byte
     {
-        Account, Tax, Nip, Regon, Pesel, Krs, LandRegister, Lei, Isin,
+        Account, Tax, Nip, Regon, Pesel, Krs, LandRegister, Lei, Isin, Ksef,
         /// <summary>What follows is a number of something else, such as a telephone.</summary>
         Other,
+        /// <summary>The words before do not speak of what follows: "NIP: none. Order 1234567890".</summary>
+        End,
     }
 
     private static readonly FrozenDictionary<string, Label> Labels = new Dictionary<string, Label>(StringComparer.OrdinalIgnoreCase)
     {
         ["IBAN"] = Label.Account, ["NRB"] = Label.Account, ["konto"] = Label.Account, ["konta"] = Label.Account, ["rachunek"] = Label.Account, ["rachunku"] = Label.Account, ["account"] = Label.Account, ["Bankverbindung"] = Label.Account,
         ["VAT"] = Label.Tax, ["UID"] = Label.Tax, ["USt"] = Label.Tax, ["UStID"] = Label.Tax, ["UStIdNr"] = Label.Tax, ["IdNr"] = Label.Tax, ["TVA"] = Label.Tax, ["IVA"] = Label.Tax, ["BTW"] = Label.Tax, ["DIČ"] = Label.Tax, ["DIC"] = Label.Tax,
-        ["NIP"] = Label.Nip, ["REGON"] = Label.Regon, ["PESEL"] = Label.Pesel, ["KRS"] = Label.Krs, ["KW"] = Label.LandRegister, ["LEI"] = Label.Lei, ["ISIN"] = Label.Isin,
+        ["NIP"] = Label.Nip, ["REGON"] = Label.Regon, ["PESEL"] = Label.Pesel, ["KRS"] = Label.Krs, ["KW"] = Label.LandRegister, ["LEI"] = Label.Lei, ["ISIN"] = Label.Isin, ["KSeF"] = Label.Ksef,
         ["tel"] = Label.Other, ["telefon"] = Label.Other, ["phone"] = Label.Other, ["fax"] = Label.Other, ["faks"] = Label.Other, ["mobile"] = Label.Other, ["kom"] = Label.Other, ["BDO"] = Label.Other, ["EORI"] = Label.Other,
+        ["brak"] = Label.End, ["nie"] = Label.End, ["none"] = Label.End, ["not"] = Label.End, ["kein"] = Label.End, ["keine"] = Label.End, ["nicht"] = Label.End,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenDictionary<string, Label>.AlternateLookup<ReadOnlySpan<char>> Known = Labels.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -40,6 +43,8 @@ internal sealed class IdentifierReader
     /// <summary>The characters after which a space or a hyphen stood, one bit each.</summary>
     private long _gaps, _hyphens;
     private int _count;
+    /// <summary>Until where a word such as "tel" holds: the next number is one of something else.</summary>
+    private int _other = Never;
 
     /// <summary>Takes the words of a neighbouring cell or of the line before. They count until the next text is read.</summary>
     public void Heading(ReadOnlySpan<char> text)
@@ -52,28 +57,45 @@ internal sealed class IdentifierReader
             if (!char.IsLetter(text[at])) { at++; continue; }
             var end = at;
             while (end < text.Length && char.IsLetter(text[end])) end++;
-            if (end - at <= LongestLabel && Known.TryGetValue(text[at..end], out var label)) Name(label, Near);
+            if (end - at <= LongestLabel && Known.TryGetValue(text[at..end], out var label)) if (text.Length - end <= 2 * Near || label >= Label.Other) Name(label, Near);
             at = end;
         }
     }
 
     private void Name(Label label, int until)
     {
-        if (label == Label.Other) Array.Fill(_until, Never); else _until[(int)label] = until;
+        if (label >= Label.Other) Array.Fill(_until, Never); else _until[(int)label] = until;
+        _other = label == Label.Other ? until : Never;
     }
 
     /// <summary>Reads a text. What <see cref="Heading"/> was given since the last one counts for its beginning.</summary>
     public void Read(ReadOnlySpan<char> text, List<PrintedIdentifier> to)
     {
+        var named = Never; // where the last word ended that names a number
         for (var at = 0; at < text.Length;)
         {
-            if (!char.IsLetterOrDigit(text[at])) { at++; continue; }
+            if (!char.IsLetterOrDigit(text[at]))
+            {
+                // A sentence has ended, and what it spoke of with it. "sp. z o.o." and "USt-IdNr. DE812871812" have no such end.
+                if (text[at] == '.' && at > 3 && at != named && at + 3 < text.Length && char.IsWhiteSpace(text[at + 1]) && char.IsUpper(text[at + 2]) && char.IsLower(text[at + 3]) && char.IsLetter(text[at - 1]) && char.IsLetter(text[at - 2]) && char.IsLetter(text[at - 3]) && char.IsLetter(text[at - 4]))
+                    Name(Label.End, Never);
+                at++;
+                continue;
+            }
             var end = at;
             while (end < text.Length && char.IsLetterOrDigit(text[end])) end++;
+            if (char.IsAsciiDigit(text[at]) && (_other >= at || at > 0 && text[at - 1] == '+'))
+            {
+                // A telephone number, in whatever groups it is written.
+                while (at < text.Length && (char.IsAsciiDigit(text[at]) || at + 1 < text.Length && text[at] is ' ' or '-' or '/' or '(' or ')' or '\u00A0' && (char.IsAsciiDigit(text[at + 1]) || text[at + 1] == '('))) at++;
+                _other = Never;
+                at = Math.Max(at, end);
+                continue;
+            }
             if (end - at <= LongestLabel && Known.TryGetValue(text[at..end], out var label))
             {
                 Name(label, end + Near);
-                at = end;
+                at = named = end;
                 continue;
             }
             if (end - at <= Most && (char.IsAsciiDigit(text[at]) || char.IsAsciiLetterUpper(text[at])) && Find(text, at, end) is { } found)
@@ -87,19 +109,20 @@ internal sealed class IdentifierReader
             at = end;
         }
         Array.Fill(_until, Never);
+        _other = Never;
     }
 
     private static Label LabelOf(IdentifierKind kind) => kind switch
     {
         IdentifierKind.Nip => Label.Nip, IdentifierKind.Regon => Label.Regon, IdentifierKind.Pesel => Label.Pesel, IdentifierKind.Krs => Label.Krs, IdentifierKind.Lei => Label.Lei, IdentifierKind.Isin => Label.Isin, IdentifierKind.Iban => Label.Account,
-        IdentifierKind.LandRegister => Label.LandRegister, IdentifierKind.VatNumber => Label.Tax, _ => Label.Other,
+        IdentifierKind.LandRegister => Label.LandRegister, IdentifierKind.VatNumber => Label.Tax, _ => Label.Ksef,
     };
 
     private PrintedIdentifier? Find(ReadOnlySpan<char> text, int at, int end)
     {
         if (end - at == 1 && char.IsAsciiDigit(text[at]) && !Array.Exists(_until, u => u >= at)) return null; // none begins with one digit alone
-        bool Named(Label label) => label != Label.Other && _until[(int)label] >= at;
-        if (Ksef(text, at) is { } invoice) return invoice;
+        bool Named(Label label) => _until[(int)label] >= at;
+        if (Ksef(text, at, Named(Label.Ksef)) is { } invoice) return invoice;
         if (LandRegister(text, at, end, Named(Label.LandRegister)) is { } register) return register;
 
         Gather(text, at);
@@ -108,19 +131,22 @@ internal sealed class IdentifierReader
         if (char.IsAsciiLetterUpper(text[at]))
         {
             if (_count < 4 || !char.IsAsciiLetterUpper(compact[1])) return whole == 20 ? Lei(at, whole, Named(Label.Lei)) : null;
-            var length = CheckDigits.LengthOfIban(compact[0], compact[1]);
+            // "VAT DE136695976 12345678964" together would be an account too.
+            var isTax = Named(Label.Tax) || Named(Label.Nip);
+            if (isTax && !Named(Label.Account) && Vat(text, at, whole, true) is { IsValid: true } tax) return tax;
+            var length = CheckDigits.LengthOfIban(compact[..2]);
             if (length > 0 && _count >= length && IsEnd(text, length) && !compact[2..4].ContainsAnyExceptInRange('0', '9'))
             {
-                var isValid = CheckDigits.Iban(compact[..length]);
-                if (isValid || Named(Label.Account) || IsInFours(length)) return Made(at, length, IdentifierKind.Iban, isValid, Named(Label.Account));
+                var isValid = CheckDigits.Iban(compact[..length], out var isLikely);
+                if (isValid || isLikely && (Named(Label.Account) || IsInFours(length))) return Made(at, length, IdentifierKind.Iban, isValid, Named(Label.Account));
             }
             if (whole == 20 && Lei(at, whole, Named(Label.Lei)) is { } entity) return entity;
             if (whole == 12 && _count >= 12 && char.IsAsciiDigit(compact[11]) && (Named(Label.Isin) || compact[2..12].ContainsAnyInRange('0', '9')))
             {
                 var isValid = CheckDigits.Isin(compact[..12]);
-                if (Named(Label.Isin) || isValid && !Named(Label.Tax) && CheckDigits.IsCountry(compact[..2]) && Digits(compact[..12]) >= 5) return Made(at, 12, IdentifierKind.Isin, isValid, Named(Label.Isin));
+                if (Named(Label.Isin) && (isValid || Digits(compact[..12]) >= 4) || isValid && !Array.Exists(_until, u => u >= at) && CheckDigits.IsCountry(compact[..2]) && Digits(compact[..12]) >= 5) return Made(at, 12, IdentifierKind.Isin, isValid, Named(Label.Isin));
             }
-            return Vat(text, at, whole, Named(Label.Tax) || Named(Label.Nip));
+            return Vat(text, at, whole, isTax);
         }
         if (whole == 20 && Lei(at, whole, Named(Label.Lei)) is { } other) return other;
         var digits = 0;
@@ -130,7 +156,7 @@ internal sealed class IdentifierReader
         if (digits >= 26 && IsEnd(text, 26) && (Named(Label.Account) || (_gaps & 0x1FFFFFF) is 0 or 0b0001000100010001000100010))
         {
             Span<char> full = ['P', 'L', .. compact[..26]];
-            var isValid = CheckDigits.Iban(full);
+            var isValid = CheckDigits.Iban(full, out _);
             if (isValid || Named(Label.Account)) return new(at, _ends[25], IdentifierKind.Iban, full.ToString(), isValid, Named(Label.Account));
         }
         if (digits >= 11 && whole == 11 && IsEnd(text, 11))
@@ -202,14 +228,15 @@ internal sealed class IdentifierReader
     {
         var text = _compact.AsSpan(0, Math.Min(_count, 20));
         if (text.Length < 20 || (_gaps & 0x7FFFF) != 0 || !char.IsAsciiDigit(text[18]) || !char.IsAsciiDigit(text[19])) return null;
-        var isValid = CheckDigits.Mod97(text) == 1;
-        return isNamed || isValid && Digits(text) is >= 6 and < 20 ? Made(at, whole, IdentifierKind.Lei, isValid, isNamed) : null;
+        var isValid = CheckDigits.Lei(text);
+        return Digits(text) >= 6 && (isNamed || isValid && Digits(text) < 20) ? Made(at, whole, IdentifierKind.Lei, isValid, isNamed) : null;
     }
 
     private PrintedIdentifier? Vat(ReadOnlySpan<char> text, int at, int whole, bool isNamed)
     {
         // Without a word that says so only one without spaces is taken, since "DE 123456789" may be anything.
-        if (whole is >= 8 and <= 14 && Of(whole) is { } together) return together;
+        // Those of Romania have no fixed length.
+        if ((whole is >= 8 and <= 14 || isNamed && whole is >= 4 and < 8 && text[at..].StartsWith("RO", StringComparison.Ordinal)) && Of(whole) is { } together) return together;
         if (!isNamed) return null;
         for (var length = 14; length >= 8; length--) if (length != whole && length <= _count && IsEnd(text, length) && Of(length) is { } apart) return apart;
         return null;
@@ -255,12 +282,12 @@ internal sealed class IdentifierReader
     }
 
     /// <summary>5265877635-20250826-0100001AF629-AF</summary>
-    private static PrintedIdentifier? Ksef(ReadOnlySpan<char> text, int at)
+    private static PrintedIdentifier? Ksef(ReadOnlySpan<char> text, int at, bool isNamed)
     {
         const int length = 35;
         if (text.Length - at < length || text[at + 10] != '-' || text[at + 19] != '-' || text[at + 32] != '-' || at + length < text.Length && char.IsLetterOrDigit(text[at + length])) return null;
         var number = text.Slice(at, length);
         for (var i = 0; i < length; i++) if (i is not (10 or 19 or 32) && !(i < 19 ? char.IsAsciiDigit(number[i]) : char.IsAsciiHexDigitUpper(number[i]))) return null;
-        return new(at, at + length, IdentifierKind.KsefInvoice, number.ToString(), CheckDigits.Ksef(number), true);
+        return new(at, at + length, IdentifierKind.KsefInvoice, number.ToString(), CheckDigits.Ksef(number), isNamed);
     }
 }
