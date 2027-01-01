@@ -1,8 +1,19 @@
 # Changelog
 
-## 0.1.0-preview.3 (2027-01-01)
+## 1.0.0 (2027-01-01)
 
-For contracts, laws and invoices, and for the programs and models that work on them.
+The first stable version: what compiles against it will compile against every 1.x. There was no preview.3; everything since preview.2 is here. It is made for contracts, laws and invoices, and for the programs and
+models that work on them.
+
+**What has to be changed in code written for preview.2**
+
+- `ToText` and `SkanDocumentReader.Convert` take `TextOptions`, and `ToJson` a `JsonOptions`, instead of booleans: `ToText(new() { Signatures = false })`.
+- `Locate` returns `QuoteMatches`, which is a list as before and also says with `IsComplete` whether these are all the places. `MaxMatches` counts all kinds of matches together.
+- `ReadOptions.HiddenText` is gone: hidden text is always in `Document.Hidden`, and never among the blocks.
+- The lists in a document are copies that cannot be changed. Two documents, tables or chunks with the same contents are equal.
+- `FromJson` refuses a document without `blocks` and one with the same page twice.
+
+**New**
 
 - `Document.Provisions()` finds the articles, sections, paragraphs and points of acts and contracts in Polish, English and German, with the address each is cited by. `Find("art. 7 ust. 2 pkt 3")` looks one up, `At` tells in which provision a quotation stands.
 - Chunks say which provision they start and end in (`Chunk.Address`, `LastAddress`), can carry that address in their text (`ChunkOptions.IncludeAddress`), and are cut between provisions where they fit. `ChunkOptions.KeepProvisions = false` cuts as before.
@@ -19,8 +30,23 @@ For contracts, laws and invoices, and for the programs and models that work on t
 - New package `Skan.Extensions.AI`: tools for a language model as `AIFunction`s for `Microsoft.Extensions.AI`, without a server and without files: read, search, cite, check numbers and dates, provisions, tables as records, tracked changes, comparison.
 - MCP server: `search_document`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`. `view_scanned_pages` also shows scans that stand beside text. A number may be given as text and the number of an attachment as a number, as some models write them.
 - Command line: `skan compare old.docx new.pdf`, `--find-value`, `--records`, `--changes`.
+- PDF: tables of invoices, statements of account, balance sheets and ledgers, whose rows are told by their amounts and not by lines: see the numbers in the [roadmap](docs/roadmap.md).
+- PDF: fields to tick come as ☒ and ☐, also those of XFA forms, whose lists give the chosen item; an XFA form with a raw `&` in it is read. `WarningKind.NoPlaces` says that a text has no places because only the form holds it.
+- PDF: pages with units of their own (`UserUnit`) give places in points.
+- `Attachment.Size` and `Picture.Size`, which stay in JSON also without the files. Mails inside mails come back from JSON as deep as they are read.
+- A number or a date that was read off a picture says so (`QuoteMatch.IsRecognized`), as a quotation did. For a model, "12%" is confirmed only by a percentage.
 - Word: a comment on text that was marked as deleted is shown, as Word does, and no longer given as hidden.
 - A small PDF whose streams are packed several times is refused before it takes much memory.
+
+**Repaired**
+
+- `ReadOptions.ToString()` wrote the password, which a log could keep.
+- CSV: every row has all the columns, also when the last ones are empty. A cell that a spreadsheet would run as a formula gets its apostrophe also when it holds a number, because the format of a cell is in the hands of whoever made the file.
+- Text in UTF-32 was read as UTF-16. `ByPage` lost the places of changes and comments in tables. `TextOf` left out a table between the two ends of a comment. A lone carriage return joined two lines in HTML.
+- A quotation with a star between numbers, `2*3`, is no longer found as `23`.
+- Whole numbers of sixteen digits and more stay exact also through JSON.
+- `ReadLimits.Formats` also counts for what comes out of a file that says it is another kind, for mails inside Outlook mails and for `PdfPages.Take`.
+- The short account of a comparison keeps to `MaxCharacters` also when there are many warnings.
 
 ## 0.1.0-preview.2 (2026-12-31)
 

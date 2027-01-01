@@ -8,10 +8,10 @@ license: Apache-2.0
 
 A .NET 10+ library in plain C#, without dependencies. A file from a stranger never throws: the answer is a document or a refusal with a reason.
 
-- Library: `dotnet add package Skan` (add `--prerelease` while there are only previews)
-- Command line: `dnx --prerelease Skan.Tool file.pdf`, or `dotnet tool install --global --prerelease Skan.Tool` and then `skan file.pdf`
-- MCP server: `dnx -y --prerelease Skan.Tool mcp --root <folder>`
-- Microsoft.Extensions.DataIngestion: package `Skan.DataIngestion`, class `SkanDocumentReader`
+- Library: `dotnet add package Skan`, then `using Skan;`
+- Command line: `dnx Skan.Tool file.pdf`, or `dotnet tool install --global Skan.Tool` and then `skan file.pdf`
+- MCP server: `dnx -y Skan.Tool mcp --root <folder>`
+- Microsoft.Extensions.DataIngestion: package `Skan.DataIngestion` (a preview: `--prerelease`), class `SkanDocumentReader`
 
 ## Read a file
 
@@ -142,13 +142,13 @@ Without `CountTokens` the number of tokens is an estimate that may be about 15% 
 string Cite(Document document, string quote)
 {
     var matches = document.Locate(quote);
-    if (matches.Count == 0) return "not in the document";
+    if (matches.Count == 0) return document.Pages.Any(p => p.NeedsOcr) ? "not in the text, but some pages are only pictures" : "not in the text of the document";
     var match = matches[0];
     return $"page {match.Page}, {match.Kind}, {match.Areas.Count} lines";
 }
 ```
 
-Only the same words are found: spaces, line ends, quotation marks and dashes may differ, anything else may not. An empty list means that the model made the quotation up or changed it. A quotation with "..." in the middle has to be looked up as two.
+Only the same words are found: spaces, line ends, quotation marks and dashes may differ, anything else may not. An empty list means that the words do not stand in the text that was read: the model made them up or changed them, or they are on a page that is only a picture. `matches.IsComplete` is false when there are more places than `MaxMatches`, 100 unless you say otherwise. `match.IsRecognized` says that the words were read off a picture. A quotation with "..." in the middle has to be looked up as two.
 
 ## Check a number or a date that a model took out
 
@@ -157,7 +157,7 @@ bool IsThere(Document document, decimal amount, DateOnly due) =>
     document.LocateNumber(amount).Any(m => m.Kind != QuoteMatchKind.Uncertain) && document.LocateDate(due).Any(m => m.Kind != QuoteMatchKind.Uncertain);
 ```
 
-`1234.5m` is found in "1 234,50 zł" and in "$1,234.50", but not in "11 234,50" or "-1 234,50". Do not turn the value into text and search for that. "1.2 million" is found by `1200000m`, and by `1.2m` only as `Uncertain`. `Uncertain` means that the place can be read in two ways ("1,234", "03/04/2026"): show it to a person. `match.Text` is what is printed, without the currency, so check the currency yourself.
+`1234.5m` is found in "1 234,50 zł" and in "$1,234.50", but not in "11 234,50" or "-1 234,50". Do not turn the value into text and search for that. "1.2 million" is found by `1200000m`, and by `1.2m` only as `Uncertain`. `Uncertain` means that the place can be read in two ways ("1,234", "03/04/2026"): show it to a person. `match.Text` is what is printed, without the currency, so check the currency yourself. A percentage is found by both of its values, 12 and 0.12.
 
 ## Numbers of a table
 
@@ -182,16 +182,16 @@ foreach (var table in document.Blocks.OfType<Table>())
 ## Keep a document that was read
 
 ```csharp
-Document Again(Document document) => Document.FromJson(document.ToJson());
+Document Again(Document document) => Document.FromJson(document.ToJson(new() { Data = true }));
 ```
 
-`FromJson` throws `JsonException` when the text is not such a document. The shape is described in `docs/json.md`.
+Without `Data` the files inside and the bytes of pictures stay out, and only their sizes are kept. `FromJson` throws `JsonException` when the text is not such a document. The shape is described in `docs/json.md`.
 
 ## Command line
 
 ```
 skan report.pdf --pages 1-5              Markdown of some pages
-skan report.pdf --json                   everything, with places
+skan report.pdf --json                   structure, text and places for a program, without the bytes of files and pictures
 skan report.pdf --chunks --max-tokens 400
 skan report.pdf --find "net income"      page and rectangles; ends with 1 when it is not there
 skan invoice.pdf --find-value 1234.5     the same for a number or a date (2026-12-31), however it is printed
@@ -208,4 +208,4 @@ skan report.pdf --take 2,5-7 -o new.pdf  these pages as a small PDF; never write
 
 `skan mcp --root <folder>` has `read_document`, `search_document`, `find_quote`, `read_provision`, `find_values`, `read_tables`, `list_changes`, `compare_documents`, `list_attachments`, `document_info` and `view_scanned_pages`. For a question about a long document call `search_document` first: it gives the passages with their pages and the addresses of their provisions, for a tenth of the tokens of the whole text. `read_provision` gives what stands under an address of a law or a contract, and `find_quote` also names the provision of a quotation. Before you state amounts or dates from a document, check them all with one call of `find_values`. When `read_document` says that pages are only pictures, call `view_scanned_pages`: it returns them as images, a few at a time, and says how to ask for the rest. For a mail, `read_document` with `new_text_only` leaves out quoted mails and the signature.
 
-The package `Skan.Extensions.AI` has the same tools for a program with Microsoft.Extensions.AI: `DocumentTools.For(document)` gives `AIFunction`s for `ChatOptions.Tools`, without paths and without files.
+The package `Skan.Extensions.AI` has these tools for a program with Microsoft.Extensions.AI, but for `list_attachments` and `view_scanned_pages`: `DocumentTools.For(document)` gives `AIFunction`s for `ChatOptions.Tools`, without paths and without files. `compare_documents` comes with a dictionary of several documents.

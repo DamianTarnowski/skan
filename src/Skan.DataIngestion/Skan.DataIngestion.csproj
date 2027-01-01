@@ -6,7 +6,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
-    <!-- It cannot be a stable package while the one it adapts to is not. -->
+    <!-- It cannot be a stable package while the one it adapts to is not. Its number begins with that of the Skan it was built with. -->
+    <Version>$(Version)-preview.1</Version>
     <NoWarn>$(NoWarn);NU5104</NoWarn>
   </PropertyGroup>
   <ItemGroup>

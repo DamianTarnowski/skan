@@ -26,6 +26,7 @@ WANTED = {
 DEPENDENCIES = {"Skan": set(), "Skan.DataIngestion": {"Skan", "Microsoft.Extensions.DataIngestion.Abstractions"}, "Skan.Extensions.AI": {"Skan", "Microsoft.Extensions.AI.Abstractions"}, "Skan.Tool": set()}
 READMES = {"Skan": "README.md", "Skan.DataIngestion": "src/Skan.DataIngestion/README.md", "Skan.Extensions.AI": "src/Skan.Extensions.AI/README.md", "Skan.Tool": "src/Skan.Tool/README.md"}
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "icon.png": "src/Skan/icon.png", ".mcp/server.json": "src/Skan.Tool/.mcp/server.json"}
+PREVIEWS = {"Skan.DataIngestion": "-preview.1"}  # what it adapts to is a preview, so it has to be one too
 LARGEST = 3_000_000  # bytes; more means that something came in by mistake
 
 
@@ -55,8 +56,10 @@ def check(folder, name):
             dependencies = dict(re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', group))
             if dependencies.keys() != DEPENDENCIES[name]:
                 problems.append(f"depends on {sorted(dependencies)} in {net}, and not on {sorted(DEPENDENCIES[name])}")
-            if dependencies.get("Skan", version) != version:
+            if dependencies.get("Skan", version.removesuffix(PREVIEWS.get(name, ""))) != version.removesuffix(PREVIEWS.get(name, "")):
                 problems.append(f"depends on Skan {dependencies['Skan']}, and is {version}")
+        if not version.endswith(PREVIEWS.get(name, "")):
+            problems.append(f"is {version}, and has to be a preview")
         if DEPENDENCIES[name] and len(groups) != len(NETS):
             problems.append(f"has dependencies for {len(groups)} versions of .NET, and not for {len(NETS)}")
         if name == "Skan.Tool":
@@ -71,7 +74,7 @@ def check(folder, name):
     else:
         problems.append("has no symbols beside it")
     print(f"{found[0].name}: {found[0].stat().st_size:,} bytes")
-    return [f"{name}: {problem}" for problem in problems], (version, commit and commit[1])
+    return [f"{name}: {problem}" for problem in problems], (version.removesuffix(PREVIEWS.get(name, "")), commit and commit[1])
 
 
 def tool(package, about, version):

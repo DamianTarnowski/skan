@@ -19,7 +19,7 @@ GIVEN = """
     static Task<Document> Read(string path) => throw new NotSupportedException();
     static Task<List<OcrPage>> MyOcr(ReadOnlyMemory<byte> pdf) => throw new NotSupportedException();
     static IChatClient GetYourClient() => throw new NotSupportedException();
-    record OcrPage(double PixelWidth, double PixelHeight, List<OcrWord> Words);
+    record OcrPage(int Number, double PixelWidth, double PixelHeight, string? Text, List<OcrWord> Words);
     record OcrWord(string Text, double Left, double Top, double Right, double Bottom, double Confidence);
 """
 
@@ -32,10 +32,9 @@ def examples():
 
 
 def main(folder):
-    packages = [found[1] for file in Path(folder).glob("Skan.*.nupkg") if (found := re.fullmatch(r"Skan\.(\d.*)\.nupkg", file.name))]
-    if len(packages) != 1:
-        return print(f"{len(packages)} packages of Skan in the folder") or 1
-    version = packages[0]
+    packages = {found[1]: found[2] for file in Path(folder).glob("Skan*.nupkg") if (found := re.fullmatch(r"(Skan[A-Za-z.]*)\.(\d.*)\.nupkg", file.name))}
+    if missing := {"Skan", "Skan.DataIngestion", "Skan.Extensions.AI"} - packages.keys():
+        return print(f"not in the folder: {sorted(missing)}") or 1
     usings, methods = {"using Skan;", "using Skan.DataIngestion;", "using Skan.Extensions.AI;", "using Microsoft.Extensions.AI;", "using Microsoft.Extensions.DataIngestion;"}, []
     for number, (place, line, code) in enumerate(examples()):
         usings |= set(re.findall(r"^using [\w.]+;$", code, re.M))
@@ -52,7 +51,7 @@ def main(folder):
     <RestorePackagesPath>{at / 'packages'}</RestorePackagesPath><NoWarn>CS1998;CS8321;CS0219;CS0168;CS8632</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Skan" Version="[{version}]" /><PackageReference Include="Skan.DataIngestion" Version="[{version}]" /><PackageReference Include="Skan.Extensions.AI" Version="[{version}]" />
+    {"".join(f'<PackageReference Include="{name}" Version="[{packages[name]}]" />' for name in ("Skan", "Skan.DataIngestion", "Skan.Extensions.AI"))}
     <PackageReference Include="Microsoft.Extensions.AI" Version="*" />
   </ItemGroup>
 </Project>

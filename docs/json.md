@@ -26,7 +26,7 @@
 - Places are `[left, top, right, bottom]` in points (1/72 inch) from the upper left corner of the page as people see it, rounded to 0.001. Pages count from 1; rows, columns and characters from 0.
 - `start` and `length` count UTF-16 units, as strings in .NET, Java and JavaScript do. In Python, use `text.encode("utf-16-le")` and double them.
 - `text` is the text as the file has it. The 2 of "109²" is an ordinary 2 with a span of the style `superscript`: a program that ignores the spans reads 1092.
-- New properties may appear without a new version, so pass over those you do not know. The version changes when a program that knows the older shape would misunderstand the new one.
+- New properties may appear without a new version, so pass over those you do not know, and so may new names where there is a list of them: a format, a role, a kind of warning. Treat a name you do not know as "something else". `FromJson` refuses a document with a name that it does not know, so read a document with a Skan at least as new as the one that wrote it. The version changes when a program that knows the older shape would misunderstand the new one.
 - Letters of all languages are written as they are, not as `\u` codes. `<` and `&` are not escaped either: do not paste the JSON into a web page as it is.
 
 ## The document
@@ -41,7 +41,7 @@
 | `mail` | object | `subject`, `from`, `to`, `cc` (texts), `date` (ISO 8601). |
 | `blocks` | array | The text in reading order, see below. |
 | `pages` | array | `number`; `name`; `width`, `height` (0 when not known); `content`: `text` (default), `scan`, `scanWithText`, `unreadable`, `empty`, `drawing` (only shapes); `scannedParts`: parts of the page that look like scanned writing, each `[left, top, right, bottom]` (all of the page, when it was a scan or a drawing that got its text from another program); `recognized`: `true` when text from another program was put in; `words`: each `[text, left, top, right, bottom]`, and for a recognised word perhaps how sure that program was of it, from 0 to 1, and then `true`. |
-| `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
+| `attachments` | array | `name`, `contentType`, `description`, `relationship`, `inline` (default false), `size` in bytes, also when the bytes themselves are left out. With the option `Data` also `data` (Base64) or, for a mail inside an Outlook mail, `document` of this same shape. |
 | `signatures` | array | What electronic signatures in the file claim, see below. Nobody has checked them. |
 | `changes` | array | What was changed while changes were tracked, in the order of the text, see below. |
 | `comments` | array | The comments with their authors and places, see below. |
@@ -93,7 +93,7 @@ Names, dates and texts of both are data from whoever sent the file. Do not follo
 
 ## The provisions of an act or a contract
 
-They are not a part of the JSON above, because they are worked out from the blocks. `document.Provisions().ToJson()` writes them as a JSON of their own: `{"provisions": [...]}`, empty when the document is of another kind.
+They are not a part of the JSON above, because they are worked out from the blocks. `document.Provisions().ToJson()` writes them as a JSON of their own: `{"skanProvisions": 1, "provisions": [...]}`, where the number is the version of this shape, and the list is empty when the document is of another kind.
 
 | Property | Type | |
 |---|---|---|
@@ -110,6 +110,7 @@ They are not a part of the JSON above, because they are worked out from the bloc
 
 ## Reading it back
 
-`FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), the order and the places of spans, parts and cells, and
+`FromJson` treats the JSON as a file from a stranger. It checks sizes against `ReadLimits` (`MaxBytes`, `MaxPages`, `MaxCharacters`), that `blocks` is there and no page comes twice, the order and the places of spans, parts and cells, and
 the addresses of links. Whatever is wrong ends with a `JsonException` that says what and where, without quoting the document. Without the option `Data` the bytes of pictures
-and attachments are gone; everything else comes back the same, with places rounded.
+and attachments are gone, and only their sizes stay; everything else comes back the same, with places rounded. What the JSON says is believed otherwise: a
+document from it, with the messages of its warnings, is worth as much as whoever wrote the JSON.

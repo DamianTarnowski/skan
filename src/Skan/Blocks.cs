@@ -187,7 +187,7 @@ public sealed partial record Table(int RowCount, int ColumnCount, IReadOnlyList<
 /// <summary>A cell of a table.</summary>
 /// <param name="Row">Its row, from 0.</param>
 /// <param name="Column">Its column, from 0.</param>
-/// <param name="Text">The text as a person sees it, so a number or a date comes in the format of the sheet.</param>
+/// <param name="Text">The text as a person sees it, so a number or a date comes in the format of the sheet, and the white space around it is gone.</param>
 public sealed record TableCell(int Row, int Column, string Text)
 {
     /// <summary>How many rows it covers.</summary>

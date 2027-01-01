@@ -3,14 +3,14 @@
   "name": "io.github.DamianTarnowski/skan",
   "title": "Skan",
   "description": "Reads PDF, Office, HTML and mail files; finds quotations with their place; reports hidden text.",
-  "version": "0.1.0-preview.3",
+  "version": "1.0.0",
   "repository": { "url": "https://github.com/DamianTarnowski/skan", "source": "github" },
   "packages": [
     {
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "Skan.Tool",
-      "version": "0.1.0-preview.3",
+      "version": "1.0.0",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "mcp" },

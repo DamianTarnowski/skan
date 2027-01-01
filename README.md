@@ -5,7 +5,7 @@
 Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
 
 ```
-dotnet add package Skan --prerelease
+dotnet add package Skan
 ```
 
 ```csharp
@@ -58,9 +58,10 @@ int[] scans = [.. document.Pages.Where(p => p.NeedsOcr).Select(p => p.Number)];
 if (scans.Length > 0 && PdfPages.Take(bytes, scans) is PagesResult.Done small)
 {
     var pages = await MyOcr(small.Data);                  // your program: words with rectangles, or only text
-    document = document.WithRecognized(pages.Select((p, i) => new RecognizedPage(scans[i])
+    document = document.WithRecognized(pages.Select(p => new RecognizedPage(scans[p.Number - 1])   // the first page of the small PDF is scans[0]
     {
         Width = p.PixelWidth, Height = p.PixelHeight,     // the units of the rectangles; leave out for points
+        Text = p.Text,                                    // counts only when there are no words
         Words = [.. p.Words.Select(w => new Word(w.Text, new(w.Left, w.Top, w.Right, w.Bottom)) { Confidence = w.Confidence })],
     }));
 }
@@ -92,12 +93,12 @@ foreach (var change in draft.Changes)
 
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
 - In a mail a chunk is either new text, a quoted mail, a forwarded one or a signature (`chunk.Role`), so an index can leave out what comes again with every answer.
-- `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found.
+- `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found. `IsComplete` says whether all places were given.
 - `LocateNumber(1234.5m)` and `LocateDate(new(2026, 12, 31))` find a value however it is printed: "1 234,50 zł", "$1,234.50", "31 grudnia 2026", "12/31/2026"; 1200000 also in "1,2 mln zł" and "1.2 million". What can be read in two ways, such as "1,234" or "03/04/2026", is marked as uncertain unless the rest of the document tells.
 - `table.Values(...)` gives the number of every cell as a `decimal`, also in a PDF, and `table.Records(...)` its rows with the names of the columns; `ToRecordsJson` writes them for a model.
 - `ByPage` gives a document for each page, for programs that index or show text by the page; what goes on over a page is divided where the page ends.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
-- **Skan.Tool** is a command line tool and an MCP server: `dnx --prerelease Skan.Tool report.pdf`, or `dnx -y --prerelease Skan.Tool mcp --root folder` for an assistant.
+- **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.
 - **Skan.DataIngestion** is a reader for the pipelines of `Microsoft.Extensions.DataIngestion`.
 - **Skan.Extensions.AI** gives a language model tools for your documents with `Microsoft.Extensions.AI`: to read, to cite with the page, to check amounts and dates before it states them, to read tables as records, to see tracked changes and to compare two versions.
 - [skills/skan](https://github.com/DamianTarnowski/skan/blob/main/skills/skan/SKILL.md) teaches a coding agent how to use the library.
@@ -111,6 +112,8 @@ We measure Skan against programs that owe us nothing, and write down the bad res
 
 What it does not do well yet: formulas in PDF, long tables without lines whose rows stand close together, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
 
-## Status
+## Versions
 
-Preview: the API may still change before 1.0. What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/skan/blob/main/CHANGELOG.md). How to report a file that does harm is in [SECURITY.md](https://github.com/DamianTarnowski/skan/blob/main/SECURITY.md).
+Code written for 1.0 works with every 1.x. A minor version may bring new members, new values of an enumeration (so give a `switch` a case for the rest) and new properties in the JSON, and the text and the tables that come out of a file get better, so do not expect them to stay the same to the letter. `Skan.DataIngestion` stays a preview for as long as the package of Microsoft that it is made for is one.
+
+What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/skan/blob/main/CHANGELOG.md). How to report a file that does harm is in [SECURITY.md](https://github.com/DamianTarnowski/skan/blob/main/SECURITY.md).
