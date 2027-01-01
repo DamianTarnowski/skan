@@ -47,35 +47,37 @@ public sealed partial record Table
 
     /// <summary>
     /// The table as CSV (RFC 4180). A text that a spreadsheet would run as a formula (it starts with =, +, -, @) gets an apostrophe in front, unless it is a number with its sign, because the
-    /// table comes from a file of a stranger. Every row has all the columns. Rows and columns in which nothing begins stay, so that numbers of columns mean the same as in the table, unless there is hardly
-    /// anything else in it.
+    /// table comes from a file of a stranger. Every row has all the columns. Rows and columns in which nothing begins stay, so that their numbers mean the same as in the table, unless there are ten million
+    /// empty places. Then they are left out, and where that is not enough, the cells of a row stand one after another without the empty ones between them.
     /// </summary>
     public string ToCsv(char separator = ',')
     {
         var to = new StringBuilder();
         var shape = new TableShape(this);
         // A sheet with a value in its last corner would fill the memory with commas.
-        var isWide = shape.IsScattered || (long)RowCount * ColumnCount > 10_000_000 + 64L * Cells.Count;
+        var room = 10_000_000 + 64L * Cells.Count;
+        bool isWide = (long)RowCount * ColumnCount > room, isScattered = isWide && (long)shape.Rows * shape.Columns > room;
         int row = 0, column = 0;
         foreach (var cell in Cells)
         {
             var (below, right) = isWide ? (shape.Row(cell.Row), shape.Column(cell.Column)) : (cell.Row, cell.Column);
             for (; row < below; row++, column = 0) End();
-            if (!shape.IsScattered) for (; column < right; column++) to.Append(separator);
-            else if (column > 0) to.Append(separator);
-            if (shape.IsScattered) column = 1;
+            if (!isScattered) for (; column < right; column++) to.Append(separator);
+            else if (column++ > 0) to.Append(separator);
             var text = cell.Text;
             if (text.Length > 1 && MayRun(text, cell.Number is not null)) text = "'" + text;
             if (text.AsSpan().ContainsAny(separator, '"', '\n') || text.Contains('\r')) text = "\"" + text.Replace("\"", "\"\"") + "\"";
             to.Append(text);
         }
-        if (row < (isWide ? shape.Rows : RowCount)) End(last: true);
+        var rows = isWide ? shape.Rows : RowCount;
+        for (; row < rows - 1; row++, column = 0) End();
+        if (row < rows) End(last: true);
         return to.ToString();
 
         // Every row has all the columns, or a program would take a row without its last values for a damaged one.
         void End(bool last = false)
         {
-            if (!shape.IsScattered) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
+            if (!isScattered) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
             if (!last) to.Append("\r\n");
         }
     }
@@ -126,7 +128,13 @@ public sealed partial record Table
         return true;
     }
 
-    private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
+    /// <summary>A number behind its sign, also one such as "-1.23E-05".</summary>
+    private static bool IsNumber(string text)
+    {
+        var rest = text.AsSpan(1);
+        if (rest.LastIndexOfAny('E', 'e') is > 0 and var at && char.IsAsciiDigit(rest[at - 1]) && rest[(at + 1)..] is { Length: > 0 and < 5 } power && power[(power[0] is '+' or '-' ? 1 : 0)..] is { Length: > 0 } digits && !digits.ContainsAnyExceptInRange('0', '9')) rest = rest[..at];
+        return !rest.ContainsAnyExcept("0123456789.,   %");
+    }
 
     /// <summary>The table with some of its cells: rows of which none stays are gone, and those under them move up.</summary>
     internal Table Only(List<TableCell> stay)

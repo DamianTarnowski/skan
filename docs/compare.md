@@ -17,7 +17,7 @@ string forModel = comparison.ToMarkdown();
 
 ## Markdown
 
-One line for each changed place. `<del>` is only in the older document and `<ins>` only in the newer one; `<`, `>` and `&` of the documents are written as `&lt;`, `&gt;` and `&amp;`. When there is more than `MaxCharacters`, places where numbers differ are written first of all, and the last line says how many are missing and in how many of them a number differs. The words around a change are those of the newer document (around a removed text those of the older one).
+One line for each changed place. `<del>` is only in the older document and `<ins>` only in the newer one; `<`, `>` and `&` of the documents are written as `&lt;`, `&gt;` and `&amp;`. When there is more than `MaxCharacters` (at least 1,000), places where numbers differ are written first of all, and the last line says how many are missing and in how many of them a number differs. The words around a change are those of the newer document (around a removed text those of the older one).
 
 ```
 2 differences: 1 added, 1 changed. In 1 a number or a date differs, marked **number**. 99.1% of the words are the same.

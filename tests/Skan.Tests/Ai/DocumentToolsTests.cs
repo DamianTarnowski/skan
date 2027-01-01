@@ -61,17 +61,25 @@ public class DocumentToolsTests
     [Fact]
     public async Task A_percentage_is_confirmed_only_by_a_percentage()
     {
-        static async Task<string?[]> Found(string text, params string[] values) =>
-            [.. (await AskJson(With(new Paragraph(text)), "find_values", ("values", values))).GetProperty("values").EnumerateArray().Select(v => v.GetProperty("found").GetString())];
+        static Task<string?[]> Found(string text, params string[] values) => In(new Paragraph(text), values);
+        static async Task<string?[]> In(Block block, params string[] values) =>
+            [.. (await AskJson(With(block), "find_values", ("values", values))).GetProperty("values").EnumerateArray().Select(v => v.GetProperty("found").GetString())];
         Assert.Equal(["yes", "no"], await Found("The rate is 12%.", "12%", "12.5%"));
         Assert.Equal(["yes", "yes"], await Found("The rate is 12%.", "12", "0.12"));
         Assert.Equal(["unsure", "yes"], await Found("It takes 12 days.", "12%", "12")); // 12 percent may be written in words, so the place is shown, but it confirms nothing
         Assert.Equal(["no"], await Found("The factor is 1200%.", "0.12%"));
         Assert.Equal(["no"], await Found("The rate is 12%.", "0.12%"));
+        Assert.Equal(["no", "yes", "yes"], await Found("The rates are 12% and 0.0012%.", "0.12%", "12%", "0.0012%"));
+        Assert.Equal(["yes", "yes"], await Found("0%, later 0.50%", "0%", "0.5%"));
         Assert.Equal(["no"], await Found("The factor is 1200%.", "12%"));
         Assert.Equal(["yes"], await Found("The rate is 0%.", "0%"));
         Assert.Equal(["unsure"], await Found("It takes 12 days, and 1200% of patience.", "12%"));
         Assert.Equal(["yes"], await Found("It takes 12 days at 12 %.", "12%"));
+        // The name of a table has no places of its own for each number.
+        Assert.Equal(["no", "yes"], await In(new Table(1, 1, [new(0, 0, "x")]) { Name = "Rates 12% and 0.0012%" }, "0.12%", "12%"));
+        // Thousands of numbers of the same value stand before the only percentage.
+        foreach (var other in (string[])["0.12", "12"])
+            Assert.Equal(["yes"], await In(new Table(25_001, 1, [.. Enumerable.Range(0, 25_000).Select(i => new TableCell(i, 0, other)), new(25_000, 0, "12%")]), "12%"));
     }
 
     [Fact]

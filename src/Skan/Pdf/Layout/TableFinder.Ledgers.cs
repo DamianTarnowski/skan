@@ -82,9 +82,13 @@ internal sealed partial class TableFinder
             {
                 if (beside is { } text && depth < 2 && asides++ < MostAsides)
                 {
-                    // Once more without the column of text that stands beside the rows. Only for the tables at this height: one further down may have its first column there.
-                    double top = lines[i].Top, bottom = lines[entries[^1]].Bottom;
-                    foreach (var more in Ledgers(page, frame, words.FindAll(w => w.Middle < text.Left || w.Middle > text.Right), depth + 1))
+                    // Once more without the text that stands beside the rows, and only as far down as nothing else stands under it: that may be the first column of more rows.
+                    bool IsUnderText(LayoutWord w) => w.Middle >= text.Left && w.Middle <= text.Right;
+                    var end = double.MaxValue;
+                    for (var k = i; k <= entries[^1] && end == double.MaxValue; k++) if (lines[k].Top > text.Bottom && lines[k].Words.Exists(IsUnderText)) end = lines[k].Top;
+                    double top = lines[i].Top, bottom = Math.Min(lines[entries[^1]].Bottom, end);
+                    var others = words.FindAll(w => (w.Top + w.Bottom) / 2 is var middle && middle < end && !(IsUnderText(w) && middle >= text.Top && middle <= text.Bottom));
+                    foreach (var more in Ledgers(page, frame, others, depth + 1))
                     {
                         if (more.Table.Bounds.Top > bottom || more.Table.Bounds.Bottom < top || output.Exists(o => o.Table.Bounds.Top < more.Table.Bounds.Bottom && o.Table.Bounds.Bottom > more.Table.Bounds.Top)) continue;
                         output.Add(more);
@@ -181,7 +185,7 @@ internal sealed partial class TableFinder
     /// <summary>One text over most of the table, which no cell holds.</summary>
     private static bool IsSentence(Line line, Line entry) => line.Fields.Count <= 2 && line.Fields.Exists(f => f.Words.Count > 5 && f.Right - f.Left > 0.62 * (entry.Right - entry.Left));
 
-    private Ledger? Made(List<Line> lines, List<int> entries, double over, List<Rule> rules, out (double Left, double Right)? beside)
+    private Ledger? Made(List<Line> lines, List<int> entries, double over, List<Rule> rules, out Bounds? beside)
     {
         beside = null;
         var size = lines[entries[0]].Size;
@@ -267,8 +271,7 @@ internal sealed partial class TableFinder
         var all = output.SelectMany(o => o.Lines).ToList();
         var first = entries[0] - titles.Count;
         var last = first + all.Count - 1;
-        if (GoesOn(lines, first, last, columns[0], double.MinValue, columns[1].Left)) beside = columns[0];
-        else if (GoesOn(lines, first, last, columns[^1], columns[^2].Right, double.MaxValue)) beside = columns[^1];
+        beside = GoesOn(lines, first, last, columns[0], double.MinValue, columns[1].Left) ?? GoesOn(lines, first, last, columns[^1], columns[^2].Right, double.MaxValue);
         if (beside is not null) return null;
         bool IsRow(int at, int step)
         {
@@ -281,20 +284,32 @@ internal sealed partial class TableFinder
             : new() { Table = table, Entries = words, Lines = all.ConvertAll(l => l.Words), First = titles.Count, IsPart = IsRow(first, -1) || IsRow(last, 1), IsDoubtful = hasMore && (outer < near + 0.15 * size || all.Exists(l => !l.IsEntry && l.Top > rows[0].Top && l.Fields.Count > 3)) };
     }
 
-    /// <summary>Whether the first or the last column is one of the page: its text goes on over the table or under it, line by line.</summary>
-    private static bool GoesOn(List<Line> lines, int first, int last, (double Left, double Right) column, double left, double right)
+    /// <summary>The text that the first or the last column is a part of, when it is a column of the page: then it goes on over the table or under it, line by line.</summary>
+    private static Bounds? GoesOn(List<Line> lines, int first, int last, (double Left, double Right) column, double left, double right)
     {
-        return Near(first, -1) || Near(last, 1);
+        return (Near(first, -1) ?? Near(last, 1)) is { } at ? Run(at) : null;
+
+        // As far up and down as no more than a line is missing.
+        Bounds Run(int at)
+        {
+            var (top, bottom) = (lines[at].Top, lines[at].Bottom);
+            for (var k = at - 1; k >= 0 && top - lines[k].Bottom < 2 * lines[at].Size; k--) if (IsIn(lines[k])) top = Math.Min(top, lines[k].Top);
+            for (var k = at + 1; k < lines.Count && lines[k].Top - bottom < 2 * lines[at].Size; k++) if (IsIn(lines[k])) bottom = Math.Max(bottom, lines[k].Bottom);
+            return new(column.Left, top, column.Right, bottom);
+        }
+
+        bool IsIn(Line line) => line.Words.Exists(w => w.Middle >= column.Left && w.Middle <= column.Right);
 
         // Lines of the two columns of a page seldom stand at one height, so the next one may be a few lines away.
-        bool Near(int edge, int step)
+        int? Near(int edge, int step)
         {
             List<LayoutWord>? here = null, there = null;
-            for (var k = edge; k >= first && k <= last && here is null; k -= step) if (In(lines[k]) is { Count: > 0 } words) here = words;
+            var at = edge;
+            for (var k = edge; k >= first && k <= last && here is null; k -= step) if (In(lines[k]) is { Count: > 0 } words) (here, at) = (words, k);
             for (var k = edge + step; k >= 0 && k < lines.Count && Math.Abs(k - edge) < 4 && there is null; k += step) if (In(lines[k]) is { Count: > 0 } words) there = words;
-            if (here is not { Count: > 2 } || there is not { Count: > 2 }) return false;
+            if (here is not { Count: > 2 } || there is not { Count: > 2 }) return null;
             var gap = step < 0 ? here.Min(w => w.Top) - there.Max(w => w.Bottom) : there.Min(w => w.Top) - here.Max(w => w.Bottom);
-            return gap < 0.5 * here[0].Size;
+            return gap < 0.5 * here[0].Size ? at : null;
         }
 
         // A note under a table begins in the first column and goes on into the others.
@@ -433,8 +448,8 @@ internal sealed partial class TableFinder
             if (i < field.Words.Count && (!IsApart(field.Words[i - 1], field.Words[i], _close) || At(field.Words[i - 1].Left, field.Words[i - 1].Right) == At(field.Words[i].Left, field.Words[i].Right))) continue;
             var part = field.Words.GetRange(from, i - from);
             // A text that reaches over several columns belongs to the one it begins in.
-            var first = columns.FindIndex(c => c.Left < part[^1].Right - 1 && c.Right > part[0].Left + 1);
-            var last = columns.FindLastIndex(c => c.Left < part[^1].Right - 1 && c.Right > part[0].Left + 1);
+            bool IsOver((double Left, double Right) c) => c.Right > c.Left && c.Left < part[^1].Right - 1 && c.Right > part[0].Left + 1;
+            int first = columns.FindIndex(IsOver), last = columns.FindLastIndex(IsOver);
             cells[first >= 0 && last > first && part.Count > 3 ? first : At(part[0].Left, part[^1].Right)].AddRange(part);
             from = i;
         }

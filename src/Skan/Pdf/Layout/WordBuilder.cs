@@ -147,9 +147,9 @@ internal static class WordBuilder
         }
         return output.IsEmpty ? row : output[..kept];
 
-        // Typed between the two letters it parts them, however little white the widths of the font leave.
+        // Where two letters touch there is no room for a space. One that was drawn between them, right after the first or right before the second parts them all the same: then the widths of the font are wrong.
         static bool IsCovered(Placed space, Placed before, Placed after, double size) =>
-            !(before.Index < space.Index && space.Index < after.Index) && space.Left < before.Right - 0.3 * (space.Right - space.Left) && after.Left - before.Right <= 0.05 * size;
+            after.Left - before.Right <= 0.05 * size && !(before.Index < space.Index && space.Index < after.Index) && space.Index != before.Index + 1 && space.Index != after.Index - 1;
     }
 
     /// <summary>Most files draw their text in the order in which it is read, and then there is nothing to do.</summary>

@@ -34,16 +34,18 @@ models that work on them.
 - PDF: fields to tick come as ☒ and ☐, also those of XFA forms, whose lists give the chosen item; an XFA form with a raw `&` in it is read. `WarningKind.NoPlaces` says that a text has no places because only the form holds it.
 - PDF: pages with units of their own (`UserUnit`) give places in points.
 - `Attachment.Size` and `Picture.Size`, which stay in JSON also without the files. Mails inside mails come back from JSON as deep as they are read.
-- A number or a date that was read off a picture says so (`QuoteMatch.IsRecognized`), as a quotation did. For a model, "12%" is confirmed only by a percentage.
+- A number or a date that was read off a picture says so (`QuoteMatch.IsRecognized`), as a quotation did. For a model, "12%" is confirmed only by a percentage, and "0.12%" not by one of 12%.
 - Word: a comment on text that was marked as deleted is shown, as Word does, and no longer given as hidden.
 - A small PDF whose streams are packed several times is refused before it takes much memory.
 
 **Repaired**
 
 - `ReadOptions.ToString()` wrote the password, which a log could keep.
-- CSV: every row has all the columns, also when the last ones are empty. A cell that a spreadsheet would run as a formula gets its apostrophe also when it holds a number, because the format of a cell is in the hands of whoever made the file.
+- PDF: spaces that lie under the digits of another text no longer part them. Programs that fill a label up with spaces print the value over the last of them, and the number 181301674 came out as "1 81301674".
+- PDF: a field that was filled in by a program that wrote no look for it. Of several boxes that exclude each other only the chosen one is ticked, and a box that is shown twice is ticked both times.
+- CSV: every row has all the columns, also when the last ones are empty, and empty rows at the end stay. A cell that a spreadsheet would run as a formula gets its apostrophe also when it holds a number, because the format of a cell is in the hands of whoever made the file.
 - Text in UTF-32 was read as UTF-16. `ByPage` lost the places of changes and comments in tables. `TextOf` left out a table between the two ends of a comment. A lone carriage return joined two lines in HTML.
-- A quotation with a star between numbers, `2*3`, is no longer found as `23`.
+- A quotation with a star between numbers, `2*3`, is no longer found as `23`, and one with `[1]` before a link keeps its brackets.
 - Whole numbers of sixteen digits and more stay exact also through JSON.
 - `ReadLimits.Formats` also counts for what comes out of a file that says it is another kind, for mails inside Outlook mails and for `PdfPages.Take`.
 - The short account of a comparison keeps to `MaxCharacters` also when there are many warnings.

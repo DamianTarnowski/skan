@@ -99,6 +99,8 @@ public class PromiseTests
         // What a model copies out of Markdown is still found, also when it was cut in the middle of the bold text.
         foreach (var quote in (string[])["the **rent** is due", "**rent is due", "rent* is due", "the [rent](https://example.com) is due"]) Assert.Single(document.Locate(quote));
         Assert.Single(Of(new Paragraph("See [1] and the lease")).Locate("See [1] and [the lease](https://example.com)"));
+        Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate(@"See [Annex \[A\]](https://example.com) and [1]"));
+        Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate("See [Annex [A]](https://example.com/[x]) and [1]"));
     }
 
     [Fact]
@@ -121,6 +123,12 @@ public class PromiseTests
     {
         Assert.Equal("Item,Amount,Currency\r\nRent,100,\r\n,,\r\n,,x", new Table(4, 3, [new(0, 0, "Item"), new(0, 1, "Amount"), new(0, 2, "Currency"), new(1, 0, "Rent"), new(1, 1, "100"), new(3, 2, "x")]).ToCsv());
         Assert.Equal(",\r\n,x", new Table(2, 2, [new(1, 1, "x")]).ToCsv());
+        Assert.Equal("A,\r\n,\r\n,", new Table(3, 2, [new(0, 0, "A")]).ToCsv());
+        // Mostly empty, and still small enough to be written as it is.
+        var rows = new Table(150, 150, [new(0, 0, "a"), new(0, 1, "b"), .. Enumerable.Range(1, 149).Select(i => new TableCell(i, i, "x"))]).ToCsv().Split("\r\n");
+        Assert.Equal(150, rows.Length);
+        Assert.All(rows, row => Assert.Equal(149, row.Count(c => c == ',')));
+        Assert.Equal(140, rows[140].IndexOf('x'));
         // A sheet with two values far apart is no table with a billion empty places.
         Assert.InRange(new Table(1_000_000, 16_000, [new(0, 0, "a"), new(999_999, 15_999, "b")]).ToCsv().Length, 2, 20);
         Assert.All(new Table(500_000, 500, [.. Enumerable.Range(0, 50_000).Select(i => new TableCell(i, i % 3, "x")), new(499_999, 499, "y")]).ToCsv().Split("\r\n"), row => Assert.Equal(3, row.Count(c => c == ',')));
@@ -142,6 +150,11 @@ public class PromiseTests
     [InlineData("-1-A1", 1.0, true)]
     [InlineData("-1&$B$2", 1.0, true)]
     [InlineData("+1^9", 1.0, true)]
+    [InlineData("-1.23E-05", -0.0000123, false)]
+    [InlineData("-1,5E+10", null, false)]
+    [InlineData("-E5", -5.0, true)]
+    [InlineData("-1E5-A1", 1.0, true)]
+    [InlineData("-1E", null, true)]
     public void A_cell_that_a_spreadsheet_would_run_is_disarmed_whatever_number_it_holds(string text, double? number, bool disarmed) =>
         Assert.Equal(disarmed ? "'" + text : text, new Table(1, 1, [new(0, 0, text) { Number = number }]).ToCsv(';'));
 
@@ -202,6 +215,7 @@ public class PromiseTests
         var back = Document.FromJson(json);
         Assert.Equal(9007199254740993m, Assert.IsType<Table>(back.Blocks[0]).Values()[0]);
         Assert.Equal(json, back.ToJson());
+        Assert.Equal(9007199254740993m, Assert.IsType<Table>(Document.FromJson(json.Replace("9007199254740993", "9007199254740993.0", StringComparison.Ordinal)).Blocks[0]).Values()[0]);
         // The last digits of a fraction are what the program made of 0.3, and not anybody's number.
         Assert.Equal(0.3m, Assert.IsType<Table>(Document.FromJson(json.Replace("9007199254740993", "0.29999999999999999", StringComparison.Ordinal)).Blocks[0]).Values()[0]);
     }

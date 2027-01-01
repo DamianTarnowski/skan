@@ -10,6 +10,7 @@ namespace Skan.Pdf;
 internal static class XfaForm
 {
     private const int Largest = 64 << 20;
+    private const string Picture = "#picture"; // no element can be called so
 
     /// <summary>The blocks of the form, or null when the file is an ordinary one, or its description cannot be read and the page that stands in for it is all there is.</summary>
     public static List<Block>? Blocks(PdfFile file, ReadContext context)
@@ -48,20 +49,20 @@ internal static class XfaForm
         {
             OnText = (names, text, _) =>
             {
-                if (names.IndexOf("datasets") is var at && (at < 0 || at + 1 >= names.Count || names[at + 1] != "data") || string.IsNullOrWhiteSpace(text)) return;
+                if (names.IndexOf("datasets") is var at && (at < 0 || at + 1 >= names.Count || names[at + 1] != "data")) return;
                 if (!values.TryGetValue(names[^1], out var list))
                 {
                     values[names[^1]] = list = new();
                     order.Add(names[^1]);
                 }
                 context.Held(2L * text.Length + 50);
-                list.Enqueue(text.Trim());
+                list.Enqueue(text.Trim()); // also when it is empty: the next value belongs to the next field of this name
             },
         });
 
         var output = new List<Block>();
         var captions = new Dictionary<string, string>();
-        var shown = new Dictionary<string, bool>(); // whether a field of this name is there for people to see
+        var shown = new Dictionary<string, bool>(); // whether every field of this name is there for people to see
         string? caption = null, group = null;
         var (isBox, isChoice) = (false, false);
         List<(bool IsSaved, List<string> Items)> columns = []; // what can be chosen: as it is shown, and as it is kept
@@ -70,14 +71,14 @@ internal static class XfaForm
             OnText = (names, text, isHidden) =>
             {
                 text = text.Trim();
-                if (names.IndexOf("template") is not (0 or 1) || text.Length == 0) return;
-                if (names.Contains("items"))
+                if (names.IndexOf("template") is not (0 or 1)) return;
+                if (names is [.., "items", _])
                 {
                     if (columns.Count == 0 || columns.Count > 4) return;
                     context.Held(2L * text.Length + 50);
                     columns[^1].Items.Add(text);
                 }
-                if (!names.Contains("value") || names.Contains("script") || names.Contains("items") || names.Contains("image")) return;
+                if (text.Length == 0 || !names.Contains("value") || names.Contains("script") || names.Contains("items") || names.Contains("image")) return;
                 if (names.Contains("caption")) caption = text;
                 else if (names.Contains("draw")) Say(text, isHidden);
             },
@@ -93,7 +94,7 @@ internal static class XfaForm
             },
             OnField = (field, isHidden) =>
             {
-                if (field is not null) shown[field] = !isHidden || shown.GetValueOrDefault(field);
+                if (field is not null) shown[field] = !isHidden && shown.GetValueOrDefault(field, true);
                 if (isBox)
                 {
                     // The first thing that can be chosen means that the box is ticked. Of boxes that exclude each other, the group holds the one that is.
@@ -119,11 +120,11 @@ internal static class XfaForm
         });
         if (output.Count == 0) return null;
         // What was filled in more often than the form has fields, in a row that was added to it for example.
-        foreach (var name in order) while (values[name].TryDequeue(out var more)) Say(Joined(captions.GetValueOrDefault(name) ?? name, more), !shown.GetValueOrDefault(name, true));
+        foreach (var name in order) while (values[name].TryDequeue(out var more)) if (more.Length > 0) Say(Joined(captions.GetValueOrDefault(name) ?? name, more), !shown.GetValueOrDefault(name, true));
         context.Warn(WarningKind.NoPlaces, "The form is drawn by programs of Adobe only (XFA). Its texts and what was filled in are given without their places, and its page, which only says so, was left out.");
         return output;
 
-        string? Next(string? field) => field is not null && values.TryGetValue(field, out var found) && found.TryDequeue(out var next) ? next : null;
+        string? Next(string? field) => field is not null && values.TryGetValue(field, out var found) && found.TryDequeue(out var next) && next.Length > 0 ? next : null;
 
         static string Joined(string caption, string value) => $"{caption}{(caption[^1] is ':' or '?' ? "" : ":")} {value}";
 
@@ -178,7 +179,7 @@ internal static class XfaForm
     /// <summary>What a walk through the XML tells.</summary>
     private sealed class Steps
     {
-        /// <summary>The text of each innermost element with the names of those around it, and whether it is there but not shown.</summary>
+        /// <summary>The text of each innermost element, which may be empty, with the names of those around it, and whether it is there but not shown.</summary>
         public required Action<List<string>, string, bool> OnText { get; init; }
 
         /// <summary>The beginning of some elements of the template, with the one attribute that matters there. What was filled in may have elements of the same names.</summary>
@@ -196,6 +197,7 @@ internal static class XfaForm
         var names = new List<string>();
         var fields = new Stack<string?>();
         var text = new StringBuilder();
+        var isInnermost = false;
         var formatted = 0; // how deep the outermost element stands that only formats text
         var template = 0;
         var hidden = 0; // how deep the outermost part stands that is there but not shown
@@ -227,11 +229,21 @@ internal static class XfaForm
                             if (isField) steps.OnField?.Invoke(fields.Pop(), hidden > 0 || !isShown);
                             if (template > 0 && reader.LocalName == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
                             if (isInline && reader.LocalName is "p" or "br") text.Append(' ');
+                            if (isInline) break;
+                            names.Add(reader.LocalName);
+                            steps.OnText(names, "", hidden > 0 || !isShown);
+                            names.RemoveAt(names.Count - 1);
+                            isInnermost = false;
                             break;
                         }
-                        names.Add(isPicture ? "image" : reader.LocalName);
+                        names.Add(isPicture ? Picture : reader.LocalName);
                         if (hidden == 0 && !isShown) hidden = names.Count;
-                        if (!isInline) text.Clear(); else if (formatted == 0) formatted = names.Count;
+                        if (!isInline)
+                        {
+                            text.Clear();
+                            isInnermost = true;
+                        }
+                        else if (formatted == 0) formatted = names.Count;
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace or XmlNodeType.Whitespace:
                         text.Append(reader.Value);
@@ -240,8 +252,10 @@ internal static class XfaForm
                         if (formatted > 0) text.Append(names[^1] is "p" or "br" or "div" or "li" ? " " : "");
                         else
                         {
-                            if (text.Length > 0 && names[^1] != "image") steps.OnText(names, text.ToString(), hidden > 0);
+                            var said = text.ToString();
+                            if (names[^1] != Picture && (isInnermost || !string.IsNullOrWhiteSpace(said))) steps.OnText(names, said, hidden > 0);
                             text.Clear();
+                            isInnermost = false;
                         }
                         if (template > 0 && names[^1] == "field" && fields.TryPop(out var field)) steps.OnField?.Invoke(field, hidden > 0);
                         if (template > 0 && names[^1] == "exclGroup") steps.OnEnd?.Invoke("exclGroup");

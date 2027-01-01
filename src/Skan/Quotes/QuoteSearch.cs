@@ -143,7 +143,7 @@ internal static class QuoteSearch
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
             var lastClose = rest.LastIndexOf(')'); // looked for once, or a line of a million "](" would be gone through as often
-            var bracket = -1; // the next "]"
+            var links = inside && lastClose > 0 ? Links(rest, lastClose) : null;
             for (var i = 0; inside && i < rest.Length; i++)
             {
                 var c = rest[i];
@@ -169,14 +169,31 @@ internal static class QuoteSearch
                 else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
                 else
                 {
-                    if (c == '[' && bracket < i) bracket = rest[i..].IndexOf(']') is >= 0 and var at ? i + at : rest.Length;
                     // "[1]" stays as it is, and the brackets of "[a link](address)" go.
-                    if (c != '[' || bracket + 1 >= rest.Length || rest[bracket + 1] != '(' || lastClose < bracket) to.Append(c);
+                    if (c != '[' || links?.Contains(i) != true) to.Append(c);
                 }
             }
             to.Append('\n');
         }
         return to.ToString();
+    }
+
+    /// <summary>Where the texts of links begin in a line: at the brackets whose partner has an address behind it.</summary>
+    private static HashSet<int>? Links(ReadOnlySpan<char> line, int lastClose)
+    {
+        HashSet<int>? output = null;
+        var open = new Stack<int>();
+        for (var i = line.IndexOf('['); i >= 0 && i < lastClose; i++)
+        {
+            if (line[i] == '\\') i++;
+            else if (line[i] == '[') open.Push(i);
+            else if (line[i] == ']' && open.TryPop(out var at) && line[i + 1] == '(')
+            {
+                (output ??= []).Add(at);
+                i += line[i..].IndexOf(')');
+            }
+        }
+        return output;
     }
 
     private static int Tag(ReadOnlySpan<char> text)

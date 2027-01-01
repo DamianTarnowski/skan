@@ -163,7 +163,7 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         if (kind == "Widget" && _page.Glyphs.Count > before) _page.Fields.Add((before, _page.Glyphs.Count, place));
     }
 
-    private const int PushButton = 1 << 16; // 12.7.5.2.1
+    private const int PushButton = 1 << 16, RadioButton = 1 << 15; // 12.7.5.2.1
 
     /// <summary>A box to tick, or one of several that exclude each other. How it is drawn says nothing to a program, often not even a letter; whether it is ticked does.</summary>
     private void Box(Dict widget, Bounds place)
@@ -171,9 +171,10 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         var state = file.NameOf(widget["AS"]);
         if (state is null && file.NameOf(Inherited(widget, "V")) is { } value)
         {
-            // What was chosen of several boxes is kept with all of them, so each has to have a look for it, or be the only one.
+            // What was chosen of several that exclude each other is kept with all of them, so each has to have a look for it, or be the only one. A box to tick may be shown more than once.
             var states = file.Get(file.DictOf(widget["AP"])?["N"]) as Dict;
-            if (states is not null ? states[value] is not null : file.Get(file.DictOf(widget["Parent"])?["Kids"]) is not List<object?> { Count: > 1 } || widget["V"] is not null) state = value;
+            var isOneOfMany = (file.IntOf(Inherited(widget, "Ff")) & RadioButton) != 0 && widget["V"] is null && file.Get(file.DictOf(widget["Parent"])?["Kids"]) is List<object?> { Count: > 1 };
+            if (states is not null ? states[value] is not null : !isOneOfMany) state = value;
         }
         var size = Math.Clamp(place.Height * 0.8, 1.5, 14);
         var (middle, half) = ((place.Left + place.Right) / 2, Math.Min(place.Width, size) / 2);

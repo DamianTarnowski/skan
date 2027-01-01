@@ -129,6 +129,17 @@ public class SignalsTests
         })).Blocks.OfType<TextBlock>().Select(t => t.Text));
         Assert.Equal("☒ pays VAT ☐ does not", Ticks(true));
         Assert.DoesNotContain("☒", Ticks(false)); // nobody can tell which one it is
+        // A box to tick that is shown on two pages is ticked on both.
+        var consent = Strict.Read(With(b =>
+        {
+            var field = b.Add("");
+            string Box() => $"{b.Add($"<</Type/Annot/Subtype/Widget/Parent {field} 0 R/Rect[72 698 84 710]>>")} 0 R";
+            var (first, second) = (Box(), Box());
+            b.Set(field, $"<</FT/Btn/Ff 0/T(consent)/V/Yes/Kids[{first} {second}]>>");
+            b.Page(At(90, 700, "agrees"), $"/Annots[{first}]");
+            b.Page(At(90, 700, "agrees"), $"/Annots[{second}]");
+        }));
+        Assert.Equal(["☒ agrees", "☒ agrees"], consent.Blocks.OfType<TextBlock>().Select(t => t.Text));
         // One box that has its value to itself needs no look.
         Assert.Contains("☒ alone", Strict.Read(With(b => b.Page(At(90, 700, "alone"), $"/Annots[{b.Add("<</Type/Annot/Subtype/Widget/FT/Btn/T(a)/V/Yes/Rect[72 698 84 710]>>")} 0 R]"))).ToText());
     }
@@ -149,6 +160,27 @@ public class SignalsTests
             Assert.Equal(["Net: 100.00", "Tax: 200.00", "☐ for living", "First second", "line: Rent", "field: 7", "total: 300.00"], document.Blocks.Select(b => ((Paragraph)b).Text));
             Assert.Equal(["one", "secret: two"], document.Hidden.Select(h => h.Text));
         }
+    }
+
+    [Fact]
+    public void Values_of_an_XML_form_go_to_their_own_fields_and_hidden_ones_stay_hidden()
+    {
+        static Document Form(string fields, string values) => Xfa($"""<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template><subform>{fields}</subform></template><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form>{values}</form></xfa:data></xfa:datasets></xdp:xdp>""");
+        static string Field(string name, string caption, string more = "") => $"<field name=\"{name}\" {more}><caption><value><text>{caption}</text></value></caption></field>";
+        static string[] Seen(Document d) => [.. d.Blocks.Select(b => ((Paragraph)b).Text)];
+        // Two fields of one name, and the hidden one has more values than there are fields.
+        var code = Form(Field("code", "Code") + Field("code", "Own", "presence=\"hidden\""), "<open><code>A</code></open><own><code>B</code><code>C</code></own>");
+        Assert.Equal(["Code: A"], Seen(code));
+        Assert.Equal(["Own: B", "Code: C"], code.Hidden.Select(h => h.Text));
+        // An empty value is the value of its field, and not that of the next.
+        foreach (var empty in (string[])["<a/>", "<a></a>", "<a>\n </a>"])
+        {
+            var rows = Form(Field("a", "First") + Field("a", "Second", "presence=\"hidden\""), $"<row>{empty}</row>\n<row><a>private</a></row>");
+            Assert.Equal(["First"], Seen(rows));
+            Assert.Equal(["Second: private"], rows.Hidden.Select(h => h.Text));
+        }
+        // A field may be called like a part of the form.
+        Assert.Equal(["Image reference: IMG-17"], Seen(Form(Field("image", "Image reference"), "<image>IMG-17</image>")));
     }
 
     private static Document Xfa(string xml) => Strict.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", System.Text.Encoding.UTF8.GetBytes(xml))} 0 R>>"; }));

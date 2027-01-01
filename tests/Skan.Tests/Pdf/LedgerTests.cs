@@ -70,6 +70,9 @@ public class LedgerTests
         // The label is as long as its column, and the value is printed where the last spaces are.
         string label = At(72, 700, "Invoice:   ", 10), number = At(72 + Width("Invoice: ", 10) + 0.01, 700, "181301674", 10);
         Assert.Equal("Invoice: 181301674", Strict.Read(OnePage(numberFirst ? number + label : label + number)).ToText().Trim());
+        // However little of the digit before it the space covers.
+        foreach (var x in (double[])[0.2, 0.56, 1.3, 2.7])
+            Assert.Equal("Invoice: 181301674", Strict.Read(OnePage(At(72, 700, "Invoice:     ", 10) + At(72 + Width("Invoice:", 10) + 2 + x, 700, "181301674", 10))).ToText().Trim());
         // A space that was typed between two words parts them, also where the font leaves no white.
         Assert.Equal("one two", Strict.Read(OnePage("BT /F1 10 Tf 72 700 Td [(one) 278 ( ) 278 (two)] TJ ET")).ToText().Trim());
     }
@@ -156,6 +159,28 @@ public class LedgerTests
             + At(270, 660, "2") + Right(430, 660, "10.00") + Right(540, 660, "20.00"))).Blocks.OfType<Table>());
         Assert.Equal(["Short", "1", "5.00", "5.00"], Row(table, 2));
         Assert.Equal(["", "2", "10.00", "20.00"], Row(table, 3));
+    }
+
+    [Fact]
+    public void A_text_that_ends_beside_the_rows_does_not_take_the_names_of_those_under_it()
+    {
+        static string Short(double y, string name, string quantity, string price, string sum) => At(300, y, name) + Right(420, y, quantity) + Right(480, y, price) + Right(540, y, sum);
+        static string Long(double y, string name, string quantity, string price, string sum) => At(60, y, name) + Right(420, y, quantity) + Right(480, y, price) + Right(540, y, sum);
+        var document = Strict.Read(OnePage(Lines(60, 740, 12, [.. Enumerable.Repeat("text that goes on for many lines here", 6)])
+            + Short(704, "Paper", "2", "10.00", "20.00") + Short(692, "Ink", "1", "35.50", "35.50") + Short(680, "Pens", "10", "1.20", "12.00")
+            + Long(620, "Cleaning of the office", "12", "40.00", "480.00") + Long(604, "Repair of the roof", "30", "90.00", "2,700.00") + Long(588, "Care of the garden", "8", "35.00", "280.00")));
+        var last = Assert.Single(document.Blocks.OfType<Table>(), t => t.Cells.Any(c => c.Text == "2,700.00"));
+        Assert.Contains(last.Cells, c => c.Text == "Repair of the roof" && c.Row == last.Cells.First(x => x.Text == "2,700.00").Row);
+        Assert.Equal(6, document.ToText().Split("text that goes on for many lines here").Length - 1);
+    }
+
+    [Fact]
+    public void A_description_does_not_go_into_an_empty_column_that_it_covers()
+    {
+        static string Entry(double y, string id, double x, string text, string price, string sum) => (id.Length > 0 ? At(60, y, id) : "") + At(x, y, text) + Right(430, y, price) + Right(540, y, sum);
+        var table = Assert.Single(Strict.Read(OnePage(Entry(700, "1", 100, "fee for the site", "5.00", "10.00") + Entry(684, "2", 100, "fee for the site", "6.00", "12.00")
+            + Entry(668, "", 54.02, "Overhead fee for the site", "7.00", "14.00"))).Blocks.OfType<Table>());
+        Assert.Equal(["", "Overhead fee for the site", "7.00", "14.00"], Row(table, table.RowCount - 1));
     }
 
     [Fact]

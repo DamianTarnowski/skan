@@ -108,9 +108,11 @@ foreach (var change in draft.Changes)
 We measure Skan against programs that owe us nothing, and write down the bad results as well: [docs/roadmap.md](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md).
 
 - In [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench), 200 pages of PDF, it comes out ahead of every other .NET library we tried and next to programs that look at the page with neural networks. On the half we did not tune it on, the best of those are ahead, mostly in tables.
-- 22 files made to do harm, with 1 GB of memory and 20 seconds each: all 22 end with a document or a refusal.
+- 123 electronic invoices whose PDF carries its own contents as XML: 154 of 169 lines come out as one row of a table in the half we tuned on, and 149 of 161 in the half we did not.
+- 1,741 numbers of five digits or more on which MuPDF and PDFium agree in 420 files: all there, none of them torn in two.
+- 34 files made to do harm, with 1 GB of memory and 20 seconds each: all end with a document or a refusal.
 
-What it does not do well yet: formulas in PDF, long tables without lines whose rows stand close together, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
+What it does not do well yet: formulas in PDF, long tables of texts without lines whose rows stand close together, and anything that is a picture. The whole list is in the [roadmap](https://github.com/DamianTarnowski/skan/blob/main/docs/roadmap.md#known-gaps).
 
 ## Versions
 

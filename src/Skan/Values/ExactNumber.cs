@@ -23,6 +23,7 @@ internal static class ExactNumber
     /// <summary>What the file says, when it says more than the double keeps; null nearly always. Boxed, so that a cell pays for it with one reference.</summary>
     public static object? Beyond(ReadOnlySpan<char> written, double value)
     {
+        if (written.IndexOf('.') is > 0 and var dot && !written[(dot + 1)..].ContainsAnyExcept('0')) written = written[..dot]; // "9007199254740993.0" is a whole number
         if (written.Length < DigitsOfDouble - 1 || written.Length > 60) return null;
         int digits = 0, places = 0;
         bool leading = true, point = false;
