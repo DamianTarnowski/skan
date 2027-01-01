@@ -103,13 +103,16 @@ internal static class Lists
         return isClosed && (text.Length == 1 && char.IsAsciiLetter(text[0]) || text.Length <= 5 && (!text.ContainsAnyExcept("ivxl") || !text.ContainsAnyExcept("IVXL")));
     }
 
-    /// <summary>Whether a line starts as a clause or a section does: "4.5 Survival.", "14.9. Each of". Not "2.5 Million" and not "3.14 is", when the line before it has ended.</summary>
+    /// <summary>Whether a line starts as a clause or a section does: "4.5 Survival.", "14.9. Each of". Not "2.5 Million", "15.5 MJ/kg" and "640.000 Euro".</summary>
     public static bool IsClause(List<LayoutWord> words)
     {
-        if (words.Count < 2 || words[1].Text is not [var first, ..] || !(char.IsUpper(first) || first is '\u201C' or '\u201E' or '"' && words[1].Text.Length > 1 && char.IsUpper(words[1].Text[1]))) return false;
-        var text = words[0].Text.AsSpan();
-        if (!char.IsAsciiDigit(text[0]) || !text.TrimEnd('.').Contains('.') || words[1].Text is "Million" or "Billion" or "Mio" or "Mrd") return false;
-        return IsNumber([words[0]], out _);
+        if (words.Count < 2 || !char.IsAsciiDigit(words[0].Text[0]) || !words[0].Text.AsSpan(1).TrimEnd('.').Contains('.') || !IsNumber([words[0]], out _)) return false;
+        foreach (var part in words[0].Text.AsSpan().TrimEnd('.').Split('.')) if (part.End.Value - part.Start.Value > 2) return false;
+        ReadOnlySpan<char> next = words[1].Text;
+        if (next[0] is '\u201C' or '\u201E' or '"') return true;
+        if (!char.IsUpper(next[0]) || next.Contains('/') || next is "Million" or "Billion" or "Mio." or "Mrd." or "Euro" or "Hz") return false;
+        // MW, GHz and USD are what is counted, and "4.1 THE PARTIES" is a title.
+        return next.Length is 1 or > 3 || !next[1..].ContainsAnyInRange('A', 'Z') || next is "THE" or "ALL" or "ANY" or "NO" or "IF" or "IN" or "AS" or "TO";
     }
 
     /// <summary>Whether most of the numbers go on as those of clauses do: 1.2 after 1.1, 1.1.1 after 1.1, 2 or 2.1 after 1.4, with up to two missing. Letters are not looked at.</summary>
