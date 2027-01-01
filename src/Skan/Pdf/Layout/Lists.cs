@@ -63,5 +63,45 @@ internal static class Lists
         return end == text.Length || text[end] == ' ' && end + 1 < text.Length && (char.IsUpper(text[end + 1]) || text[end + 1] is '\u2013' or '\u2014' or '-' or '"' or '\u201E' or '\u201C');
     }
 
+    /// <summary>Whether words are the number of a clause or of an item and nothing else: "1.1", "(a)", "iv.", "[12]", "Section 2.1".</summary>
+    /// <param name="words">The words.</param>
+    /// <param name="isPlain">Whether it is digits alone, which may count something else.</param>
+    public static bool IsNumber(List<LayoutWord> words, out bool isPlain)
+    {
+        isPlain = false;
+        if (words.Count is 0 or > 2) return false;
+        if (words.Count == 2 && words[0].Text is not ("Section" or "SECTION" or "Article" or "ARTICLE" or "Clause" or "CLAUSE" or "Art." or "ART." or "§")) return false;
+        ReadOnlySpan<char> text = words[^1].Text;
+        if (text.Length is 0 or > 12) return false;
+        if (text.Length == 1 && Bullets.Contains(text[0])) return words.Count == 1;
+        var open = text[0] is '(' or '[';
+        if (open)
+        {
+            if (text[^1] != (text[0] == '(' ? ')' : ']')) return false;
+            text = text[1..^1];
+        }
+        var isClosed = open || text is [.., ')' or '.' or ':'];
+        if (!open && isClosed) text = text[..^1];
+        if (text.IsEmpty) return false;
+        if (!text.ContainsAnyExceptInRange('0', '9'))
+        {
+            isPlain = !isClosed && words.Count == 1;
+            return text.Length <= 3;
+        }
+        if (!text.ContainsAnyExcept("0123456789."))
+        {
+            // 1.2.3, but not 12.50.000 or 1..2
+            var (parts, digits) = (1, 0);
+            foreach (var c in text)
+            {
+                if (c != '.') { if (++digits > 3) return false; continue; }
+                if (digits == 0) return false;
+                (parts, digits) = (parts + 1, 0);
+            }
+            return digits > 0 && parts <= 6;
+        }
+        return isClosed && (text.Length == 1 && char.IsAsciiLetter(text[0]) || text.Length <= 5 && (!text.ContainsAnyExcept("ivxl") || !text.ContainsAnyExcept("IVXL")));
+    }
+
     public static bool IsMark(List<LayoutWord> words) => words.Count == 1 && (words[0].Text.Length == 1 && Bullets.Contains(words[0].Text[0]) || words[0].Text.Length <= 5 && Mark(words[0].Text + " x", out _) > 0);
 }

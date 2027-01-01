@@ -108,6 +108,11 @@ internal sealed class PageLayout(ReadContext context)
             }
             if (Columns(items) is { } lane)
             {
+                if (Hanging(items, lane) is { } bound)
+                {
+                    Cut(bound, output, depth + 1);
+                    return;
+                }
                 Cut(items.FindAll(i => i.Box.Right <= lane), output, depth + 1);
                 Cut(items.FindAll(i => i.Box.Right > lane), output, depth + 1);
                 return;
@@ -163,13 +168,73 @@ internal sealed class PageLayout(ReadContext context)
             if (end > from + 1)
             {
                 var pieces = lines.GetRange(from, end - from);
-                row = new LayoutLine { IsSpread = isSpread || pieces.Exists(p => p.IsSpread) };
+                row = new LayoutLine { IsSpread = isSpread && !HasNumberInMargin(pieces) || pieces.Exists(p => p.IsSpread) };
                 foreach (var word in pieces.SelectMany(p => p.Words).OrderBy(w => w.Left)) row.Add(word);
                 row.Finish();
             }
             rows.Add(row);
         }
         output.Add(new() { Lines = rows, Bounds = Around(items) });
+    }
+
+    /// <summary>Whether all that stands in the first of two columns are numbers of clauses: "(a)", "1.1". That is a list and no table.</summary>
+    private static bool AreClauses(List<List<LayoutLine>> rows, int from, int to)
+    {
+        for (var i = from; i <= to; i++) if (rows[i].Count > 1 && (!Lists.IsNumber(rows[i].MinBy(l => l.Left)!.Words, out var isPlain) || isPlain)) return false;
+        return true;
+    }
+
+    /// <summary>Whether the only wide gap in a row is that after the number of a clause.</summary>
+    private bool HasNumberInMargin(List<LayoutLine> pieces)
+    {
+        pieces.Sort((a, b) => a.Left.CompareTo(b.Left));
+        if (!Lists.IsNumber(pieces[0].Words, out var isPlain) || isPlain) return false;
+        for (var i = 2; i < pieces.Count; i++) if (pieces[i].Left - pieces[i - 1].Right > 2.5 * _body) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// The items with the numbers of clauses at the start of their rows, where the numbers hang so far out in the margin that they look like a column: "1.1" and a hand's breadth away its paragraph.
+    /// Null when something else stands left of the lane.
+    /// </summary>
+    private List<Item>? Hanging(List<Item> items, double lane)
+    {
+        context.Work(items.Count * 4L);
+        var (marks, others, plain) = (new List<LayoutLine>(), new List<Item>(), 0);
+        foreach (var item in items)
+        {
+            if (item.Box.Right > lane) { others.Add(item); continue; }
+            if (item.Line is not { } line || !Lists.IsNumber(line.Words, out var isPlain)) return null;
+            marks.Add(line);
+            if (isPlain) plain++;
+        }
+        var rows = others.Where(i => i.Line is not null).OrderBy(i => i.Line!.Base).ThenBy(i => i.Box.Left).ToList();
+        // A paper may count its lines in the margin. Those numbers stand for nothing in the text.
+        if (plain == marks.Count && marks.Count * 2 > rows.Count) return null;
+        var bound = new Dictionary<LayoutLine, LayoutLine>(ReferenceEqualityComparer.Instance);
+        var at = 0;
+        var alone = new List<LayoutLine>();
+        foreach (var mark in marks.OrderBy(m => m.Base))
+        {
+            while (at < rows.Count && rows[at].Line!.Base < mark.Base - 0.4 * _body) at++;
+            LayoutLine? first = null;
+            for (var k = at; k < rows.Count && k < at + 20 && rows[k].Line!.Base <= mark.Base + 0.4 * _body; k++)
+                if (rows[k].Line is { } line && (first is null || line.Left < first.Left) && !bound.ContainsKey(line)) first = line;
+            if (first is null) alone.Add(mark); else bound[first] = mark;
+        }
+        if (bound.Count < 2 || alone.Count * 3 > bound.Count) return null;
+        var all = new List<Item>(items.Count);
+        foreach (var mark in alone) all.Add(new(mark.Bounds, mark, null));
+        foreach (var item in others)
+        {
+            if (item.Line is not { } line || !bound.TryGetValue(line, out var mark)) { all.Add(item); continue; }
+            var whole = new LayoutLine { IsSpread = line.IsSpread, Role = line.Role };
+            foreach (var word in mark.Words) whole.Add(word);
+            foreach (var word in line.Words) whole.Add(word);
+            whole.Finish();
+            all.Add(new(whole.Bounds, whole, null));
+        }
+        return all;
     }
 
     private static Bounds Around(IEnumerable<Item> items) => items.Select(i => i.Box).Aggregate((a, b) => a.Union(b));
@@ -266,6 +331,11 @@ internal sealed class PageLayout(ReadContext context)
                 many++;
             }
             if (many < 3 && !(many == 2 && to == from + 1 && IsPair(rows[from], rows[to]))) continue;
+            if (lanes.Count == 2 && AreClauses(rows, from, to))
+            {
+                from = to;
+                continue;
+            }
             var inside = rows.GetRange(from, to - from + 1).SelectMany(r => r).ToList();
             var words = LineBuilder.Rows([.. inside.SelectMany(l => l.Words)], context);
             if (_tables.Grid(words, [], false) is not { } table)
