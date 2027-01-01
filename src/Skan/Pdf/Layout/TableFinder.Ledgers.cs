@@ -285,7 +285,7 @@ internal sealed partial class TableFinder
     }
 
     /// <summary>The text that the first or the last column is a part of, when it is a column of the page: then it goes on over the table or under it, line by line.</summary>
-    private static Bounds? GoesOn(List<Line> lines, int first, int last, (double Left, double Right) column, double left, double right)
+    private Bounds? GoesOn(List<Line> lines, int first, int last, (double Left, double Right) column, double left, double right)
     {
         return (Near(first, -1) ?? Near(last, 1)) is { } at ? Run(at) : null;
 
@@ -298,7 +298,11 @@ internal sealed partial class TableFinder
             return new(column.Left, top, column.Right, bottom);
         }
 
-        bool IsIn(Line line) => line.Words.Exists(w => w.Middle >= column.Left && w.Middle <= column.Right);
+        bool IsIn(Line line)
+        {
+            context.Work(1 + line.Words.Count); // a column may be as long as the page, and is gone through for every table beside it
+            return line.Words.Exists(w => w.Middle >= column.Left && w.Middle <= column.Right);
+        }
 
         // Lines of the two columns of a page seldom stand at one height, so the next one may be a few lines away.
         int? Near(int edge, int step)

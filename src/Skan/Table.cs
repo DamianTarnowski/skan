@@ -52,12 +52,13 @@ public sealed partial record Table
     /// </summary>
     public string ToCsv(char separator = ',')
     {
+        if (ColumnCount < 1) return "";
         var to = new StringBuilder();
         var shape = new TableShape(this);
         // A sheet with a value in its last corner would fill the memory with commas.
         var room = 10_000_000 + 64L * Cells.Count;
         bool isWide = (long)RowCount * ColumnCount > room, isScattered = isWide && (long)shape.Rows * shape.Columns > room;
-        int row = 0, column = 0;
+        int row = 0, column = 0, start = 0;
         foreach (var cell in Cells)
         {
             var (below, right) = isWide ? (shape.Row(cell.Row), shape.Column(cell.Column)) : (cell.Row, cell.Column);
@@ -78,7 +79,10 @@ public sealed partial record Table
         void End(bool last = false)
         {
             if (!isScattered) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
+            // A line with nothing in it would be the end of the file, or none at all.
+            if (ColumnCount == 1 && to.Length == start) to.Append("\"\"");
             if (!last) to.Append("\r\n");
+            start = to.Length;
         }
     }
 

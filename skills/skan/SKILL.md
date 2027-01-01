@@ -157,7 +157,7 @@ bool IsThere(Document document, decimal amount, DateOnly due) =>
     document.LocateNumber(amount).Any(m => m.Kind != QuoteMatchKind.Uncertain) && document.LocateDate(due).Any(m => m.Kind != QuoteMatchKind.Uncertain);
 ```
 
-`1234.5m` is found in "1 234,50 zł" and in "$1,234.50", but not in "11 234,50" or "-1 234,50". Do not turn the value into text and search for that. "1.2 million" is found by `1200000m`, and by `1.2m` only as `Uncertain`. `Uncertain` means that the place can be read in two ways ("1,234", "03/04/2026"): show it to a person. `match.Text` is what is printed, without the currency, so check the currency yourself. A percentage is found by both of its values, 12 and 0.12.
+`1234.5m` is found in "1 234,50 zł" and in "$1,234.50", but not in "11 234,50" or "-1 234,50". Do not turn the value into text and search for that. `LocateNumber` finds 12% by `12m` and by `0.12m`; `LocatePercentage(12m)` finds only "12%". "1.2 million" is found by `1200000m`, and by `1.2m` only as `Uncertain`. `Uncertain` means that the place can be read in two ways ("1,234", "03/04/2026"): show it to a person. `match.Text` is what is printed, without the currency, so check the currency yourself. A percentage is found by both of its values, 12 and 0.12.
 
 ## Numbers of a table
 

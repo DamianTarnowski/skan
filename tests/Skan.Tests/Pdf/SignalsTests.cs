@@ -179,6 +179,23 @@ public class SignalsTests
             Assert.Equal(["First"], Seen(rows));
             Assert.Equal(["Second: private"], rows.Hidden.Select(h => h.Text));
         }
+        // The part of the form that a value stands in tells whose it is, and where nothing tells, it stays hidden.
+        static string Part(string name, string fields) => $"<subform name=\"{name}\">{fields}</subform>";
+        string shown = Field("code", "Code"), kept = Field("code", "Own", "presence=\"hidden\"");
+        foreach (var (template, data, seen, hidden) in ((string, string, string[], string[])[])
+        [
+            (Part("open", shown) + Part("own", kept), "<open/><own><code>private</code></own>", ["Code"], ["Own: private"]),
+            (Part("open", shown) + Part("own", kept), "<own><code>private</code></own><open><code>A</code></open>", ["Code: A"], ["Own: private"]),
+            (Part("open", shown) + Part("own", kept), "<other><code>private</code></other>", ["Code"], ["Own", "Code: private"]),
+            (Part("row", shown) + Part("row", kept), "<row/><row><code>private</code></row>", ["Code"], ["Own: private"]),
+            (Part("row", shown + kept + shown), "<row><code>A</code><code>private</code></row>", ["Code", "Code"], ["Own: A", "Code: private"]),
+            (Part("open", shown + Part("", shown)) + kept, "<open><code>A</code><code>B</code></open><code>private</code>", ["Code: A", "Code: B"], ["Own: private"]),
+        ])
+        {
+            var form = Form(template, data);
+            Assert.Equal(seen, Seen(form));
+            Assert.Equal(hidden, form.Hidden.Select(h => h.Text));
+        }
         // A field may be called like a part of the form.
         Assert.Equal(["Image reference: IMG-17"], Seen(Form(Field("image", "Image reference"), "<image>IMG-17</image>")));
     }

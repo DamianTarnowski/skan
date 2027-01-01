@@ -101,6 +101,7 @@ public class PromiseTests
         Assert.Single(Of(new Paragraph("See [1] and the lease")).Locate("See [1] and [the lease](https://example.com)"));
         Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate(@"See [Annex \[A\]](https://example.com) and [1]"));
         Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate("See [Annex [A]](https://example.com/[x]) and [1]"));
+        Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate("See [Annex [A]](https://example.com/a_(b)) and [1]"));
     }
 
     [Fact]
@@ -124,6 +125,8 @@ public class PromiseTests
         Assert.Equal("Item,Amount,Currency\r\nRent,100,\r\n,,\r\n,,x", new Table(4, 3, [new(0, 0, "Item"), new(0, 1, "Amount"), new(0, 2, "Currency"), new(1, 0, "Rent"), new(1, 1, "100"), new(3, 2, "x")]).ToCsv());
         Assert.Equal(",\r\n,x", new Table(2, 2, [new(1, 1, "x")]).ToCsv());
         Assert.Equal("A,\r\n,\r\n,", new Table(3, 2, [new(0, 0, "A")]).ToCsv());
+        Assert.Equal("A\r\n\"\"\r\nB\r\n\"\"", new Table(4, 1, [new(0, 0, "A"), new(2, 0, "B")]).ToCsv());
+        Assert.Equal("", new Table(int.MaxValue, 0, []).ToCsv());
         // Mostly empty, and still small enough to be written as it is.
         var rows = new Table(150, 150, [new(0, 0, "a"), new(0, 1, "b"), .. Enumerable.Range(1, 149).Select(i => new TableCell(i, i, "x"))]).ToCsv().Split("\r\n");
         Assert.Equal(150, rows.Length);

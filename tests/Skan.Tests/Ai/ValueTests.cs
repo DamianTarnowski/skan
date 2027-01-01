@@ -67,6 +67,28 @@ public class ValueTests(ITestOutputHelper log)
         Assert.Equal([new QuoteRange(0, text.IndexOf(printed, StringComparison.Ordinal), printed.Length)], match.Ranges);
     }
 
+    [Theory]
+    [InlineData("wzrost o 12,5 % rok do roku", "12.5", "12,5 %")]
+    [InlineData("wzrost o 12,5 % rok do roku", "0.125", null)]
+    [InlineData("a fall of -3% since", "-3", "-3%")]
+    [InlineData("a fall of -3% since", "3", null)]
+    [InlineData("12.5 points", "12.5", null)]
+    [InlineData("1250% of it", "12.5", null)]
+    [InlineData("5‰ of it", "5", null)]
+    [InlineData("0% of it", "0", "0%")]
+    public void A_percentage_is_found_by_the_number_in_front_of_its_mark(string text, string value, string? printed) =>
+        Assert.Equal(printed is null ? [] : [(QuoteMatchKind.Exact, printed)], Text(text).LocatePercentage(D(value)).Select(m => (m.Kind, m.Text)));
+
+    [Fact]
+    public void A_percentage_of_a_sheet_is_found_by_what_it_shows_and_by_what_it_holds()
+    {
+        var document = new Document { Format = DocumentFormat.Xlsx, Blocks = [new Table(1, 1, [new(0, 0, "12%") { Number = 0.1234 }])] };
+        Assert.Equal(QuoteMatchKind.Exact, Assert.Single(document.LocatePercentage(12)).Kind);
+        Assert.Equal(QuoteMatchKind.Normalized, Assert.Single(document.LocatePercentage(12.34m)).Kind);
+        Assert.Empty(document.LocatePercentage(0.12m));
+        Assert.Empty(document.LocatePercentage(decimal.MaxValue));
+    }
+
     /// <summary>Who asks for 1.2 where "1.2 million" is printed has left something out, and whoever asks for one part of an amount too.</summary>
     [Theory]
     [InlineData("obrót 1,2 mln zł", "1.2", "1,2 mln")]

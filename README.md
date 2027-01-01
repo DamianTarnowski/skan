@@ -94,7 +94,7 @@ foreach (var change in draft.Changes)
 - `Chunks` cuts along headings, repeats the header of a cut table and counts tokens with your tokenizer.
 - In a mail a chunk is either new text, a quoted mail, a forwarded one or a signature (`chunk.Role`), so an index can leave out what comes again with every answer.
 - `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found. `IsComplete` says whether all places were given.
-- `LocateNumber(1234.5m)` and `LocateDate(new(2026, 12, 31))` find a value however it is printed: "1 234,50 zł", "$1,234.50", "31 grudnia 2026", "12/31/2026"; 1200000 also in "1,2 mln zł" and "1.2 million". What can be read in two ways, such as "1,234" or "03/04/2026", is marked as uncertain unless the rest of the document tells.
+- `LocateNumber(1234.5m)`, `LocatePercentage(12.5m)` and `LocateDate(new(2026, 12, 31))` find a value however it is printed: "1 234,50 zł", "$1,234.50", "31 grudnia 2026", "12/31/2026"; 1200000 also in "1,2 mln zł" and "1.2 million". What can be read in two ways, such as "1,234" or "03/04/2026", is marked as uncertain unless the rest of the document tells.
 - `table.Values(...)` gives the number of every cell as a `decimal`, also in a PDF, and `table.Records(...)` its rows with the names of the columns; `ToRecordsJson` writes them for a model.
 - `ByPage` gives a document for each page, for programs that index or show text by the page; what goes on over a page is divided where the page ends.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).

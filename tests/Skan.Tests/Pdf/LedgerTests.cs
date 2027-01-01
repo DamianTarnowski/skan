@@ -73,6 +73,8 @@ public class LedgerTests
         // However little of the digit before it the space covers.
         foreach (var x in (double[])[0.2, 0.56, 1.3, 2.7])
             Assert.Equal("Invoice: 181301674", Strict.Read(OnePage(At(72, 700, "Invoice:     ", 10) + At(72 + Width("Invoice:", 10) + 2 + x, 700, "181301674", 10))).ToText().Trim());
+        // Each of them drawn for itself, and the space last.
+        Assert.Equal("181301674", Strict.Read(OnePage(At(77.56, 700, "81301674", 10) + At(72, 700, "1", 10) + At(72.01, 700, " ", 10))).ToText().Trim());
         // A space that was typed between two words parts them, also where the font leaves no white.
         Assert.Equal("one two", Strict.Read(OnePage("BT /F1 10 Tf 72 700 Td [(one) 278 ( ) 278 (two)] TJ ET")).ToText().Trim());
     }

@@ -49,21 +49,8 @@ internal static class Checks
         if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return document.LocateDate(date, most);
         if (!decimal.TryParse(value.TrimEnd('%', ' '), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)) return null;
         if (!value.EndsWith('%')) return document.LocateNumber(number, most);
-        // What is printed as a percentage is found by both of its values, 12 and 0.12, and nothing else is. A 12% is therefore among the places of 0.12, and no place for 0.12%.
-        var plain = document.LocateNumber(number, MostLooked);
-        // What was found says both: as a text of its own "12%" has the value 0.12, and "0.12%" has not.
-        var known = new Dictionary<string, bool>();
-        bool IsMarked(QuoteMatch match)
-        {
-            if (!match.Text.Contains('%')) return false;
-            if (!known.TryGetValue(match.Text, out var isIt)) known[match.Text] = isIt = new Document { Format = DocumentFormat.Text, Blocks = [new Paragraph(match.Text)] } is var alone && alone.LocateNumber(number, 1).Count > 0 && alone.LocateNumber(number / 100, 1).Count > 0;
-            return isIt;
-        }
-        QuoteMatch[] marked = [.. plain.Where(IsMarked).Take(most)];
-        // Thousands of a plain 12 may stand before the first 12%.
-        if (marked.Length == 0 && !plain.IsComplete) marked = [.. document.LocateNumber(number / 100, MostLooked).Where(IsMarked).Take(most)];
-        if (marked.Length > 0) return marked;
-        return [.. plain.Where(m => !plain.IsComplete || !m.Text.Contains('%')).Take(most).Select(m => m with { Kind = QuoteMatchKind.Uncertain })];
+        if (document.LocatePercentage(number, most) is { Count: > 0 } marked) return marked;
+        return [.. document.LocateNumber(number, MostLooked).Where(m => !m.Text.Contains('%')).Take(most).Select(m => m with { Kind = QuoteMatchKind.Uncertain })];
     }
 
     private static void Place(Utf8JsonWriter to, Document document, QuoteMatch match, Dictionary<int, Dictionary<int, (string? Row, string Column)>> tables)

@@ -19,7 +19,7 @@ models that work on them.
 - Chunks say which provision they start and end in (`Chunk.Address`, `LastAddress`), can carry that address in their text (`ChunkOptions.IncludeAddress`), and are cut between provisions where they fit. `ChunkOptions.KeepProvisions = false` cuts as before.
 - `DocumentComparison.Compare` tells what changed between two versions of a document, also between a Word file and a PDF: added, removed, changed and moved text with its place on both sides, a flag where a number or a date differs, and JSON or short Markdown for a language model. [docs/compare.md](docs/compare.md)
 - `Document.Changes` lists tracked insertions, deletions and moves with author, date and place (`.docx`, `.doc`, `.odt`, `.rtf`). `Document.Comments` tells who said what about which text, with answers and whether it is settled, also in sheets and slides. `MarkdownOptions.Changes` shows both at their places. There is no warning any more about deleted text that is now in `Changes`.
-- `Document.LocateNumber` and `LocateDate` find a value however it is printed, with its page and rectangles; what can be read in two ways is marked `QuoteMatchKind.Uncertain`. "1,2 mln zł" and "1.2 million" are found by 1200000. `Document.FindDecimalMark` tells how a document writes its numbers.
+- `Document.LocateNumber` and `LocateDate` find a value however it is printed, with its page and rectangles; what can be read in two ways is marked `QuoteMatchKind.Uncertain`. `LocatePercentage(12.5m)` finds only "12,5%". "1,2 mln zł" and "1.2 million" are found by 1200000. `Document.FindDecimalMark` tells how a document writes its numbers.
 - `Table.Values` gives a `decimal?` for every cell of any table; numbers of workbooks keep digits that a double cannot hold. `Table.Records` and `Table.ToRecordsJson` give rows with the path of their header.
 - `Document.ByPage()` cuts a document into its pages: a paragraph or a table that goes on over a page is divided where the page ends, and each page can be written, searched and cut like a whole document.
 - XML of any kind, such as electronic invoices and tax ledgers, is read as lines and tables with the names of its elements, and files written into it are attachments (`DocumentFormat.Xml`). Before, such a file was read as text with its tags.
@@ -46,7 +46,7 @@ models that work on them.
 - CSV: every row has all the columns, also when the last ones are empty, and empty rows at the end stay. A cell that a spreadsheet would run as a formula gets its apostrophe also when it holds a number, because the format of a cell is in the hands of whoever made the file.
 - Text in UTF-32 was read as UTF-16. `ByPage` lost the places of changes and comments in tables. `TextOf` left out a table between the two ends of a comment. A lone carriage return joined two lines in HTML.
 - A quotation with a star between numbers, `2*3`, is no longer found as `23`, and one with `[1]` before a link keeps its brackets.
-- Whole numbers of sixteen digits and more stay exact also through JSON.
+- Whole numbers of sixteen digits and more stay exact also through JSON, when they are written out and not as `9.0e15`.
 - `ReadLimits.Formats` also counts for what comes out of a file that says it is another kind, for mails inside Outlook mails and for `PdfPages.Take`.
 - The short account of a comparison keeps to `MaxCharacters` also when there are many warnings.
 

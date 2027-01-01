@@ -91,6 +91,8 @@ Most tables that somebody has to pay for have no lines and no headings that a ne
 - **Electronic invoices**: 123 PDFs of the [ZUGFeRD corpus](https://github.com/ZUGFeRD/corpus) that carry their own contents as XML. A line of the invoice counts as right when one row of a table has its amount, its quantity in another cell, and its name. Invoices that look alike are in the same half.
 - **Made-up documents**: 130 invoices, statements of account, balance sheets, lists of creditors, schedules and reports in 26 layouts, printed by a browser, with the tags taken out. A row counts as right when it has all its cells, each by itself, and nothing else. We made the layouts ourselves, half of them for the half kept aside before any rule was written; they are still easier than the world.
 
+The others ran with the defaults of their finders of tables, Tabula as above. Several of them have settings for a known layout, which we did not try.
+
 | Right | Invoices, lines, tuned on | Invoices, lines, kept aside | Made up, rows, tuned on | Made up, rows, kept aside |
 |---|---|---|---|---|
 | **Skan** | 154 of 169 | 149 of 161 | 0.991 | 0.983 |
@@ -133,7 +135,7 @@ Skan has all the others as well, as often as the two see them. Some programs lea
 
 These folders are full of files that once broke a program. A few of them Skan still does not read: fonts whose letters have no names that mean anything, and pages where all the text lies outside of what is shown, which it puts into `Hidden`.
 
-PdfPig, PDFium, OfficeIMO.Pdf and Skan on 150 PDFs of up to 60 pages, drawn at random from the test folders of pdf.js, PdfPig, Apache Tika, pypdf and Poppler, against the text that Poppler gives (F1 of the words):
+PdfPig, PDFium, OfficeIMO.Pdf and the first preview of Skan on 150 PDFs of up to 60 pages, drawn at random from the test folders of pdf.js, PdfPig, Apache Tika, pypdf and Poppler, against the text that Poppler gives (F1 of the words):
 
 | | Median | Mean | Files below 0.9 | Time, median | Time, slowest tenth |
 |---|---|---|---|---|---|
@@ -314,7 +316,7 @@ Damage at random (bytes changed, cut out, doubled) in 6,038 files of all formats
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
-Before 1.0 the same was done with 16 parts of the changes since preview.2, which brought 188 remarks, and a third model read the whole public API against its documentation and the limits against their promises, 32 remarks more, and at last the mendings themselves, 14 remarks. What was right in them is mended, and most of it is a test now. Of the 24 about the last night before the release 22 were right, and of the 14 about the mendings all. The worst two: a question for 0.12% was answered "unsure" with a place where 12% stood, and of several boxes that exclude each other all came out as ticked when a program had written only the choice and not the state of each box.
+Before 1.0 the same was done with 16 parts of the changes since preview.2, which brought 188 remarks, and a third model read the whole public API against its documentation and the limits against their promises, 32 remarks more, and at last the mendings themselves, twice, 14 and 9 remarks. What was right in them is mended, and most of it is a test now. Of the 24 about the last night before the release 22 were right, and of those about the mendings all. The worst two: a question for 0.12% was answered "unsure" with a place where 12% stood, and of several boxes that exclude each other all came out as ticked when a program had written only the choice and not the state of each box.
 
 ## Speed and size
 
@@ -328,7 +330,7 @@ One thread, a warmed-up process, a laptop with an Intel Core i7-12700H, preview.
 
 These times move by a tenth or more from run to run. A CSV file of 13.6 MB takes 0.4 s, a book of 352 scanned pages with all its pictures 6.5 s (measured for preview.1).
 
-A program compiled ahead of time (NativeAOT) that reads all the formats, compares and looks for provisions has 12.7 MB on Windows, without a warning from the compiler, and gives the same answers as on the runtime for 5,788 files. The package has 2.1 MB.
+A program compiled ahead of time (NativeAOT) that reads all the formats, compares and looks for provisions has 13.0 MB on Windows, without a warning from the compiler, and gives the same answers as on the runtime for 5,788 files. The package has 2.1 MB.
 
 ## Known gaps
 

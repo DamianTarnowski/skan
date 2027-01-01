@@ -77,7 +77,11 @@ public class DocumentToolsTests
         Assert.Equal(["yes"], await Found("It takes 12 days at 12 %.", "12%"));
         // The name of a table has no places of its own for each number.
         Assert.Equal(["no", "yes"], await In(new Table(1, 1, [new(0, 0, "x")]) { Name = "Rates 12% and 0.0012%" }, "0.12%", "12%"));
+        // A sheet shows a loss in red and without its sign.
+        Assert.Equal(["yes", "no"], await In(new Table(1, 1, [new(0, 0, "12%") { Number = -0.12 }]), "-12%", "12%"));
         // Thousands of numbers of the same value stand before the only percentage.
+        Assert.Equal(["yes"], await In(new Table(40_003, 1, [.. Enumerable.Range(0, 40_002).Select(i => new TableCell(i, 0, i % 2 == 0 ? "0.12" : "12")), new(40_002, 0, "12%")]), "12%"));
+        Assert.Equal(["no"], await In(new Table(20_001, 1, [.. Enumerable.Range(0, 20_001).Select(i => new TableCell(i, 0, "12%"))]), "0.12%"));
         foreach (var other in (string[])["0.12", "12"])
             Assert.Equal(["yes"], await In(new Table(25_001, 1, [.. Enumerable.Range(0, 25_000).Select(i => new TableCell(i, 0, other)), new(25_000, 0, "12%")]), "12%"));
     }

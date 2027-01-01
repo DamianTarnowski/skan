@@ -128,6 +128,18 @@ public sealed partial record Document
     }
 
     /// <summary>
+    /// Finds where a percentage stands in the document: 12.5 is found in "12,5%" and "12.50 %", and not in "12.5" or "1250%". That is stricter than <see cref="LocateNumber"/>, which finds 12% by 12 and by
+    /// 0.12 and so cannot tell whether "0.12%" is there.
+    /// </summary>
+    /// <param name="value">The number in front of the percent mark.</param>
+    /// <param name="maxMatches">Most places to give, the sure ones first.</param>
+    public QuoteMatches LocatePercentage(decimal value, int maxMatches = 100)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
+        return ValueIndex.Of(this).LocatePercentage(value, maxMatches);
+    }
+
+    /// <summary>
     /// Finds where a date stands in the document, in digits (31.12.2026, 2026-12-31, 12/31/2026) or with the name of the month in Polish, English, German, French, Spanish, Italian or Czech.
     /// <see cref="QuoteMatchKind.Uncertain"/> marks years of two digits, and dates such as 03/04/2026 when no other date in the document tells whether the day or the month comes first.
     /// </summary>

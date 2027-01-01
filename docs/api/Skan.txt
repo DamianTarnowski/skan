@@ -176,6 +176,7 @@ sealed record Skan.Document : IEquatable<Document>
     QuoteMatches Locate(string quote, LocateOptions? options = null)
     QuoteMatches LocateDate(DateOnly value, int maxMatches = 100)
     QuoteMatches LocateNumber(decimal value, int maxMatches = 100)
+    QuoteMatches LocatePercentage(decimal value, int maxMatches = 100)
     bool IsEncrypted { get; init; }
     int? PageCount { get; init; }
     override string ToString()

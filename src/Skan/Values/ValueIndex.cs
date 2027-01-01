@@ -98,6 +98,19 @@ internal sealed class ValueIndex
         return found.Matches;
     }
 
+    public QuoteMatches LocatePercentage(decimal value, int most)
+    {
+        var found = new Found(this, most);
+        foreach (var (place, number) in _numbers)
+        {
+            if (number.Of != 100) continue;
+            var says = (number with { Of = 1 }).Says(value);
+            if (says == 0 && number.Behind != value / 100) continue;
+            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End + number.Word);
+        }
+        return found.Matches;
+    }
+
     public QuoteMatches Locate(DateOnly value, int most)
     {
         var found = new Found(this, most);

@@ -166,7 +166,7 @@ internal static class QuoteSearch
                     if (rest[i..].StartsWith("<br")) to.Append(' ');
                     i += tag - 1;
                 }
-                else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
+                else if (c == ']' && next == '(' && lastClose > i) i = EndOfLink(rest, i + 1);
                 else
                 {
                     // "[1]" stays as it is, and the brackets of "[a link](address)" go.
@@ -177,6 +177,8 @@ internal static class QuoteSearch
         }
         return to.ToString();
     }
+
+    private const int LongestAddress = 4_000;
 
     /// <summary>Where the texts of links begin in a line: at the brackets whose partner has an address behind it.</summary>
     private static HashSet<int>? Links(ReadOnlySpan<char> line, int lastClose)
@@ -190,10 +192,23 @@ internal static class QuoteSearch
             else if (line[i] == ']' && open.TryPop(out var at) && line[i + 1] == '(')
             {
                 (output ??= []).Add(at);
-                i += line[i..].IndexOf(')');
+                i = EndOfLink(line, i + 1);
             }
         }
         return output;
+    }
+
+    /// <summary>Where the address ends that begins with this bracket. It may have brackets of its own, as long as each has its partner.</summary>
+    private static int EndOfLink(ReadOnlySpan<char> line, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < line.Length && i < open + LongestAddress; i++)
+        {
+            if (line[i] == '\\') i++;
+            else if (line[i] == '(') depth++;
+            else if (line[i] == ')' && --depth == 0) return i;
+        }
+        return open + line[open..].IndexOf(')');
     }
 
     private static int Tag(ReadOnlySpan<char> text)
