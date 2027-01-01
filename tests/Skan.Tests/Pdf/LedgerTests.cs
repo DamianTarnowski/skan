@@ -62,6 +62,18 @@ public class LedgerTests
         Assert.Equal(["4", "Smallest own share", "15.5500", "2 pcs", "19 %", "31.10"], Row(table, 4));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spaces_that_fill_a_label_up_do_not_part_the_number_printed_over_them(bool numberFirst)
+    {
+        // The label is as long as its column, and the value is printed where the last spaces are.
+        string label = At(72, 700, "Invoice:   ", 10), number = At(72 + Width("Invoice: ", 10) + 0.01, 700, "181301674", 10);
+        Assert.Equal("Invoice: 181301674", Strict.Read(OnePage(numberFirst ? number + label : label + number)).ToText().Trim());
+        // A space that was typed between two words parts them, also where the font leaves no white.
+        Assert.Equal("one two", Strict.Read(OnePage("BT /F1 10 Tf 72 700 Td [(one) 278 ( ) 278 (two)] TJ ET")).ToText().Trim());
+    }
+
     [Fact]
     public void A_date_broken_in_a_narrow_column_stays_one_date()
     {

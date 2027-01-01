@@ -95,7 +95,7 @@ internal static class WordBuilder
             var height = glyphs[run[i].Index].Size;
             while (end < run.Length && run[end].Base - run[i].Base <= Math.Max(0.5, 0.22 * Math.Min(height, glyphs[run[end].Index].Size))) end++;
             Sort(run.AsSpan(i, end - i), AlongLine);
-            Split(glyphs, last = Once(glyphs, run.AsSpan(i, end - i), last), angle, words);
+            Split(glyphs, WithoutCovered(glyphs, last = Once(glyphs, run.AsSpan(i, end - i), last)), angle, words);
             i = end;
         }
         if (angle != 0) Upright(words, before, angle);
@@ -121,6 +121,35 @@ internal static class WordBuilder
             if (!isCopy) row[kept++] = p;
         }
         return row[..kept];
+    }
+
+    /// <summary>
+    /// Leaves out spaces that lie under the letters of another text. Programs that fill a label up with spaces print the value over the last of them, and "181301674" would come out as "1 81301674".
+    /// </summary>
+    private static Span<Placed> WithoutCovered(ReadOnlySpan<Glyph> glyphs, Span<Placed> row)
+    {
+        int next = 0, letter = -1, kept = 0;
+        Span<Placed> output = default;
+        for (var i = 0; i < row.Length; i++)
+        {
+            if (!IsSpace(glyphs[row[i].Index].Text)) letter = i;
+            else if (letter >= 0)
+            {
+                for (next = Math.Max(next, i + 1); next < row.Length && IsSpace(glyphs[row[next].Index].Text);) next++;
+                if (next < row.Length && IsCovered(row[i], row[letter], row[next], glyphs[row[next].Index].Size))
+                {
+                    if (output.IsEmpty) output = row.ToArray(); // the row itself is asked for copies by the next one
+                    continue;
+                }
+            }
+            if (!output.IsEmpty) output[kept] = row[i];
+            kept++;
+        }
+        return output.IsEmpty ? row : output[..kept];
+
+        // Typed between the two letters it parts them, however little white the widths of the font leave.
+        static bool IsCovered(Placed space, Placed before, Placed after, double size) =>
+            !(before.Index < space.Index && space.Index < after.Index) && space.Left < before.Right - 0.3 * (space.Right - space.Left) && after.Left - before.Right <= 0.05 * size;
     }
 
     /// <summary>Most files draw their text in the order in which it is read, and then there is nothing to do.</summary>

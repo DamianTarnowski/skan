@@ -15,7 +15,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
 | Command line tool and MCP server, tools for `Microsoft.Extensions.AI`, reader for `Microsoft.Extensions.DataIngestion` | done |
-| Package on NuGet | previews |
+| Package on NuGet | 1.0 |
 | Use in real programs | under way |
 
 ## Order
@@ -60,29 +60,47 @@ The 67 files of the [ICDAR 2013 table competition](https://doi.org/10.1109/ICDAR
 
 | F1 | All 67, mean of files | All 67, all cells | The 16, mean of files | The 16, all cells |
 |---|---|---|---|---|
-| **Skan** | 0.948 | 0.964 | 0.843 | 0.871 |
+| **Skan** | 0.958 | 0.968 | 0.886 | 0.892 |
 | Tabula for .NET 1.0.1 | 0.609 | 0.607 | 0.532 | 0.687 |
 | PyMuPDF 1.26.7 | 0.609 | 0.395 | 0.505 | 0.661 |
 | pdfplumber 0.11.9 | 0.585 | 0.385 | 0.498 | 0.657 |
 
 The others ran with their defaults; Tabula with its finder of tables without lines where it saw no lines. Before any work on these files Skan had 0.856 and 0.894 on all 67.
 
-On the 16 files kept aside **preview.1 was better: 0.892 and 0.891**. Its rules had been made on the other 51 files, which are much like these. What was learned from many kinds of tables took their place in preview.2; it is clearly better on papers (below) and on the pages of the benchmark kept aside (tables 0.757 before, 0.803 now), and worse here. In the files that we may look at, the loss comes from names of two lines beside a row of numbers, which become two rows, and from charts taken for tables.
+On the 16 files kept aside preview.1 had 0.892 and 0.891. Its rules had been made on the other 51 files, which are much like these. What was learned from many kinds of tables took their place in preview.2, which was clearly better on papers (below) and on the pages of the benchmark kept aside (tables 0.757 before, 0.803 now), and worse here: 0.843 and 0.871. The rows told by their amounts (also below), made for invoices and not for these files, brought that back.
 
 The benchmark has few pages with tables, 25 of the 100 that we tune on, and the tables of the competition mostly have one line in each cell. So we made a harder set: 246 open articles from PubMed Central, whose publishers give the text of every cell in XML, with 662 tables in all, nearly three quarters of them with cells of several lines, two thirds without lines between the rows, a fifth printed sideways. 206 articles were there to learn from; the other 40, from journals that are not among the 206, were kept aside, and nobody has looked into them. *Cells* is the share of cells with the right text in the right row and column (F1, mean of the tables; a table not found counts 0), *neighbours* the measure of the competition.
 
 | 100 tables of the 40 articles kept aside | Cells | Cells, tables without lines and with cells of several lines | Neighbours, F1 | Found | Invented |
 |---|---|---|---|---|---|
-| **Skan** | 0.899 | 0.905 | 0.875 | 94 | 14 |
+| **Skan** | 0.901 | 0.905 | 0.879 | 94 | 14 |
 | PyMuPDF 2.3, neural networks | 0.485 | 0.282 | 0.392 | 98 | 2 |
 | PyMuPDF 2.3, lines | 0.216 | 0.039 | 0.332 | 29 | 10 |
 | pdfplumber 0.11.11 | 0.192 | 0.020 | 0.329 | 20 | 22 |
 
-The two others look for lines unless told otherwise; told to look for text they invent more than a hundred tables and get under a tenth of the cells right. The set is somewhat easier than the world, because tables whose XML does not agree with the page were left out, and it says nothing about invoices or statements of account.
+The two others look for lines unless told otherwise; told to look for text they invent more than a hundred tables and get under a tenth of the cells right. The set is somewhat easier than the world, because tables whose XML does not agree with the page were left out, and it says nothing about invoices or statements of account, which come next.
 
 What is a table without lines, and where its rows begin, is mostly not said by rules but by two networks of 24 units each, which were taught on the 206 articles, on the files of the competition and the benchmark that we tune on, on two hundred pages without tables, and on 300 made-up tables. They are 2,500 numbers in the source, add and multiply and nothing else, and so give the same answer on every machine. Before them, rules got 0.744 of the cells of articles they had not been made for.
 
 A learned rule is wrong where its examples are poor. The first version had seen nearly only papers, and put the rows of short words in lower case, or of yes and no, into one. A review by somebody who had not written it found that with 672 ordinary made-up tables of eight kinds: the rules had got 624 of them wholly right, the first learned version 566, the one that also saw our own made-up tables gets 670. None of the 672 was used for teaching.
+
+#### Invoices, statements and ledgers
+
+Most tables that somebody has to pay for have no lines and no headings that a network trained on papers would know. What makes them tables is that row after row holds amounts that stand under each other. Skan 1.0 looks for just that. Two sets, each in two halves; of the second half we saw only the totals.
+
+- **Electronic invoices**: 123 PDFs of the [ZUGFeRD corpus](https://github.com/ZUGFeRD/corpus) that carry their own contents as XML. A line of the invoice counts as right when one row of a table has its amount, its quantity in another cell, and its name. Invoices that look alike are in the same half.
+- **Made-up documents**: 130 invoices, statements of account, balance sheets, lists of creditors, schedules and reports in 26 layouts, printed by a browser, with the tags taken out. A row counts as right when it has all its cells, each by itself, and nothing else. We made the layouts ourselves, half of them for the half kept aside before any rule was written; they are still easier than the world.
+
+| Right | Invoices, lines, tuned on | Invoices, lines, kept aside | Made up, rows, tuned on | Made up, rows, kept aside |
+|---|---|---|---|---|
+| **Skan** | 154 of 169 | 149 of 161 | 0.991 | 0.983 |
+| PyMuPDF 2.3, neural networks | 101 of 169 | 108 of 161 | 0.808 | 0.484 |
+| Tabula for .NET 1.0.1 | 43 of 169 | 27 of 161 | 0.591 | 0.481 |
+| PyMuPDF 1.26.7, lines | 39 of 169 | 24 of 161 | 0.132 | 0.054 |
+| pdfplumber 0.11.9 | 39 of 169 | 24 of 161 | 0.132 | 0.054 |
+| Skan before this was added | 61 of 169 | 53 of 161 | 0.835 | 0.838 |
+
+What is still wrong in the half that we may look at: names of articles broken over the quantity of the next row, and rows whose amount stands a line lower than their name.
 
 Many PDFs say in their tags where the cells of a table are. Skan uses that when it agrees with what is on the page, and does not believe tags that make a row of every line or a table of the whole page.
 
@@ -277,19 +295,19 @@ What changed between two versions? The same model was asked to list the changes 
 | ExcelDataReader | 1 of 4 |
 | MimeKit | 2 of 2 |
 
-The slowest took Skan 1.2 s on the laptop named below, and the largest process had 541 MB. Twelve more files came with the reading of XML in preview.3: elements a million deep or side by side, millions of names, attributes and entities, a file in a file in a file. Skan ends with a document or a refusal for all twelve; the slowest, of elements in each other, takes 3.3 s and, with 940 MB, comes close to the limit. The tests have well over a hundred more such files, for every loop that a file could keep running. A workbook of 749 bytes (`.ods`) that says it has the same four cells in a million rows is refused in 0.1 seconds with 31 MB; in preview.1 that took 4 to 6 seconds and 1.3 GB. XML of 1 to 2 MB with millions of attributes, levels, names or styles, which used up all the memory, stops after 0.2 to 3.3 seconds and at most 571 MB. Still open: a CSV with 25 million cells takes more than 1.5 GB, a workbook with 4.8 million cells about 1 GB.
+The slowest took Skan 1.2 s on the laptop named below, and the largest process had 541 MB. Twelve more files came with the reading of XML: elements a million deep or side by side, millions of names, attributes and entities, a file in a file in a file. Skan ends with a document or a refusal for all twelve; the slowest, of elements in each other, takes 3.3 s and, with 940 MB, comes close to the limit. The tests have well over a hundred more such files, for every loop that a file could keep running. A workbook of 749 bytes (`.ods`) that says it has the same four cells in a million rows is refused in 0.1 seconds with 31 MB; in preview.1 that took 4 to 6 seconds and 1.3 GB. XML of 1 to 2 MB with millions of attributes, levels, names or styles, which used up all the memory, stops after 0.2 to 3.3 seconds and at most 571 MB. Still open: a CSV with 25 million cells takes more than 1.5 GB, a workbook with 4.8 million cells about 1 GB.
 
 Damage at random (bytes changed, cut out, doubled) in 6,038 files of all formats, twelve times in each: no exception, no process taken down.
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
-Before preview.3 the same was done with 14 parts of the changes since preview.2, and brought 164 remarks. What was right in them is mended; of the 35 about signed files and about scans in their last rounds that was all of them, two only in part.
+Before 1.0 the same was done with 16 parts of the changes since preview.2, which brought 188 remarks, and a third model read the whole public API against its documentation and the limits against their promises, 32 remarks more. What was right in them is mended, and most of it is a test now. Of the last 24, 20 were right. The worst two: a question for 0.12% was answered "unsure" with a place where 12% stood, and of several boxes that exclude each other all came out as ticked when a program had written only the choice and not the state of each box.
 
 ## Speed and size
 
-One thread, a warmed-up process, a laptop with an Intel Core i7-12700H, preview.2 and preview.3 in turn on the same evening:
+One thread, a warmed-up process, a laptop with an Intel Core i7-12700H, preview.2 and 1.0 in turn on the same day:
 
-| | preview.2 | preview.3 |
+| | preview.2 | 1.0 |
 |---|---|---|
 | An act of parliament, PDF of 203 pages | 0.52 s | 0.46 s |
 | A report, PDF of 343 pages | 0.61 s | 0.42 s |
@@ -309,7 +327,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
 - Signatures are never checked. For a plain XML file the reach is always unknown. An XML signature that comes only with the certificate of an office, or with several possible ones, names nobody. Signatures inside Office, OpenDocument and EPUB files and PGP are not reported; a signed `.msg` keeps its content as an attachment. Data for checking a signature that was added to a PDF later counts as something added.
 - Numbers: an amount in two parts ("1 mln 200 tys.") is not put together, "1.2–1.5 million" gives a million only to the second number, and "5m", "5k" and a header "in thousands" are not taken into account. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
-- In tables without lines whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
+- In tables without lines and without amounts whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
 - PDF: signs that are drawn among the letters instead of written are not recognised. U+FFFD stands in their place, with a warning; a sign drawn as a small picture is not noticed.
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
