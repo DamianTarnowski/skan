@@ -356,7 +356,7 @@ public class ProvisionTests
         Assert.Equal(("chapter", "1", "Przepisy ogólne"), (chapter.GetProperty("kind").GetString(), chapter.GetProperty("number").GetString(), chapter.GetProperty("title").GetString()));
         var paragraph = chapter.GetProperty("children")[0].GetProperty("children")[0];
         Assert.Equal(("art. 1 ust. 1", "rozdział 1, art. 1 ust. 1", 5, 8), (paragraph.GetProperty("address").GetString(), paragraph.GetProperty("path").GetString(), paragraph.GetProperty("firstBlock").GetInt32(), paragraph.GetProperty("start").GetInt32()));
-        Assert.Equal("{\"provisions\":[]}", Doc().Provisions().ToJson());
+        Assert.Equal("{\"skanProvisions\":1,\"provisions\":[]}", Doc().Provisions().ToJson());
     }
 
     public static TheoryData<string> Hostile => ["points", "restarts", "articles", "same", "nested", "dotted", "long", "quotes", "inside", "brackets", "contents", "ranges", "annexes", "chapters", "spans"];

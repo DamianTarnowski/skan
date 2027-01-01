@@ -272,7 +272,7 @@ public class MailPartsTests
     {
         foreach (var mail in new[] { Plain(text, "Fwd: offer"), Page("<p>See below.</p><blockquote type=\"cite\">The price is 5.</blockquote>", "Fwd: offer"), Page("<p>See below.</p><p>On 29 Dec 2026 at 10:00, Jan wrote:</p><blockquote>The price is 5.</blockquote>", "Fwd: offer") })
         {
-            Assert.Contains("The price is 5.", mail.ToText(quotedMails: false, signatures: false));
+            Assert.Contains("The price is 5.", mail.ToText(new() { QuotedMails = false, Signatures = false }));
             Assert.Equal([BlockRole.Body, BlockRole.Forwarded], mail.Blocks.Select(b => b.Role).Distinct());
         }
     }
@@ -348,7 +348,7 @@ public class MailPartsTests
     {
         var mail = Plain(Whole);
         Assert.Equal("Yes.\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n> Today?\nTomorrow.\n--\nAnna\n", mail.ToText());
-        Assert.Equal("Yes.\nTomorrow.\n", mail.ToText(quotedMails: false, signatures: false));
+        Assert.Equal("Yes.\nTomorrow.\n", mail.ToText(new() { QuotedMails = false, Signatures = false }));
         Assert.Equal("Yes.\n\nTomorrow.\n", mail.ToMarkdown(new() { QuotedMails = false, Signatures = false }));
         Assert.Equal("Yes.\n\n<!-- quoted -->\n\nOn Tue, 29 Dec 2026 at 10:00, Jan wrote:\n\n\\> Today?\n\n<!-- new text -->\n\nTomorrow.\n\n<!-- signature -->\n\n\\--  \nAnna\n", mail.ToMarkdown(new() { MailMarkers = true }));
         Assert.Equal("Yes.\n", (mail with { Blocks = [mail.Blocks[0], new Picture { Role = BlockRole.Signature }] }).ToMarkdown(new() { MailMarkers = true }));
@@ -382,7 +382,7 @@ public class MailPartsTests
     {
         var mail = Plain(Whole);
         Assert.Equal([null, "quoted", "quoted", null, "signature"], SkanDocumentReader.Convert(mail, "m").Sections[0].Elements.Select(e => e.Metadata.TryGetValue("role", out var role) ? role : null));
-        Assert.Equal(["Yes.", "Tomorrow."], SkanDocumentReader.Convert(mail, "m", quotedMails: false, signatures: false).Sections[0].Elements.Select(e => e.Text));
+        Assert.Equal(["Yes.", "Tomorrow."], SkanDocumentReader.Convert(mail, "m", new() { QuotedMails = false, Signatures = false }).Sections[0].Elements.Select(e => e.Text));
     }
 
     // ---- Mails that nobody should send

@@ -158,12 +158,15 @@ internal sealed class PageSplit
             sheet ??= comment.Page is { } page && _known.TryGetValue(page, out var known) ? known : comment.Blocks.Count > 0 ? Find(new(comment.Blocks[0], 0)).Sheet : null;
             sheet ??= _sheets[0];
             var (last, to) = Find(comment.To);
+            // What goes on over the page is told as far as this page goes.
+            if (from is not null && last is not null && last != sheet) to = sheet.Pieces[^1].Block switch { TextBlock end => new(sheet.Pieces.Count - 1, end.Text.Length), Table => new(sheet.Pieces.Count - 1, 1), _ => new(sheet.Pieces.Count - 1, 0) };
+            if (from is null || to is null) (from, to) = (null, null);
             int? parent = comment.ReplyTo is { } reply && reply >= 0 && reply < i && moved[reply].Sheet == sheet ? moved[reply].Index : null;
             var list = Of(comments, sheet);
             moved[i] = (sheet, list.Count);
             list.Add(comment with
             {
-                From = from, To = last == sheet ? to : null, ReplyTo = parent,
+                From = from, To = to, ReplyTo = parent,
                 Blocks = [.. comment.Blocks.SelectMany(b => places.GetValueOrDefault(b) ?? []).Where(p => p.Sheet == sheet).Select(p => p.Index)],
             });
         }
@@ -172,8 +175,12 @@ internal sealed class PageSplit
         {
             if (position is not { } at || !places.TryGetValue(at.Block, out var pieces)) return (null, null);
             var (sheet, index, piece) = pieces.LastOrDefault(p => p.Piece.Start <= at.Offset, pieces[0]);
-            // Rows of a table that was cut have other numbers now.
-            return (sheet, piece.Block is Table && pieces.Count > 1 ? null : at with { Block = index, Offset = Math.Clamp(at.Offset - piece.Start, 0, (piece.Block as TextBlock)?.Text.Length ?? 0) });
+            return (sheet, piece.Block switch
+            {
+                Table when pieces.Count > 1 => null, // rows of a table that was cut have other numbers now
+                TextBlock text => at with { Block = index, Offset = Math.Clamp(at.Offset - piece.Start, 0, text.Text.Length) },
+                _ => at with { Block = index },
+            });
         }
 
         static List<T> Of<T>(Dictionary<Sheet, List<T>> all, Sheet sheet)

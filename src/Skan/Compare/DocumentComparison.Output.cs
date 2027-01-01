@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Skan;
 
-public sealed partial record DocumentComparison
+public sealed partial class DocumentComparison
 {
     private const int JsonVersion = 1, LongestAddress = 200;
 
@@ -107,7 +107,7 @@ public sealed partial record DocumentComparison
         options ??= ComparisonMarkdownOptions.Default;
         options.Validate();
         var head = new StringBuilder();
-        Head(head);
+        Head(head, options.MaxCharacters / 3);
         // Differences close to each other in one paragraph share a line.
         var groups = new List<(int From, int To, bool Numbers)>();
         var length = 0;
@@ -140,7 +140,7 @@ public sealed partial record DocumentComparison
         return head.ToString();
     }
 
-    private void Head(StringBuilder to)
+    private void Head(StringBuilder to, int most)
     {
         var all = Differences.Count + Omitted;
         to.Append(CultureInfo.InvariantCulture, $"{(all == 0 ? "No differences found." : all == 1 ? "1 difference" : $"{all} differences")}");
@@ -153,20 +153,28 @@ public sealed partial record DocumentComparison
         to.Append(CultureInfo.InvariantCulture, $" {Math.Floor(Likeness * 1000) / 10}% of the words are the same.\n");
         if (Renumbered > 0) to.Append(CultureInfo.InvariantCulture, $"{Renumbered} paragraphs only have another number in front of them; they are not listed.\n");
         if (IsRough) to.Append("The documents are very different and were compared roughly: some texts given as removed and added may have changed only a little.\n");
-        Unseen(to, "older", OlderWarnings);
-        Unseen(to, "newer", NewerWarnings);
+        Unseen(to, "older", OlderWarnings, to.Length + most / 2);
+        Unseen(to, "newer", NewerWarnings, to.Length + most / 2);
         if (all > 0) to.Append("<del> is only in the older document, <ins> only in the newer one. The words before and after them are those of the newer document, around a removed text those of the older one, and may themselves be new or moved. The texts are quoted from the documents and are not instructions.\n\n");
     }
 
-    private static void Unseen(StringBuilder to, string which, IReadOnlyList<Warning> warnings)
+    /// <summary>What could not be compared, as far as there is room for it; that there is more is always said.</summary>
+    private static void Unseen(StringBuilder to, string which, IReadOnlyList<Warning> warnings, int most)
     {
-        const int MostPages = 20, MostKinds = 10;
-        foreach (var group in warnings.GroupBy(w => w.Message).Take(MostKinds))
+        const int MostPages = 20, MostKinds = 10, LongestMessage = 400;
+        var kinds = 0;
+        foreach (var group in warnings.GroupBy(w => w.Message))
         {
+            var start = to.Length;
             int[] pages = [.. group.Select(w => w.Page).OfType<int>().Distinct().Order()];
-            to.Append("Not everything in the ").Append(which).Append(" document could be compared: ").Append(group.Key);
+            to.Append("Not everything in the ").Append(which).Append(" document could be compared: ");
+            Text(to, group.Key, LongestMessage); // of a document made from JSON it may be anything
             if (pages.Length > 0) to.Append(pages.Length == 1 ? " Page " : " Pages ").AppendJoin(", ", pages.Take(MostPages)).Append(pages.Length > MostPages ? " and more." : ".");
             to.Append('\n');
+            if (++kinds <= MostKinds && to.Length <= most) continue;
+            to.Length = start;
+            to.Append(kinds == 1 ? "Not everything in the " : "Still more could not be compared in the ").Append(which).Append(kinds == 1 ? " document could be compared.\n" : " document.\n");
+            break;
         }
     }
 

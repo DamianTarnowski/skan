@@ -76,7 +76,7 @@ public class JsonTests
         {
             Format = DocumentFormat.Text,
             Blocks = [.. Enum.GetValues<BlockRole>().Select(r => new Paragraph("x") { Role = r }), .. Enum.GetValues<TextStyle>().Select(s => new Paragraph("x") { Spans = [new(0, 1, s)] })],
-            Pages = [.. Enum.GetValues<PageContent>().Select(c => new DocumentPage(1) { Content = c })],
+            Pages = [.. Enum.GetValues<PageContent>().Select((c, i) => new DocumentPage(i + 1) { Content = c })],
             Hidden = [.. Enum.GetValues<HiddenReason>().Select(r => new HiddenText("x", r))],
             Warnings = [.. Enum.GetValues<WarningKind>().Select(k => new Warning(k, "x"))],
         };

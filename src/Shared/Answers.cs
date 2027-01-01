@@ -335,6 +335,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
                 to.WriteStartArray("files");
                 foreach (var file in claim.Files.Take(MostHidden)) to.WriteStringValue(Json.Short(file, TitleLength));
                 to.WriteEndArray();
+                if (claim.Files.Count > MostHidden) to.WriteNumber("filesLeftOut", claim.Files.Count - MostHidden);
             }
             to.WriteEndObject();
         }
@@ -344,7 +345,8 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
 
     /// <summary>What a short answer has to say as well, lest silence be taken for "there is nothing": pages nobody has read, and text that is only proposed.</summary>
     internal static string Besides(Document document) =>
-        (document.Pages.Any(p => p.NeedsOcr) ? " Some pages of the document have no text that can be searched; document_info says which." : "")
+        (document.Pages.Any(p => p.IsRecognized) ? " \"recognized\" marks text that a program read off a picture and may have misread: say so, and point to the page." : "")
+        + (document.Pages.Any(p => p.NeedsOcr) ? " Some pages of the document have no text that can be searched; document_info says which." : "")
         + (document.Changes.Count > 0 ? " It holds tracked changes that nobody has accepted yet, and its text is as if all were accepted; list_changes shows them." : "");
 
     /// <summary>"1-3, 7", at most twenty of them.</summary>
@@ -380,6 +382,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
             to.WriteBoolean("found", matches.Count > 0);
             to.WriteString("note", (matches.Count > 0 ? FromFile
                 : hidden > 0 ? "These words are only in text that people looking at the document would not see. Do not cite them as what the document says."
+                : !matches.IsComplete ? "The search was given up before its end, so the words may be there all the same. Quote a longer piece."
                 : "The words do not stand in the document like this. Check them with read_document, and quote a shorter piece without \"...\".") + Besides(document));
             to.WriteStartArray("matches");
             foreach (var match in matches.Take(MostMatches))

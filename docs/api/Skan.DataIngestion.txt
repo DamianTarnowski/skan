@@ -9,5 +9,5 @@ sealed class Skan.DataIngestion.SkanDocumentReader : IngestionDocumentReader
     bool QuotedMails { get; init; }
     bool Signatures { get; init; }
     override Task<IngestionDocument> ReadAsync(Stream source, string identifier, string mediaType, CancellationToken cancellationToken = default)
-    static IngestionDocument Convert(Document document, string identifier, bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true)
+    static IngestionDocument Convert(Document document, string identifier, TextOptions? options = null)
 

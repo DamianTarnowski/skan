@@ -26,6 +26,7 @@ public sealed partial record Document
     {
         ArgumentNullException.ThrowIfNull(pages);
         cancellationToken.ThrowIfCancellationRequested();
+        limits = Checked(limits);
         var known = new HashSet<int>(Pages.Select(p => p.Number));
         var sorted = new SortedDictionary<int, RecognizedPage>();
         foreach (var page in pages) // ends at the first page that is not in the document or comes again, however many there are
@@ -37,7 +38,7 @@ public sealed partial record Document
                 throw new ArgumentException($"The width and the height of page {page.Number} are both over 0, or both 0.", nameof(pages));
         }
         if (sorted.Count == 0) return this;
-        var context = new ReadContext(ReadOptions.Default, Checked(limits), cancellationToken);
+        var context = new ReadContext(ReadOptions.Default, limits, cancellationToken);
         try
         {
             return new Insertion(this, context).With(sorted.Values);

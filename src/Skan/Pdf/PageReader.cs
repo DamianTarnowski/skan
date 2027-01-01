@@ -62,7 +62,8 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
     public PageDrawing Read(PdfPage page, int number)
     {
         _number = number;
-        var (left, bottom, right, top) = (page.Box[0], page.Box[1], page.Box[2], page.Box[3]);
+        var unit = page.Unit;
+        var (left, bottom, right, top) = (page.Box[0] * unit, page.Box[1] * unit, page.Box[2] * unit, page.Box[3] * unit);
         var isTurned = page.Turns % 2 == 1;
         var glyphs = _page.Glyphs.Capacity <= MostKept ? _page.Glyphs : [];
         glyphs.Clear();
@@ -71,10 +72,10 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         // From the units of the page, which grow upwards, to those of a reader, which grow downwards from the corner seen as the upper left one.
         var start = page.Turns switch
         {
-            0 => new Matrix(1, 0, 0, -1, -left, top),
-            1 => new Matrix(0, 1, 1, 0, -bottom, -left),
-            2 => new Matrix(-1, 0, 0, 1, right, -bottom),
-            _ => new Matrix(0, -1, -1, 0, top, right),
+            0 => new Matrix(unit, 0, 0, -unit, -left, top),
+            1 => new Matrix(0, unit, unit, 0, -bottom, -left),
+            2 => new Matrix(-unit, 0, 0, unit, right, -bottom),
+            _ => new Matrix(0, -unit, -unit, 0, top, right),
         };
         (_s, _savedCount, _mark, _hiddenDepth, _meanings) = (State.At(start), 0, -1, 0, 0);
         _marks.Clear();

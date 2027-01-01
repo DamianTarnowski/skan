@@ -287,7 +287,7 @@ public class OpenTableTests
     {
         var document = Strict.Read(OnePage(Line(810, 72, 540) + At(72, 798, "Reports 2026;18:793-799") + At(260, 798, "DOI: 10.1000/182") + At(420, 798, "The Authors 2026") + Line(790, 72, 540) + Lines(72, 740, 12, [.. Prose, .. Prose, .. Prose])));
         Assert.Empty(document.Blocks.OfType<Table>());
-        Assert.Contains("DOI: 10.1000/182", document.ToText(true));
+        Assert.Contains("DOI: 10.1000/182", document.ToText(new() { PageHeadersAndFooters = true }));
     }
 
     [Fact]

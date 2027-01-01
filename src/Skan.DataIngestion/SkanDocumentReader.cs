@@ -3,7 +3,7 @@ using Microsoft.Extensions.DataIngestion;
 namespace Skan.DataIngestion;
 
 /// <summary>
-/// Reads documents for a pipeline of Microsoft.Extensions.DataIngestion. Every page becomes a section with its number, headings keep their levels and tables their cells.
+/// Reads documents for a pipeline of Microsoft.Extensions.DataIngestion. Every page that has something to read becomes a section with its number, headings keep their levels and tables their cells.
 /// Safe to use from many threads.
 /// </summary>
 /// <param name="options">What to read and how. The file name is taken from the identifier of the document unless it is given here.</param>
@@ -51,24 +51,23 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
             throw new DocumentRejectedException(rejected.Reason, rejected.Message);
         }
         OnRead?.Invoke(identifier, document);
-        return Convert(document, identifier, PageHeadersAndFooters, QuotedMails, Signatures);
+        return Convert(document, identifier, new() { PageHeadersAndFooters = PageHeadersAndFooters, QuotedMails = QuotedMails, Signatures = Signatures });
     }
 
     /// <summary>Gives a document that was read already the shape a pipeline takes.</summary>
     /// <param name="document">The document.</param>
     /// <param name="identifier">What it is known by.</param>
-    /// <param name="pageHeadersAndFooters">Whether to keep what is printed at the top and bottom of every page.</param>
-    /// <param name="quotedMails">Whether to keep older mails that a mail quotes.</param>
-    /// <param name="signatures">Whether to keep the signatures of mails.</param>
-    public static IngestionDocument Convert(Document document, string identifier, bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true)
+    /// <param name="options">What to keep.</param>
+    public static IngestionDocument Convert(Document document, string identifier, TextOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrEmpty(identifier);
+        options ??= TextOptions.Default;
         var made = new IngestionDocument(identifier);
         IngestionDocumentSection? section = null;
         foreach (var block in document.Blocks)
         {
-            if (!pageHeadersAndFooters && block.Role is BlockRole.PageHeader or BlockRole.PageFooter || !quotedMails && block.Role == BlockRole.Quoted || !signatures && block.Role == BlockRole.Signature) continue;
+            if (!options.PageHeadersAndFooters && block.Role is BlockRole.PageHeader or BlockRole.PageFooter || !options.QuotedMails && block.Role == BlockRole.Quoted || !options.Signatures && block.Role == BlockRole.Signature) continue;
             // A block without a page belongs with the one before it.
             if (section is null || block.Page is { } page && page != section.PageNumber)
             {

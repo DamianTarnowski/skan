@@ -1,3 +1,6 @@
+using System.Collections;
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>How a quotation agrees with the document. The smaller, the better.</summary>
@@ -37,10 +40,38 @@ public sealed record LocateOptions
     /// </summary>
     public bool PartsOfWords { get; init; }
 
-    /// <summary>Most places to give of each <see cref="QuoteMatchKind"/>.</summary>
+    /// <summary>Most places to give, the best first. When there are more, <see cref="QuoteMatches.IsComplete"/> is false.</summary>
     public int MaxMatches { get; init; } = 100;
 
     internal void Validate() => ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxMatches);
+}
+
+/// <summary>The places where something was found, the best first, and whether these are all.</summary>
+public sealed class QuoteMatches : IReadOnlyList<QuoteMatch>
+{
+    private readonly IReadOnlyList<QuoteMatch> _matches;
+
+    internal QuoteMatches(IReadOnlyList<QuoteMatch> matches, bool isComplete) => (_matches, IsComplete) = (matches, isComplete);
+
+    /// <summary>
+    /// Whether the whole document was searched and every place is here. False when there are more than were asked for, and when a document made to keep a search busy for hours was given up: then an
+    /// empty list does not mean that the text is not there.
+    /// </summary>
+    public bool IsComplete { get; }
+
+    /// <summary>How many places there are.</summary>
+    public int Count => _matches.Count;
+
+    /// <summary>One of the places.</summary>
+    public QuoteMatch this[int index] => _matches[index];
+
+    /// <summary>Goes through the places.</summary>
+    public IEnumerator<QuoteMatch> GetEnumerator() => _matches.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>How many were found, for the log. Holds nothing from the file.</summary>
+    public override string ToString() => $"{Count} matches{(IsComplete ? "" : ", not all")}";
 }
 
 /// <summary>A place in a document where a quotation stands.</summary>
@@ -52,10 +83,10 @@ public sealed record QuoteMatch(QuoteMatchKind Kind, string Text)
     /// Where it is on the pages: one area for each line. Empty in formats without places on a page. Where the words of the page are not known (<see cref="ReadOptions.Words"/>)
     /// it is the area of the whole block or cell.
     /// </summary>
-    public IReadOnlyList<PageArea> Areas { get; init; } = [];
+    public IReadOnlyList<PageArea> Areas { get; init => field = Listed<PageArea>.Of(value); } = Listed<PageArea>.Of([]);
 
     /// <summary>Which characters of which blocks it covers, in every format. Never empty.</summary>
-    public IReadOnlyList<QuoteRange> Ranges { get; init; } = [];
+    public IReadOnlyList<QuoteRange> Ranges { get; init => field = Listed<QuoteRange>.Of(value); } = Listed<QuoteRange>.Of([]);
 
     /// <summary>
     /// Whether any of it was recognised on a picture and not taken from the file: <see cref="Block.IsRecognized"/>. That the words are there means then that the other program read them so, not that they

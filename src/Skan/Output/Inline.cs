@@ -92,15 +92,16 @@ internal static class Inline
         static void Encoded(StringBuilder to, string part)
         {
             // Only what HTML needs: WebUtility would write every letter over U+00A0 as a number.
-            foreach (var c in part)
-                switch (c)
+            for (var i = 0; i < part.Length; i++)
+                switch (part[i])
                 {
                     case '<': to.Append("&lt;"); break;
                     case '>': to.Append("&gt;"); break;
                     case '&': to.Append("&amp;"); break;
                     case '\n': to.Append("<br>"); break;
-                    case '\r': break;
-                    default: to.Append(c); break;
+                    case '\r' when i + 1 < part.Length && part[i + 1] == '\n': break;
+                    case '\r': to.Append("<br>"); break;
+                    case var c: to.Append(c); break;
                 }
         }
     }

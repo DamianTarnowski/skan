@@ -1,3 +1,5 @@
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>What somebody did to a text while changes were tracked.</summary>
@@ -80,5 +82,5 @@ public sealed record Comment(string Text)
     public TextPosition? To { get; init; }
 
     /// <summary>Indexes in <see cref="Document.Blocks"/> of the blocks that hold its text, in order.</summary>
-    public IReadOnlyList<int> Blocks { get; init; } = [];
+    public IReadOnlyList<int> Blocks { get; init => field = Listed<int>.Of(value); } = Listed<int>.Of([]);
 }

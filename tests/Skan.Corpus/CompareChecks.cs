@@ -91,7 +91,7 @@ internal static class CompareChecks
         foreach (var (what, n) in classes) Console.WriteLine($"  {what,-32}{n,6}");
     }
 
-    private static string Letters(Document document) => Letters(document.ToText(pageHeadersAndFooters: true));
+    private static string Letters(Document document) => Letters(document.ToText(new() { PageHeadersAndFooters = true }));
 
     private static string Letters(string text) => string.Concat(text.Normalize(NormalizationForm.FormKC).Where(char.IsLetterOrDigit));
 

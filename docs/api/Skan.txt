@@ -4,6 +4,7 @@ sealed record Skan.Attachment : IEquatable<Attachment>
     ReadResult Read(ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
     bool IsElectronicInvoice { get; }
     bool IsInline { get; init; }
+    long Size { get; init; }
     override string ToString()
     string Name { get; init; }
     string? ContentType { get; init; }
@@ -168,13 +169,13 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<Document> ByPage()
     IReadOnlyList<DocumentPage> Pages { get; init; }
     IReadOnlyList<HiddenText> Hidden { get; init; }
-    IReadOnlyList<QuoteMatch> Locate(string quote, LocateOptions? options = null)
-    IReadOnlyList<QuoteMatch> LocateDate(DateOnly value, int maxMatches = 100)
-    IReadOnlyList<QuoteMatch> LocateNumber(decimal value, int maxMatches = 100)
     IReadOnlyList<SignatureClaim> Signatures { get; init; }
     IReadOnlyList<Warning> Warnings { get; init; }
     MailInfo? Mail { get; init; }
     ProvisionTree Provisions()
+    QuoteMatches Locate(string quote, LocateOptions? options = null)
+    QuoteMatches LocateDate(DateOnly value, int maxMatches = 100)
+    QuoteMatches LocateNumber(decimal value, int maxMatches = 100)
     bool IsEncrypted { get; init; }
     int? PageCount { get; init; }
     override string ToString()
@@ -185,12 +186,11 @@ sealed record Skan.Document : IEquatable<Document>
     static Task<ReadResult> ReadAsync(Stream content, ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
     static Task<ReadResult> ReadFileAsync(string path, ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
     string TextOf(Comment comment)
-    string ToJson(JsonOptions options)
-    string ToJson(bool indented = false)
+    string ToJson(JsonOptions? options = null)
     string ToMarkdown(MarkdownOptions? options = null)
-    string ToText(bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true)
+    string ToText(TextOptions? options = null)
 
-sealed record Skan.DocumentComparison : IEquatable<DocumentComparison>
+sealed class Skan.DocumentComparison
     IReadOnlyList<Difference> Differences { get; }
     IReadOnlyList<Warning> NewerWarnings { get; }
     IReadOnlyList<Warning> OlderWarnings { get; }
@@ -271,10 +271,6 @@ sealed record Skan.HiddenText : IEquatable<HiddenText>
     string Text { get; init; }
     void Deconstruct(out string Text, out HiddenReason Reason)
 
-enum Skan.HiddenTextMode
-    Keep = 1
-    Separate = 0
-
 sealed record Skan.JsonOptions : IEquatable<JsonOptions>
     JsonOptions()
     bool Data { get; init; }
@@ -352,6 +348,7 @@ sealed record Skan.Picture : Block, IEquatable<Picture>
     ReadOnlyMemory<byte> Data { get; init; }
     int? PixelHeight { get; init; }
     int? PixelWidth { get; init; }
+    long Size { get; init; }
     string? ContentType { get; init; }
     string? Description { get; init; }
 
@@ -418,6 +415,13 @@ enum Skan.QuoteMatchKind
     Normalized = 1
     Uncertain = 3
 
+sealed class Skan.QuoteMatches : IEnumerable, IEnumerable<QuoteMatch>, IReadOnlyCollection<QuoteMatch>, IReadOnlyList<QuoteMatch>
+    IEnumerator<QuoteMatch> GetEnumerator()
+    QuoteMatch this[int index] { get; }
+    bool IsComplete { get; }
+    int Count { get; }
+    override string ToString()
+
 readonly struct Skan.QuoteRange : IEquatable<QuoteRange>
     QuoteRange(int Block, int Start, int Length)
     int Block { get; init; }
@@ -437,12 +441,12 @@ sealed record Skan.ReadLimits : IEquatable<ReadLimits>
     static ReadLimits Default { get; }
 
 sealed record Skan.ReadOptions : IEquatable<ReadOptions>
-    HiddenTextMode HiddenText { get; init; }
     ReadOptions()
     bool PictureData { get; init; }
     bool Words { get; init; }
     int FirstPage { get; init; }
     int? LastPage { get; init; }
+    override string ToString()
     static ReadOptions Default { get; }
     string? Charset { get; init; }
     string? FileName { get; init; }
@@ -565,10 +569,15 @@ abstract record Skan.TextBlock : Block, IEquatable<TextBlock>
     IReadOnlyList<TextPart> Parts { get; init; }
     IReadOnlyList<TextSpan> Spans { get; init; }
     protected TextBlock(TextBlock original)
-    protected TextBlock(string Text)
     protected override Type EqualityContract { get; }
     string Text { get; init; }
-    void Deconstruct(out string Text)
+
+sealed record Skan.TextOptions : IEquatable<TextOptions>
+    TextOptions()
+    bool PageHeadersAndFooters { get; init; }
+    bool QuotedMails { get; init; }
+    bool Signatures { get; init; }
+    static TextOptions Default { get; }
 
 readonly struct Skan.TextPart : IEquatable<TextPart>
     PageArea Area { get; init; }

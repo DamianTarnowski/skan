@@ -13,8 +13,11 @@ internal static class ProvisionJson
     {
         ProvisionKind.Annex => "annex", ProvisionKind.Part => "part", ProvisionKind.Book => "book", ProvisionKind.Title => "title", ProvisionKind.Division => "division", ProvisionKind.Chapter => "chapter",
         ProvisionKind.Subchapter => "subchapter", ProvisionKind.Article => "article", ProvisionKind.Section => "section", ProvisionKind.Clause => "clause", ProvisionKind.Paragraph => "paragraph",
-        ProvisionKind.Point => "point", ProvisionKind.Letter => "letter", ProvisionKind.Item => "item", _ => "indent",
+        ProvisionKind.Point => "point", ProvisionKind.Letter => "letter", ProvisionKind.Item => "item", ProvisionKind.Indent => "indent",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
+
+    private const int Version = 1;
 
     public static string Write(ProvisionTree tree, bool indented)
     {
@@ -22,6 +25,7 @@ internal static class ProvisionJson
         using (var to = new Utf8JsonWriter(buffer, new() { Indented = indented, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
             to.WriteStartObject();
+            to.WriteNumber("skanProvisions", Version);
             to.WriteStartArray("provisions");
             foreach (var unit in tree.Roots) Write(to, unit);
             to.WriteEndArray();

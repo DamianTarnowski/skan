@@ -10,6 +10,8 @@ namespace Skan.Reading;
 /// </summary>
 internal static class Charsets
 {
+    private static readonly Encoding BigEndianUtf32 = new UTF32Encoding(bigEndian: true, byteOrderMark: true);
+
     /// <summary>The encoding of a label, read the way browsers do ("iso-8859-1" means windows-1252); null when it is unknown.</summary>
     public static Encoding? Get(string? label)
     {
@@ -58,15 +60,24 @@ internal static class Charsets
     /// </summary>
     public static (Encoding Encoding, int Mark) Recognise(ReadOnlySpan<byte> bytes, string? declared)
     {
-        if (bytes.StartsWith(Encoding.UTF8.Preamble)) return (Encoding.UTF8, 3);
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return (Encoding.Unicode, 2);
-        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) return (Encoding.BigEndianUnicode, 2);
+        if (Marked(bytes) is { Mark: > 0 } marked) return marked;
         var encoding = Get(declared);
         // ASCII and UTF-8 are often declared out of habit; when the bytes say otherwise, the bytes are right.
         var habit = encoding is null || encoding.CodePage == 65001 || declared!.Contains("ascii", StringComparison.OrdinalIgnoreCase);
         if (!habit) return (encoding!, 0);
         if (Utf8.IsValid(bytes)) return (bytes.IndexOf("\x1B$"u8) >= 0 && Page(50220) is { } japanese ? japanese : Encoding.UTF8, 0);
         return (Guess(bytes[..Math.Min(bytes.Length, 1 << 20)]), 0);
+    }
+
+    /// <summary>The encoding that a byte order mark names, and how long the mark is: 0 when there is none.</summary>
+    public static (Encoding Encoding, int Mark) Marked(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(Encoding.UTF8.Preamble)) return (Encoding.UTF8, 3);
+        // The mark of UTF-32 begins with that of UTF-16, so it is looked for first. No text begins with a zero.
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE, 0, 0])) return (Encoding.UTF32, 4);
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0, 0, 0xFE, 0xFF])) return (BigEndianUtf32, 4);
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return (Encoding.Unicode, 2);
+        return bytes.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ? (Encoding.BigEndianUnicode, 2) : (Encoding.UTF8, 0);
     }
 
     /// <summary>The text of the bytes.</summary>

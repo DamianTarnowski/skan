@@ -24,11 +24,11 @@ public sealed partial record Document
     public string ToMarkdown(MarkdownOptions? options = null) => MarkdownWriter.Write(Blocks, options ?? MarkdownOptions.Default, options is { Changes: true } && Changes.Count + Comments.Count > 0 ? new(this, options) : null);
 
     /// <summary>The document as plain text: a line for each block and each row of a table, with tabs between its columns.</summary>
-    /// <param name="pageHeadersAndFooters">Whether to write what is printed at the top and bottom of every page.</param>
-    /// <param name="quotedMails">Whether to write older mails that a mail quotes.</param>
-    /// <param name="signatures">Whether to write the signatures of mails.</param>
-    public string ToText(bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true) =>
-        MarkdownWriter.Plain(Blocks, new() { PageHeadersAndFooters = pageHeadersAndFooters, QuotedMails = quotedMails, Signatures = signatures });
+    public string ToText(TextOptions? options = null)
+    {
+        options ??= TextOptions.Default;
+        return MarkdownWriter.Plain(Blocks, new() { PageHeadersAndFooters = options.PageHeadersAndFooters, QuotedMails = options.QuotedMails, Signatures = options.Signatures });
+    }
 
     /// <summary>The text a comment is about, with a line break between paragraphs and rows, and a tab between cells; empty when it is about a place and not about a text.</summary>
     /// <param name="comment">One of <see cref="Comments"/>.</param>
@@ -48,7 +48,7 @@ public sealed partial record Document
         {
             if (Blocks[i] is TextBlock block) Add(block.Text, i == from.Block ? from.Offset : 0, i == to.Block ? to.Offset : int.MaxValue, '\n');
             if (Blocks[i] is not Table { Cells: var cells }) continue;
-            (int, int) first = i == from.Block ? (from.Row ?? 0, from.Column ?? -1) : (0, -1), last = i == to.Block ? (to.Row ?? 0, to.Column ?? -1) : (int.MaxValue, 0);
+            (int, int) first = i == from.Block ? At(from) : (0, -1), last = i == to.Block ? At(to) : (int.MaxValue, 0);
             int low = 0, high = cells.Count;
             while (low < high)
             {
@@ -59,6 +59,9 @@ public sealed partial record Document
                 Add(cell.Text, place == first ? from.Offset : 0, place == last ? to.Offset : int.MaxValue, cell.Row == row ? '\t' : '\n');
         }
         return text.Length <= most ? text.ToString() : text.ToString(0, most) + "…";
+
+        // Without a cell, a place is before the table or, with an offset, after it.
+        static (int, int) At(TextPosition place) => place.Row is { } row ? (row, place.Column ?? -1) : (place.Offset > 0 ? int.MaxValue : 0, -1);
 
         void Add(string all, int start, int end, char between)
         {
@@ -92,14 +95,14 @@ public sealed partial record Document
 
     /// <summary>
     /// Finds where a quotation stands in the document, so that a program can check whether what a model quotes is really there, and show it on the page. An empty list means
-    /// that it is not there: a text that is only similar is never given. Differences that come from typesetting and not from the author are forgiven, and
+    /// that it does not stand in the text that was read: a text that is only similar is never given. It may still be on a page that is only a picture: <see cref="DocumentPage.NeedsOcr"/>. Differences that come from typesetting and not from the author are forgiven, and
     /// <see cref="QuoteMatch.Kind"/> says so. The best matches come first, equal ones in the order of the document.
     /// <para>It searches <see cref="Blocks"/>, so text people would not see (<see cref="Hidden"/>) does not confirm anything. A quotation with a part left out ("first … last")
     /// is two quotations. The first call prepares an index, kept in memory together with the document; the next ones are fast.</para>
     /// </summary>
     /// <param name="quote">The quotation, as plain text or as a part of what <see cref="ToMarkdown"/> gave.</param>
     /// <param name="options">How to search.</param>
-    public IReadOnlyList<QuoteMatch> Locate(string quote, LocateOptions? options = null)
+    public QuoteMatches Locate(string quote, LocateOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(quote);
         options ??= LocateOptions.Default;
@@ -117,8 +120,8 @@ public sealed partial record Document
     /// tells in which. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign, its percent mark and a word such as "million", but without a currency.</para>
     /// </summary>
     /// <param name="value">The number.</param>
-    /// <param name="maxMatches">Most places to give of each <see cref="QuoteMatchKind"/>.</param>
-    public IReadOnlyList<QuoteMatch> LocateNumber(decimal value, int maxMatches = 100)
+    /// <param name="maxMatches">Most places to give, the sure ones first.</param>
+    public QuoteMatches LocateNumber(decimal value, int maxMatches = 100)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
         return ValueIndex.Of(this).Locate(value, maxMatches);
@@ -129,8 +132,8 @@ public sealed partial record Document
     /// <see cref="QuoteMatchKind.Uncertain"/> marks years of two digits, and dates such as 03/04/2026 when no other date in the document tells whether the day or the month comes first.
     /// </summary>
     /// <param name="value">The date.</param>
-    /// <param name="maxMatches">Most places to give of each <see cref="QuoteMatchKind"/>.</param>
-    public IReadOnlyList<QuoteMatch> LocateDate(DateOnly value, int maxMatches = 100)
+    /// <param name="maxMatches">Most places to give, the sure ones first.</param>
+    public QuoteMatches LocateDate(DateOnly value, int maxMatches = 100)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
         return ValueIndex.Of(this).Locate(value, maxMatches);
@@ -146,19 +149,15 @@ public sealed partial record Document
     /// The document as JSON, to be kept or sent to another program: text, structure and places, without the bytes of pictures and attachments. The shape is described in docs/json.md
     /// and changes only together with its version.
     /// </summary>
-    /// <param name="indented">Whether to write it in lines with indents, for people.</param>
-    public string ToJson(bool indented = false) => ToJson(JsonOptions.Default with { Indented = indented });
+    /// <param name="options">What to write, and whether in lines with indents.</param>
+    public string ToJson(JsonOptions? options = null) => JsonOut.Write(this, options ?? JsonOptions.Default);
 
-    /// <summary>The document as JSON, with a choice of what to write.</summary>
-    public string ToJson(JsonOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-        return JsonOut.Write(this, options);
-    }
-
-    /// <summary>Reads what <see cref="ToJson(bool)"/> wrote. The JSON may come from a stranger: its size, its places and its order are checked.</summary>
+    /// <summary>Reads what <see cref="ToJson"/> wrote. The JSON may come from a stranger: its size, its places and its order are checked.</summary>
     /// <param name="json">The JSON.</param>
-    /// <param name="limits">How long the JSON may be, how many pages and how much text it may hold.</param>
+    /// <param name="limits">
+    /// How long the JSON may be in UTF-8 (<see cref="ReadLimits.MaxBytes"/>), how many pages a document in it may have, and how many characters of text it may hold, the words of the pages apart. The other
+    /// limits are about files.
+    /// </param>
     /// <exception cref="JsonException">It is not JSON, not a document, or goes over a limit. The message says what is wrong and where, and holds nothing from the document.</exception>
     public static Document FromJson(string json, ReadLimits? limits = null)
     {

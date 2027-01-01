@@ -1,3 +1,5 @@
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>What the file says about itself. It may be wrong or missing.</summary>
@@ -82,13 +84,13 @@ public sealed record DocumentPage(int Number)
     /// <see cref="PageContent.Text"/>, and <see cref="NeedsOcr"/> is true. Empty on all other pages, also on those that are a <see cref="PageContent.Scan"/> as a whole; once such a page was given text
     /// by <see cref="Document.WithRecognized"/>, it is all of the page.
     /// </summary>
-    public IReadOnlyList<Bounds> ScannedParts { get; init; } = [];
+    public IReadOnlyList<Bounds> ScannedParts { get; init => field = Listed<Bounds>.Of(value); } = Listed<Bounds>.Of([]);
 
     /// <summary>Whether text that was read from the picture of the page was put in by <see cref="Document.WithRecognized"/>. Its blocks say so one by one: <see cref="Block.IsRecognized"/>.</summary>
     public bool IsRecognized { get; init; }
 
     /// <summary>The words with their places, in reading order. Only in a PDF, and only with <see cref="ReadOptions.Words"/>.</summary>
-    public IReadOnlyList<Word> Words { get; init; } = [];
+    public IReadOnlyList<Word> Words { get; init => field = Listed<Word>.Of(value); } = Listed<Word>.Of([]);
 }
 
 /// <summary>A word on a page.</summary>
@@ -96,6 +98,9 @@ public sealed record DocumentPage(int Number)
 /// <param name="Bounds">Where it is.</param>
 public readonly record struct Word(string Text, Bounds Bounds)
 {
+    /// <summary>The word, with the punctuation that touches it.</summary>
+    public string Text { get => field ?? ""; init; } = Text;
+
     private readonly ushort _confidence; // in ten-thousandths and one more, so that a page of words stays small and 0 stands for none
 
     /// <summary>
@@ -168,7 +173,7 @@ public enum WarningKind
 
 /// <summary>Something to know about the document that was read.</summary>
 /// <param name="Kind">What it is about, for the program.</param>
-/// <param name="Message">The same for the log and for a person. Holds nothing from the file.</param>
+/// <param name="Message">The same for the log and for a person. Holds nothing from the file. Of a document made by <see cref="Document.FromJson"/> it is what the JSON says.</param>
 public sealed record Warning(WarningKind Kind, string Message)
 {
     /// <summary>The page, when it is about one.</summary>
@@ -180,8 +185,17 @@ public sealed record Warning(WarningKind Kind, string Message)
 /// <param name="Data">Its bytes; empty when it is a mail inside an Outlook mail, which is not kept as a file. <see cref="Read"/> works for both.</param>
 public sealed record Attachment(string Name, ReadOnlyMemory<byte> Data)
 {
+    private readonly Bytes _data = new(Data);
+    private readonly long? _size;
+
     // Names under which Factur-X, ZUGFeRD, XRechnung and Order-X keep the data of an invoice in its PDF.
     private static readonly string[] Invoices = ["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml", "order-x.xml"];
+
+    /// <summary>Its bytes; empty when it is a mail inside an Outlook mail, which is not kept as a file, and when they were left out of the JSON that the document was made from.</summary>
+    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value); }
+
+    /// <summary>How many bytes it has, also when <see cref="Data"/> was left out of the JSON that the document was made from.</summary>
+    public long Size { get => _size ?? Data.Length; init => _size = value; }
 
     /// <summary>Type the file claims to have.</summary>
     public string? ContentType { get; init; }
@@ -202,11 +216,18 @@ public sealed record Attachment(string Name, ReadOnlyMemory<byte> Data)
 
     /// <summary>
     /// Reads the attachment as a document. Attachments may have attachments, so a program that follows them should stop at some depth: each call has the whole of <paramref name="limits"/> for itself.
+    /// A mail inside an Outlook mail was read together with it, so of the options and the limits only <see cref="ReadLimits.Formats"/> matters there.
     /// </summary>
     /// <inheritdoc cref="Document.Read" path="/exception"/>
-    public ReadResult Read(ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default) =>
-        Inner is not null ? new ReadResult.Done(Inner) : Document.Read(Data, (options ?? ReadOptions.Default) with { FileName = Name }, limits, cancellationToken);
+    public ReadResult Read(ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    {
+        if (Inner is null) return Document.Read(Data, (options ?? ReadOptions.Default) with { FileName = Name }, limits, cancellationToken);
+        options?.Validate();
+        limits?.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
+        return limits is null || limits.Formats.Contains(Inner.Format) ? new ReadResult.Done(Inner) : new ReadResult.Rejected(ReadRejection.FormatNotAllowed, $"{Inner.Format} files are not accepted here.");
+    }
 
     /// <summary>Type and size, for the log. Holds nothing from the file.</summary>
-    public override string ToString() => $"attachment, {Data.Length} bytes";
+    public override string ToString() => $"attachment, {Size} bytes";
 }

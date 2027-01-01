@@ -23,7 +23,7 @@ internal static class ExactNumber
     /// <summary>What the file says, when it says more than the double keeps; null nearly always. Boxed, so that a cell pays for it with one reference.</summary>
     public static object? Beyond(ReadOnlySpan<char> written, double value)
     {
-        if (written.Length <= DigitsOfDouble || written.Length > 60) return null;
+        if (written.Length < DigitsOfDouble - 1 || written.Length > 60) return null;
         int digits = 0, places = 0;
         bool leading = true, point = false;
         foreach (var c in written)
@@ -35,7 +35,8 @@ internal static class ExactNumber
             leading &= c == '0';
             if (!leading) digits++;
         }
-        if (digits is <= DigitsOfDouble or > MostDigits || places > MostDigits || !decimal.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact) || Of(value) == exact) return null;
+        // A whole number of sixteen digits may already lie between two doubles. Of a fraction with so few, the last digits are noise of the program that wrote it.
+        if (digits < DigitsOfDouble - 1 || digits <= DigitsOfDouble && places > 0 || digits > MostDigits || places > MostDigits || !decimal.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact) || Of(value) == exact) return null;
         // 0.1 printed with twenty places is 0.10000000000000000555. Those digits come from the program and not from anybody's number.
         return value.ToString("F" + places, CultureInfo.InvariantCulture).AsSpan().TrimStart('-').SequenceEqual(written.Trim().TrimStart('-')) ? null : exact;
     }

@@ -469,7 +469,9 @@ internal sealed class PdfFile
         var sheet = Box(media) ?? [0, 0, 612, 792];
         var box = Box(crop) is { } cut && Math.Min(cut[2], sheet[2]) - Math.Max(cut[0], sheet[0]) > 1 && Math.Min(cut[3], sheet[3]) - Math.Max(cut[1], sheet[1]) > 1
             ? [Math.Max(cut[0], sheet[0]), Math.Max(cut[1], sheet[1]), Math.Min(cut[2], sheet[2]), Math.Min(cut[3], sheet[3])] : sheet;
-        return new(dict, DictOf(resources) ?? new Dict(), box, (IntOf(rotate) / 90 % 4 + 4) % 4, number);
+        // How many points a unit of the page has; for sheets over five metres, such as plans of roads.
+        var unit = Get(dict["UserUnit"]) is { } size && NumberOf(size) is > 0.001 and < 100_000 and var points ? points : 1;
+        return new(dict, DictOf(resources) ?? new Dict(), box, (IntOf(rotate) / 90 % 4 + 4) % 4, number) { Unit = unit };
 
         double[]? Box(object? o)
         {
@@ -508,4 +510,8 @@ internal sealed class PdfFile
 }
 
 /// <summary>A page with everything it inherits. <paramref name="Box"/> is its visible part, <paramref name="Turns"/> how many quarters it is turned clockwise, <paramref name="Object"/> the number of its object.</summary>
-internal sealed record PdfPage(Dict Dict, Dict Resources, double[] Box, int Turns, int Object);
+internal sealed record PdfPage(Dict Dict, Dict Resources, double[] Box, int Turns, int Object)
+{
+    /// <summary>How many points a unit of <see cref="Box"/> and of what the page draws has: nearly always one.</summary>
+    public double Unit { get; init; } = 1;
+}

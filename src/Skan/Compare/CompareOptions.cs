@@ -46,7 +46,7 @@ public sealed record ComparisonMarkdownOptions
 
     /// <summary>
     /// How long the whole may be, in characters. When there is more, the differences in which numbers differ are written first of all, then the others in the order of the document, and
-    /// the last line says how many are missing.
+    /// the last line says how many are missing. At least 1,000.
     /// </summary>
     public int MaxCharacters { get; init; } = 40_000;
 
@@ -55,7 +55,7 @@ public sealed record ComparisonMarkdownOptions
 
     internal void Validate()
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(MaxCharacters, 500);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxCharacters, 1_000);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCharactersOfText, 50);
     }
 }

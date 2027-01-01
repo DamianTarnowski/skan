@@ -86,7 +86,7 @@ internal sealed class ValueIndex
     private static PrintedDate Settled(PrintedDate date, bool isMonthFirst) =>
         isMonthFirst ? date with { CanSwap = false, Month = date.Day, Day = date.Month, Order = -1 } : date with { CanSwap = false, Order = 1 };
 
-    public IReadOnlyList<QuoteMatch> Locate(decimal value, int most)
+    public QuoteMatches Locate(decimal value, int most)
     {
         var found = new Found(this, most);
         foreach (var (place, number) in _numbers)
@@ -98,7 +98,7 @@ internal sealed class ValueIndex
         return found.Matches;
     }
 
-    public IReadOnlyList<QuoteMatch> Locate(DateOnly value, int most)
+    public QuoteMatches Locate(DateOnly value, int most)
     {
         var found = new Found(this, most);
         foreach (var (place, date) in _dates)
@@ -116,12 +116,18 @@ internal sealed class ValueIndex
         private readonly List<QuoteMatch> _sure = [], _behind = [], _unsure = [];
         private readonly AreaFinder _finder = new(index._document, wholeNumbers: true);
 
-        public IReadOnlyList<QuoteMatch> Matches => [.. _sure.Concat(_behind).Concat(_unsure).Take(most)];
+        private bool _isComplete = true;
+
+        public QuoteMatches Matches => new([.. _sure.Concat(_behind).Concat(_unsure).Take(most)], _isComplete && _sure.Count + _behind.Count + _unsure.Count <= most);
 
         public void Add(QuoteMatchKind kind, Place place, int start, int end)
         {
             var list = kind switch { QuoteMatchKind.Exact => _sure, QuoteMatchKind.Normalized => _behind, _ => _unsure };
-            if (list.Count >= most || _sure.Count >= most) return;
+            if (list.Count >= most || _sure.Count >= most)
+            {
+                _isComplete = false;
+                return;
+            }
             var block = index._document.Blocks[place.Block];
             var cell = place.Cell >= 0 ? ((Table)block).Cells[place.Cell] : null;
             var text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);
@@ -132,6 +138,7 @@ internal sealed class ValueIndex
             {
                 Ranges = [place.Cell == Name ? new(place.Block, 0, 0) : new(place.Block, start, end - start) { Cell = cell is null ? null : place.Cell }],
                 Areas = areas,
+                IsRecognized = block.IsRecognized,
                 Page = areas.Count > 0 ? areas[0].Page : here,
                 LastPage = areas.Count > 0 ? areas[^1].Page : here,
             });

@@ -1,3 +1,5 @@
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>How an electronic signature is written in a file.</summary>
@@ -61,5 +63,5 @@ public sealed record SignatureClaim(SignatureKind Kind)
     public int? Page { get; init; }
 
     /// <summary>In a container of several files, the names of those it says it was made over, as in <see cref="Document.Attachments"/>.</summary>
-    public IReadOnlyList<string> Files { get; init; } = [];
+    public IReadOnlyList<string> Files { get; init => field = Listed<string>.Of(value); } = Listed<string>.Of([]);
 }

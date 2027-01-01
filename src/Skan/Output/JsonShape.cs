@@ -6,10 +6,10 @@ internal static class JsonShape
     /// <summary>Raised only when a program that knows the older shape would misunderstand the new one. New properties do not raise it.</summary>
     public const int Version = 1;
 
-    /// <summary>How deep mails inside mails are written and read.</summary>
-    public const int MostInside = 8;
+    /// <summary>How deep mails inside mails are written and read: as deep as the reader of Outlook mails goes.</summary>
+    public const int MostInside = 16;
 
-    /// <summary>Enough for a document eight levels inside; anything deeper is refused by the reader before it takes any stack.</summary>
+    /// <summary>Enough for a document so many levels inside; anything deeper is refused by the reader before it takes any stack.</summary>
     public const int MostDepth = 64;
 
     public static readonly (DocumentFormat Value, string Name)[] Formats =

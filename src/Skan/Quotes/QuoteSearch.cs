@@ -47,7 +47,8 @@ internal static class QuoteSearch
     }
 
     /// <summary>Gives the places one after another to <paramref name="wanted"/>, until it wants no more.</summary>
-    public static void Hits(FoldedText text, string key, FoldedText quote, LocateOptions options, Func<Hit, bool> wanted)
+    /// <returns>Whether the whole text was searched.</returns>
+    public static bool Hits(FoldedText text, string key, FoldedText quote, LocateOptions options, Func<Hit, bool> wanted)
     {
         var word = quote.Key.AsSpan();
         // A dash at an edge of the quotation has a letter on one side only, while in the document it may stand between two.
@@ -56,7 +57,7 @@ internal static class QuoteSearch
         var cut = dashLast && word.Length > 2 && char.IsLetter(word[^2]) && FoldedText.InWord(word[^2]); // a number is never cut
         var skip = dashFirst ? 1 : 0;
         word = word[skip..(word.Length - (dashLast ? 1 : 0))];
-        if (word.IsEmpty) return;
+        if (word.IsEmpty) return true;
         var length = word.Length;
         var steps = MostSteps;
         var (before, origin) = (text.Before, quote.Before);
@@ -71,6 +72,7 @@ internal static class QuoteSearch
             if (!wanted(hit)) steps = 0;
             return true;
         });
+        return steps > 0;
     }
 
     /// <summary>A dash agrees with a dash; a hyphen before the end of a line agrees with anything, since nobody can tell what the word was.</summary>
@@ -139,11 +141,21 @@ internal static class QuoteSearch
             if (!rest.IsEmpty && !rest.ContainsAnyExcept("|-: ")) continue; // the line under the header of a table
             if (!inside) to.Append(rest);
             var lastClose = rest.LastIndexOf(')'); // looked for once, or a line of a million "](" would be gone through as often
+            var lastLink = rest.LastIndexOf("](");
             for (var i = 0; inside && i < rest.Length; i++)
             {
                 var c = rest[i];
                 var next = i + 1 < rest.Length ? rest[i + 1] : '\0';
-                if (c is '*' or '`' || c == '~' && next == '~') { if (c == '~') i++; }
+                if (c == '*')
+                {
+                    // Marks of Markdown touch what they stand at: "2 * 3" is a sum, and so is "2*3". A quotation may be cut in the middle of bold text, so they need not come in pairs.
+                    var after = i + 1;
+                    while (after < rest.Length && rest[after] == '*') after++;
+                    var (left, right) = (i > 0 ? rest[i - 1] : ' ', after < rest.Length ? rest[after] : ' ');
+                    if (left == ' ' && right == ' ' || char.IsAsciiDigit(left) && char.IsAsciiDigit(right)) to.Append(rest[i..after]);
+                    i = after - 1;
+                }
+                else if (c == '`' || c == '~' && next == '~') { if (c == '~') i++; }
                 else if (c == '|') to.Append(' ');
                 else if (c == '\\' && char.IsAsciiLetterOrDigit(next) is false && next is > ' ' and < '\x7F') { to.Append(next); i++; }
                 else if (c == '&' && rest[i..].StartsWith("&lt;")) { to.Append('<'); i += 3; }
@@ -153,7 +165,7 @@ internal static class QuoteSearch
                     i += tag - 1;
                 }
                 else if (c == ']' && next == '(' && lastClose > i) i += rest[i..].IndexOf(')');
-                else if (c is not '[') to.Append(c);
+                else if (c != '[' || lastLink <= i) to.Append(c);
             }
             to.Append('\n');
         }

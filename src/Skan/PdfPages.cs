@@ -23,7 +23,7 @@ public static class PdfPages
         ArgumentNullException.ThrowIfNull(pages);
         limits ??= ReadLimits.Default;
         limits.Validate();
-        int[] numbers = [.. pages.Take(limits.MaxPages + 1)];
+        int[] numbers = [.. pages.Take(Math.Min(limits.MaxPages, Array.MaxLength - 1) + 1)];
         if (numbers.Length == 0) throw new ArgumentException("No pages were chosen.", nameof(pages));
         if (numbers.Min() < 1) throw new ArgumentOutOfRangeException(nameof(pages), "Pages are counted from 1.");
         return Readers.Take(pdf, numbers, new() { Password = password }, limits, cancellationToken);

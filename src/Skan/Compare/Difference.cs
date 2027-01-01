@@ -1,3 +1,5 @@
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>What happened to a text between two versions of a document.</summary>
@@ -44,13 +46,13 @@ public sealed record Difference(DifferenceKind Kind, DifferenceSide Before, Diff
 public sealed record DifferenceSide(string Text)
 {
     /// <summary>Which characters of which blocks it covers. One of no length when <see cref="Text"/> is empty, and none when the document has no text at all.</summary>
-    public IReadOnlyList<QuoteRange> Ranges { get; init; } = [];
+    public IReadOnlyList<QuoteRange> Ranges { get; init => field = Listed<QuoteRange>.Of(value); } = Listed<QuoteRange>.Of([]);
 
     /// <summary>
     /// Where it is on the pages: one area for each line. Empty when there is no text, and in formats without places on a page. Where the words of the page are not known
     /// (<see cref="ReadOptions.Words"/>) it is the area of the whole block or cell.
     /// </summary>
-    public IReadOnlyList<PageArea> Areas { get; init; } = [];
+    public IReadOnlyList<PageArea> Areas { get; init => field = Listed<PageArea>.Of(value); } = Listed<PageArea>.Of([]);
 
     /// <summary>The page (slide, sheet) it starts on; null in formats without pages.</summary>
     public int? Page { get; init; }

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Skan.Reading;
 
 namespace Skan.Output;
 
@@ -11,7 +12,7 @@ internal ref struct JsonIn
 {
     private Utf8JsonReader _from;
     private readonly ReadLimits _limits;
-    private long _characters;
+    private long _characters, _places;
 
     private JsonIn(ReadOnlySpan<byte> json, ReadLimits limits)
     {
@@ -58,8 +59,9 @@ internal ref struct JsonIn
         DocumentFormat? format = null;
         DocumentInfo info = new();
         MailInfo? mail = null;
-        List<Block> blocks = [];
+        List<Block>? blocks = null;
         List<DocumentPage> pages = [];
+        var numbers = new HashSet<int>();
         List<Attachment> attachments = [];
         List<SignatureClaim> signatures = [];
         List<Change> changes = [];
@@ -80,13 +82,14 @@ internal ref struct JsonIn
                 case "encrypted": isEncrypted = Yes(); break;
                 case "info": info = Info(); break;
                 case "mail": mail = Mail(); break;
-                case "blocks": Start(JsonTokenType.StartArray); while (Item()) blocks.Add(Block()); break;
+                case "blocks": Start(JsonTokenType.StartArray); blocks = []; while (Item()) blocks.Add(Block()); break;
                 case "pages":
                     Start(JsonTokenType.StartArray);
                     while (Item())
                     {
                         if (pages.Count == _limits.MaxPages) throw Wrong($"There are over {_limits.MaxPages} pages.");
                         pages.Add(Page());
+                        if (!numbers.Add(pages[^1].Number)) throw Wrong("A page comes twice.");
                     }
                     break;
                 case "attachments": Start(JsonTokenType.StartArray); while (Item()) attachments.Add(Attachment(inside)); break;
@@ -99,6 +102,7 @@ internal ref struct JsonIn
             }
         }
         if (inside == 0 && version is null) throw Wrong("This is not a document written by Skan: \"skan\" is missing.");
+        if (blocks is null) throw Missing("blocks");
         foreach (var change in changes) Check(change.At, blocks, change.Kind is ChangeKind.Inserted or ChangeKind.MovedTo ? change.Text : "");
         foreach (var comment in comments)
         {
@@ -164,6 +168,7 @@ internal ref struct JsonIn
         List<TextPart> parts = [];
         List<TableCell> cells = [];
         byte[] data = [];
+        var size = 0L;
         Start(JsonTokenType.StartObject);
         while (Property() is { } name)
             switch (name)
@@ -183,6 +188,7 @@ internal ref struct JsonIn
                 case "pixelWidth": width = Whole(); break;
                 case "pixelHeight": height = Whole(); break;
                 case "data": data = Bytes(); break;
+                case "size": size = Long(); break;
                 case "role": role = Name(JsonShape.Roles); break;
                 case "recognized": isRecognized = Yes(); break;
                 case "confidence": confidence = Confidence(); break;
@@ -203,6 +209,7 @@ internal ref struct JsonIn
             null => throw Missing("type"),
             _ => throw Wrong("The type of a block is not known here."),
         };
+        if (block is Picture picture && data.Length < size) block = picture with { Size = size };
         if (block is TextBlock whole && parts.Count > 0) block = whole with { Parts = Checked(parts, whole.Text) };
         return block with { Role = role, Page = page, Bounds = bounds, IsRecognized = isRecognized, Confidence = confidence };
     }
@@ -239,7 +246,7 @@ internal ref struct JsonIn
         foreach (var cell in table.Cells)
         {
             if (cell.Row < row || cell.Row == row && cell.Column <= column) throw Wrong("The cells of a table must come row by row, one for each place.");
-            if (cell.Row != row) Count(table.ColumnCount); // every row is written with all its columns
+            if (cell.Row != row && (_places += table.ColumnCount) > 6L * _limits.MaxCharacters) throw Wrong("The tables have too many places without a cell."); // every row is written with all its columns
             (row, column) = (cell.Row, cell.Column);
             if (cell.RowSpan < 1 || cell.ColumnSpan < 1 || cell.RowSpan > table.RowCount - row || cell.ColumnSpan > table.ColumnCount - column) throw Wrong("A cell lies outside its table.");
         }
@@ -265,8 +272,7 @@ internal ref struct JsonIn
                     case "link": link = Text(); break;
                     default: _from.Skip(); break;
                 }
-            if (link is not null && !link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
-                throw Wrong("A link is neither a web nor a mail address.");
+            if (link is not null && Links.Safe(link) != link) throw Wrong("A link is neither a web nor a mail address.");
             spans.Add(new(start ?? throw Missing("start"), length ?? throw Missing("length"), style) { Link = link });
         }
         return spans;
@@ -369,6 +375,7 @@ internal ref struct JsonIn
     private Attachment Attachment(int inside)
     {
         string? fileName = null;
+        var size = 0L;
         var attachment = new Attachment("", default);
         Start(JsonTokenType.StartObject);
         while (Property() is { } name)
@@ -380,6 +387,7 @@ internal ref struct JsonIn
                 case "relationship": attachment = attachment with { Relationship = Text() }; break;
                 case "inline": attachment = attachment with { IsInline = Yes() }; break;
                 case "data": attachment = attachment with { Data = Bytes() }; break;
+                case "size": size = Long(); break;
                 case "document":
                     if (inside >= JsonShape.MostInside) throw Wrong("Mails lie too deep in one another.");
                     attachment = attachment with { Inner = Document(inside + 1) };
@@ -388,7 +396,7 @@ internal ref struct JsonIn
             }
         // The promise that it holds no folders is kept here too.
         if (string.IsNullOrEmpty(fileName) || fileName.AsSpan().ContainsAny('/', '\\')) throw Wrong("The name of an attachment is missing or holds a folder.");
-        return attachment with { Name = fileName };
+        return attachment.Data.Length < size ? attachment with { Name = fileName, Size = size } : attachment with { Name = fileName };
     }
 
     private SignatureClaim Signature()
@@ -571,7 +579,7 @@ internal ref struct JsonIn
         {
             Next();
             if (_from.TokenType == JsonTokenType.EndObject) return null;
-            var name = _from.ValueSpan.Length > 32 ? "" : _from.GetString()!;
+            var name = _from.ValueSpan.Length > 200 ? "" : _from.GetString()!;
             Next();
             if (_from.TokenType != JsonTokenType.Null) return name;
         }
@@ -586,18 +594,15 @@ internal ref struct JsonIn
     private string Text()
     {
         if (_from.TokenType != JsonTokenType.String) throw Unexpected();
-        Count(_from.ValueSpan.Length);
-        return _from.GetString()!;
-    }
-
-    /// <summary>Counts what the document holds, in bytes as they stand in the JSON, so a character counts for one or more.</summary>
-    private void Count(long characters)
-    {
-        // Three bytes hold a character of any language but the rarest, so a document that was within the limit when it was read is within it here.
-        if ((_characters += characters) > 6L * _limits.MaxCharacters) throw Wrong($"The text is over {_limits.MaxCharacters} characters.");
+        var text = _from.GetString()!;
+        // The words of the pages hold the whole text once more.
+        if ((_characters += text.Length) > 2L * _limits.MaxCharacters) throw Wrong($"The text is over {_limits.MaxCharacters} characters.");
+        return text;
     }
 
     private readonly int Whole() => _from.TokenType == JsonTokenType.Number && _from.TryGetInt32(out var value) && value >= 0 ? value : throw Wrong("A whole number, not negative, was expected.");
+
+    private readonly long Long() => _from.TokenType == JsonTokenType.Number && _from.TryGetInt64(out var value) && value >= 0 ? value : throw Wrong("A whole number, not negative, was expected.");
 
     private readonly int PageNumber() => Whole() is var page and > 0 ? page : throw Wrong("Pages are counted from 1.");
 
@@ -605,7 +610,7 @@ internal ref struct JsonIn
 
     private readonly object? Beyond()
     {
-        if (_from.ValueSpan.Length is <= 17 or > 60) return null;
+        if (_from.ValueSpan.Length is < 16 or > 60) return null;
         Span<char> written = stackalloc char[60];
         return Skan.Values.ExactNumber.Beyond(written[..System.Text.Encoding.ASCII.GetChars(_from.ValueSpan, written)], _from.GetDouble());
     }

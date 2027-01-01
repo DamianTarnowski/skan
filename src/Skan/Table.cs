@@ -46,29 +46,41 @@ public sealed partial record Table
     }
 
     /// <summary>
-    /// The table as CSV (RFC 4180). A text that a spreadsheet would run as a formula (it starts with =, +, -, @) gets an apostrophe in front, unless it is a number, because the
-    /// table comes from a file of a stranger. Rows and columns in which nothing begins stay, so that numbers of columns mean the same as in the table, unless there is hardly
+    /// The table as CSV (RFC 4180). A text that a spreadsheet would run as a formula (it starts with =, +, -, @) gets an apostrophe in front, unless it is a number with its sign, because the
+    /// table comes from a file of a stranger. Every row has all the columns. Rows and columns in which nothing begins stay, so that numbers of columns mean the same as in the table, unless there is hardly
     /// anything else in it.
     /// </summary>
     public string ToCsv(char separator = ',')
     {
+        const long Most = 100_000_000;
         var to = new StringBuilder();
         var shape = new TableShape(this);
-        var isWide = (long)shape.Rows * ColumnCount + RowCount > 100_000_000 || shape.IsScattered;
+        var isWide = (long)shape.Rows * ColumnCount + RowCount > Most || shape.IsScattered;
         int row = 0, column = 0;
+        var isEmpty = true;
         foreach (var cell in Cells)
         {
             var (below, right) = isWide ? (shape.Row(cell.Row), shape.Column(cell.Column)) : (cell.Row, cell.Column);
-            for (; row < below; row++, column = 0) to.Append("\r\n");
+            for (; row < below; row++, column = 0) End();
             if (!shape.IsScattered) for (; column < right; column++) to.Append(separator);
             else if (column > 0) to.Append(separator);
             if (shape.IsScattered) column = 1;
             var text = cell.Text;
-            if (text.Length > 1 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' && cell.Number is null && !IsNumber(text)) text = "'" + text;
+            if (text.Length > 1 && MayRun(text, cell.Number is not null)) text = "'" + text;
             if (text.AsSpan().ContainsAny(separator, '"', '\n') || text.Contains('\r')) text = "\"" + text.Replace("\"", "\"\"") + "\"";
             to.Append(text);
+            isEmpty = false;
         }
+        if (row < (isWide ? shape.Rows : RowCount)) End(last: true);
         return to.ToString();
+
+        // Every row has all the columns, or a program would take a row without its last values for a damaged one. Empty rows of a sheet with a value in its last corner would fill the memory with commas.
+        void End(bool last = false)
+        {
+            if (!shape.IsScattered && (!isEmpty || (long)RowCount * ColumnCount <= Most)) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
+            if (!last) to.Append("\r\n");
+            isEmpty = true;
+        }
     }
 
     /// <summary>
@@ -92,6 +104,14 @@ public sealed partial record Table
     /// </summary>
     /// <param name="otherwise">See <see cref="Values"/>.</param>
     public string ToRecordsJson(DecimalMark otherwise = DecimalMark.Unknown) => TableRecords.Json(this, otherwise);
+
+    /// <summary>Whether a spreadsheet would work the text out instead of showing it. The text is what counts: how a cell shows its number is also in the hands of whoever made the file.</summary>
+    private static bool MayRun(string text, bool isOfNumber) => text[0] switch
+    {
+        '=' or '@' or '\t' or '\r' => true,
+        '+' or '-' => !IsNumber(text) && !(isOfNumber && !text.AsSpan(1).ContainsAny("=+*/|!(@\"'")),
+        _ => false,
+    };
 
     private static bool IsNumber(string text) => !text.AsSpan(1).ContainsAnyExcept("0123456789.,   %");
 

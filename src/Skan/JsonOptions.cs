@@ -1,6 +1,6 @@
 namespace Skan;
 
-/// <summary>What <see cref="Document.ToJson(JsonOptions)"/> writes. The shape is described in docs/json.md.</summary>
+/// <summary>What <see cref="Document.ToJson"/> writes. The shape is described in docs/json.md.</summary>
 public sealed record JsonOptions
 {
     /// <summary>The defaults: everything but the bytes of pictures and attachments.</summary>

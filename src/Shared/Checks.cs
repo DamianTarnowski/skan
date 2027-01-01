@@ -42,12 +42,17 @@ internal static class Checks
         to.WriteEndObject();
     }
 
-    /// <summary>The places of a number or a date; null when it is neither.</summary>
+    /// <summary>The places of a number or a date; null when it is neither. "12%" is surely there only where it is printed with its mark; a 12 without one is a place to look at.</summary>
     public static IReadOnlyList<QuoteMatch>? Find(Document document, string value, int most = 1_000)
     {
         value = value.Trim();
         if (DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return document.LocateDate(date, most);
-        return decimal.TryParse(value.TrimEnd('%', ' '), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number) ? document.LocateNumber(number, most) : null;
+        if (!decimal.TryParse(value.TrimEnd('%', ' '), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)) return null;
+        if (!value.EndsWith('%')) return document.LocateNumber(number, most);
+        // What is printed as a percentage is found by both of its values, 12 and 0.12, and nothing else is.
+        var (plain, parts) = (document.LocateNumber(number, int.MaxValue), document.LocateNumber(number / 100, int.MaxValue).Select(m => m.Ranges[0]).ToHashSet());
+        QuoteMatch[] marked = [.. plain.Where(m => m.Text.Contains('%') && parts.Contains(m.Ranges[0])).Take(most)];
+        return marked.Length > 0 ? marked : [.. plain.Take(most).Select(m => m with { Kind = QuoteMatchKind.Uncertain })];
     }
 
     private static void Place(Utf8JsonWriter to, Document document, QuoteMatch match, Dictionary<int, Dictionary<int, (string? Row, string Column)>> tables)
@@ -56,6 +61,7 @@ internal static class Checks
         if (match.Page is { } page) to.WriteNumber("page", page);
         to.WriteString("printed", Json.Short(match.Text, 100));
         if (match.Kind != QuoteMatchKind.Exact) to.WriteString("match", Json.Name(match.Kind));
+        if (match.IsRecognized) to.WriteBoolean("recognized", true);
         Law.At(to, document.Provisions(), match);
         if (match.Ranges is [var range, ..] && range.Block < document.Blocks.Count)
         {

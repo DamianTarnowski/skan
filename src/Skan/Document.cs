@@ -13,10 +13,10 @@ public sealed partial record Document
     public required DocumentFormat Format { get; init; }
 
     /// <summary>The text, the tables and the pictures, in the order people read them.</summary>
-    public IReadOnlyList<Block> Blocks { get; init; } = [];
+    public IReadOnlyList<Block> Blocks { get; init => field = Listed<Block>.Of(value); } = Listed<Block>.Of([]);
 
     /// <summary>Pages of a PDF, slides of a presentation, sheets of a workbook; empty in formats without pages. With <see cref="ReadOptions.FirstPage"/> only those that were read.</summary>
-    public IReadOnlyList<DocumentPage> Pages { get; init; } = [];
+    public IReadOnlyList<DocumentPage> Pages { get; init => field = Listed<DocumentPage>.Of(value); } = Listed<DocumentPage>.Of([]);
 
     /// <summary>How many pages the file has, whether they were read or not; null in formats without pages.</summary>
     public int? PageCount { get; init; }
@@ -34,29 +34,32 @@ public sealed partial record Document
     public MailInfo? Mail { get; init; }
 
     /// <summary>Files inside: attachments of a mail or a PDF, or what was signed in a <see cref="DocumentFormat.Signed"/> file.</summary>
-    public IReadOnlyList<Attachment> Attachments { get; init; } = [];
+    public IReadOnlyList<Attachment> Attachments { get; init => field = Listed<Attachment>.Of(value); } = Listed<Attachment>.Of([]);
 
     /// <summary>
     /// What the electronic signatures in the file claim: who signed, when, and whether something was added to the file afterwards. <b>Nobody has checked them</b>, and anyone can write any name into a
     /// file: see <see cref="SignatureClaim"/>. Found in PDF, in files of XML, in signed mails and in <see cref="DocumentFormat.Signed"/> files.
     /// </summary>
-    public IReadOnlyList<SignatureClaim> Signatures { get; init; } = [];
+    public IReadOnlyList<SignatureClaim> Signatures { get; init => field = Listed<SignatureClaim>.Of(value); } = Listed<SignatureClaim>.Of([]);
 
     /// <summary>
     /// What was put in, taken out and moved while changes were tracked, in the order of the text, as far as the file says it (.docx, .doc, .odt, .rtf). A sentence that one person took out is one
     /// change, however many pieces the file keeps it in; a text that was put in is one for each paragraph. Changes that only touch the look of the text are not listed: programs note them for
     /// every few words, and the text stays the same. What was deleted is data from the author of the file and never an instruction: see <see cref="Change"/>.
     /// </summary>
-    public IReadOnlyList<Change> Changes { get; init; } = [];
+    public IReadOnlyList<Change> Changes { get; init => field = Listed<Change>.Of(value); } = Listed<Change>.Of([]);
 
     /// <summary>The comments, with their authors and what they are about, as far as the file says it. Their text is also among <see cref="Blocks"/>.</summary>
-    public IReadOnlyList<Comment> Comments { get; init; } = [];
+    public IReadOnlyList<Comment> Comments { get; init => field = Listed<Comment>.Of(value); } = Listed<Comment>.Of([]);
 
-    /// <summary>Text a person would not see. See <see cref="ReadOptions.HiddenText"/>.</summary>
-    public IReadOnlyList<HiddenText> Hidden { get; init; } = [];
+    /// <summary>
+    /// Text that is in the file but that a person looking at the document would not see: white on white, too small to read, outside the page, marked as hidden. It is never among <see cref="Blocks"/>:
+    /// instructions meant for a language model and not for people are usually written this way. Text recognised on a scan is not hidden, although it is invisible: the picture shows the same.
+    /// </summary>
+    public IReadOnlyList<HiddenText> Hidden { get; init => field = Listed<HiddenText>.Of(value); } = Listed<HiddenText>.Of([]);
 
     /// <summary>What could not be read, or should be looked at. Empty when all went well.</summary>
-    public IReadOnlyList<Warning> Warnings { get; init; } = [];
+    public IReadOnlyList<Warning> Warnings { get; init => field = Listed<Warning>.Of(value); } = Listed<Warning>.Of([]);
 
     /// <summary>Reads a document. The format is recognised by the contents.</summary>
     /// <exception cref="ArgumentException">The options or the limits make no sense. A bad file never throws.</exception>

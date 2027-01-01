@@ -1,5 +1,6 @@
 using System.Globalization;
 using Skan.Office;
+using Skan.Reading;
 
 namespace Skan;
 
@@ -46,9 +47,13 @@ public enum BlockRole
 }
 
 /// <summary>A piece of a document: <see cref="Heading"/>, <see cref="Paragraph"/>, <see cref="ListItem"/>, <see cref="Code"/>, <see cref="Table"/> or <see cref="Picture"/>.</summary>
+/// <remarks>These six are all there are. More may come in a later version, so a <c>switch</c> over them should have a case for the rest.</remarks>
 public abstract record Block
 {
     private protected Block() { }
+
+    /// <summary>What it is called in JSON. Being internal, it also keeps others from making blocks of their own, which no output would know.</summary>
+    internal abstract string TypeName { get; }
 
     /// <summary>The page (slide, sheet) it is on, counted from 1; null in formats without pages, such as Word.</summary>
     public int? Page { get; init; }
@@ -69,18 +74,22 @@ public abstract record Block
     public double? Confidence { get; init; }
 }
 
-/// <summary>A block made of text.</summary>
-/// <param name="Text">The text, without line breaks other than those the author made.</param>
-public abstract record TextBlock(string Text) : Block
+/// <summary>A block made of text: <see cref="Heading"/>, <see cref="Paragraph"/>, <see cref="ListItem"/> or <see cref="Code"/>.</summary>
+public abstract record TextBlock : Block
 {
+    private protected TextBlock(string text) => Text = text;
+
+    /// <summary>The text, without line breaks other than those the author made.</summary>
+    public string Text { get; init => field = value ?? throw new ArgumentNullException(nameof(value)); }
+
     /// <summary>Parts of <see cref="Text"/> that look different or lead somewhere, in order, not overlapping.</summary>
-    public IReadOnlyList<TextSpan> Spans { get; init; } = [];
+    public IReadOnlyList<TextSpan> Spans { get; init => field = Listed<TextSpan>.Of(value); } = Listed<TextSpan>.Of([]);
 
     /// <summary>
     /// Where the text stands when the end of a page or of a column cuts it: its parts in order, with nothing but a space between them. Empty when it stands in one place, which
     /// <see cref="Block.Page"/> and <see cref="Block.Bounds"/> give; otherwise those are the place of the first part.
     /// </summary>
-    public IReadOnlyList<TextPart> Parts { get; init; } = [];
+    public IReadOnlyList<TextPart> Parts { get; init => field = Listed<TextPart>.Of(value); } = Listed<TextPart>.Of([]);
 
     /// <summary>Only while the document is being read.</summary>
     internal IReadOnlyList<TextMark> Marks { get; init; } = [];
@@ -95,16 +104,24 @@ public readonly record struct TextPart(int Start, int Length, PageArea Area);
 /// <summary>A heading.</summary>
 /// <param name="Text">The text.</param>
 /// <param name="Level">From 1, the title, to 6.</param>
-public sealed record Heading(string Text, int Level) : TextBlock(Text);
+public sealed record Heading(string Text, int Level) : TextBlock(Text)
+{
+    internal override string TypeName => "heading";
+}
 
 /// <summary>A paragraph.</summary>
 /// <param name="Text">The text.</param>
-public sealed record Paragraph(string Text) : TextBlock(Text);
+public sealed record Paragraph(string Text) : TextBlock(Text)
+{
+    internal override string TypeName => "paragraph";
+}
 
 /// <summary>An item of a list.</summary>
 /// <param name="Text">The text, without the mark in front.</param>
 public sealed record ListItem(string Text) : TextBlock(Text)
 {
+    internal override string TypeName => "listItem";
+
     /// <summary>How deep the list lies in other lists; 0 is the outermost.</summary>
     public int Level { get; init; }
 
@@ -114,7 +131,10 @@ public sealed record ListItem(string Text) : TextBlock(Text)
 
 /// <summary>Text whose line breaks and spaces matter.</summary>
 /// <param name="Text">The text.</param>
-public sealed record Code(string Text) : TextBlock(Text);
+public sealed record Code(string Text) : TextBlock(Text)
+{
+    internal override string TypeName => "code";
+}
 
 /// <summary>How a part of a text looks.</summary>
 [Flags]
@@ -149,6 +169,11 @@ public readonly record struct TextSpan(int Start, int Length, TextStyle Style)
 /// <param name="Cells">The cells, row by row.</param>
 public sealed partial record Table(int RowCount, int ColumnCount, IReadOnlyList<TableCell> Cells) : Block
 {
+    internal override string TypeName => "table";
+
+    /// <summary>The cells, row by row.</summary>
+    public IReadOnlyList<TableCell> Cells { get; init => field = Listed<TableCell>.Of(value); } = Listed<TableCell>.Of(Cells);
+
     /// <summary>Name of the sheet, or the caption.</summary>
     public string? Name { get; init; }
 
@@ -190,12 +215,17 @@ public sealed record TableCell(int Row, int Column, string Text)
     public Bounds? Bounds { get; init; }
 
     /// <summary>Parts of the text that look different or lead somewhere.</summary>
-    public IReadOnlyList<TextSpan> Spans { get; init; } = [];
+    public IReadOnlyList<TextSpan> Spans { get; init => field = Listed<TextSpan>.Of(value); } = Listed<TextSpan>.Of([]);
 }
 
 /// <summary>A picture.</summary>
 public sealed record Picture : Block
 {
+    private readonly Bytes _data;
+    private readonly long? _size;
+
+    internal override string TypeName => "picture";
+
     /// <summary>What the author wrote for those who cannot see it.</summary>
     public string? Description { get; init; }
 
@@ -203,7 +233,10 @@ public sealed record Picture : Block
     public string? ContentType { get; init; }
 
     /// <summary>The file of the picture, when <see cref="ReadOptions.PictureData"/> asked for it. It comes from the document as it was, so treat it as a file from a stranger.</summary>
-    public ReadOnlyMemory<byte> Data { get; init; }
+    public ReadOnlyMemory<byte> Data { get => _data.Memory; init => _data = new(value); }
+
+    /// <summary>How many bytes the file of the picture has, also when <see cref="Data"/> was left out of the JSON that the document was made from. 0 when the picture was not asked for.</summary>
+    public long Size { get => _size ?? Data.Length; init => _size = value; }
 
     /// <summary>Width in pixels, when known.</summary>
     public int? PixelWidth { get; init; }

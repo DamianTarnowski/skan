@@ -9,7 +9,7 @@ namespace Skan;
 /// formulas behind the cells of a sheet, text that people would not see (<see cref="Document.Hidden"/>) and tracked changes (<see cref="Document.Changes"/>) are not compared, and what
 /// could not be read cannot be: look at <see cref="OlderWarnings"/> and <see cref="NewerWarnings"/> before saying that two documents are the same.</para>
 /// </summary>
-public sealed partial record DocumentComparison
+public sealed partial class DocumentComparison
 {
     private DocumentComparison() { }
 

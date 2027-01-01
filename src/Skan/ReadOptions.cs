@@ -25,8 +25,8 @@ public sealed record ReadOptions
     /// <summary>Last page (slide, sheet) to read; null reads to the end.</summary>
     public int? LastPage { get; init; }
 
-    /// <summary>What to do with text that a person looking at the document would not see.</summary>
-    public HiddenTextMode HiddenText { get; init; }
+    /// <summary>For our own measurements, which compare with programs that do not tell hidden text from the rest.</summary>
+    internal HiddenTextMode HiddenText { get; init; }
 
     /// <summary>Whether pictures come with their bytes. Without it a <see cref="Picture"/> only says where it is.</summary>
     public bool PictureData { get; init; }
@@ -36,6 +36,10 @@ public sealed record ReadOptions
 
     /// <summary>Encoding of a text file (CSV, HTML, a mail without a declaration), such as "windows-1250"; null recognises it.</summary>
     public string? Charset { get; init; }
+
+    /// <summary>What was asked for, for the log. Holds neither the password nor the name of the file.</summary>
+    public override string ToString() =>
+        $"pages {FirstPage}-{LastPage}{(Password is null ? "" : ", with a password")}{(PictureData ? ", with pictures" : "")}{(Words ? "" : ", without words")}{(Charset is null ? "" : ", with a charset")}";
 
     internal void Validate()
     {
@@ -48,7 +52,7 @@ public sealed record ReadOptions
 }
 
 /// <summary>What happens to text that is in the file but cannot be seen: white on white, too small to read, outside the page, marked as hidden.</summary>
-public enum HiddenTextMode
+internal enum HiddenTextMode
 {
     /// <summary>
     /// It is left out of <see cref="Document.Blocks"/> and listed in <see cref="Document.Hidden"/>. Instructions meant for a language model and not for people are usually

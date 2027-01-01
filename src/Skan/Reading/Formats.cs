@@ -239,7 +239,7 @@ internal static class Formats
     }
 
     /// <summary>A text without the sign with which DOS ended its files.</summary>
-    public static ReadOnlyMemory<byte> WithoutEnd(ReadOnlyMemory<byte> data) => data.Span is [not (0xFE or 0xFF), .., 0x1A] ? data[..^1] : data;
+    public static ReadOnlyMemory<byte> WithoutEnd(ReadOnlyMemory<byte> data) => data.Span is [not (0 or 0xFE or 0xFF), .., 0x1A] ? data[..^1] : data;
 
     /// <summary>The start of the file as text, or null when it is not text.</summary>
     private static string? Head(ReadOnlySpan<byte> d)
@@ -249,8 +249,7 @@ internal static class Formats
         for (var rest = d.TrimStart("\uFEFF \t\r\n"u8); rest.StartsWith("<!--"u8) && rest.IndexOf("-->"u8) is >= 0 and var end; rest = rest[(end + 3)..].TrimStart(" \t\r\n"u8)) from = d.Length - rest.Length + end + 3;
         if (d[..from].IndexOfAnyInRange((byte)0, (byte)8) >= 0) return null;
         var part = d[from..Math.Min(d.Length, from + Shown)];
-        if (part.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE])) return Encoding.Unicode.GetString(part[2..]);
-        if (part.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(part[2..]);
+        if (Charsets.Marked(part) is { Mark: > 0 } marked && marked.Encoding.CodePage != 65001) return marked.Encoding.GetString(part[marked.Mark..]);
         if (from + part.Length == d.Length && part.EndsWith("\x1A"u8)) part = part[..^1];
         foreach (var b in part) if (b < 32 && b is not (9 or 10 or 12 or 13 or 27)) return null;
         return Encoding.UTF8.GetString(part);

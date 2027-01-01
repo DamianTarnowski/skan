@@ -1,4 +1,5 @@
 using Skan.Output;
+using Skan.Reading;
 
 namespace Skan;
 
@@ -8,7 +9,7 @@ namespace Skan;
 public sealed record Chunk(int Index, string Text)
 {
     /// <summary>The headings it lies under, from the outermost, as plain text. One it starts with is included. When small sections were joined, those of the first one.</summary>
-    public IReadOnlyList<string> Headings { get; init; } = [];
+    public IReadOnlyList<string> Headings { get; init => field = Listed<string>.Of(value); } = Listed<string>.Of([]);
 
     /// <summary>
     /// How the provision is cited that its new text starts with, such as "art. 39 ust. 6", also when "Art. 39" itself stands in a chunk before; null when there are no provisions in it. It is the largest
@@ -44,7 +45,7 @@ public sealed record Chunk(int Index, string Text)
     public int? LastPage { get; init; }
 
     /// <summary>Where its new text is on the pages, to be shown to a person: about one area for each block. Empty in formats without places on a page.</summary>
-    public IReadOnlyList<PageArea> Areas { get; init; } = [];
+    public IReadOnlyList<PageArea> Areas { get; init => field = Listed<PageArea>.Of(value); } = Listed<PageArea>.Of([]);
 
     /// <summary>Index in <see cref="Document.Blocks"/> of the block its new text starts in.</summary>
     public int FirstBlock { get; init; }

@@ -1,3 +1,5 @@
+using Skan.Reading;
+
 namespace Skan;
 
 /// <summary>A row of a table with the names of its columns, as <see cref="Table.Records"/> gives it.</summary>
@@ -6,6 +8,9 @@ namespace Skan;
 /// <param name="Fields">The cells of the row that have something in them, from left to right, that of the label among them. A merged cell belongs to every row it covers.</param>
 public sealed record TableRecord(int Row, string? Label, IReadOnlyList<TableField> Fields)
 {
+    /// <summary>The cells of the row that have something in them, from left to right, that of the label among them. A merged cell belongs to every row it covers.</summary>
+    public IReadOnlyList<TableField> Fields { get; init => field = Listed<TableField>.Of(value); } = Listed<TableField>.Of(Fields);
+
     /// <summary>The field of a column by its <see cref="TableField.Name"/>; null when this row has nothing there.</summary>
     public TableField? this[string name]
     {
@@ -28,7 +33,7 @@ public sealed record TableRecord(int Row, string? Label, IReadOnlyList<TableFiel
 public sealed record TableField(int Cell, int Column, string Name, string Text)
 {
     /// <summary>The header from its top row down, whole; empty when the column has none.</summary>
-    public IReadOnlyList<string> Header { get; init; } = [];
+    public IReadOnlyList<string> Header { get; init => field = Listed<string>.Of(value); } = Listed<string>.Of([]);
 
     /// <summary>The value, as <see cref="Table.Values"/> gives it; null when the text is not simply a number or can be read as two.</summary>
     public decimal? Value { get; init; }

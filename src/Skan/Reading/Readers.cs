@@ -28,6 +28,7 @@ internal static class Readers
             if (found is not { } format) return new ReadResult.Rejected(ReadRejection.UnknownFormat, "Not a document Skan can read.");
             if (!limits.Formats.Contains(format)) return new ReadResult.Rejected(ReadRejection.FormatNotAllowed, $"{format} files are not accepted here.");
             var document = Read(format, data, context);
+            if (!limits.Formats.Contains(document.Format)) return new ReadResult.Rejected(ReadRejection.FormatNotAllowed, $"{document.Format} files are not accepted here."); // the name of a file may say another than what is in it
             return new ReadResult.Done(document with { Warnings = context.Warnings, Hidden = context.Hidden });
         }
         catch (ReadStopped stop)
@@ -49,6 +50,7 @@ internal static class Readers
         var context = new ReadContext(options, limits, cancellation);
         try
         {
+            if (!limits.Formats.Contains(DocumentFormat.Pdf)) return new PagesResult.Rejected(ReadRejection.FormatNotAllowed, "Pdf files are not accepted here.");
             if (Formats.Detect(pdf, null).Format != DocumentFormat.Pdf) return new PagesResult.Rejected(ReadRejection.UnknownFormat, "Pages can only be taken out of a PDF.");
             if (pages.Length > limits.MaxPages) return new PagesResult.Rejected(ReadRejection.TooLarge, $"More pages were chosen than the limit of {limits.MaxPages}.");
             var file = new PdfFile(pdf, context);

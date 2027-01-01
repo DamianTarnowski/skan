@@ -76,6 +76,8 @@ internal sealed class Remark
 /// </summary>
 internal sealed record Trace(IReadOnlyList<TextMark> Marks) : Block
 {
+    internal override string TypeName => throw new InvalidOperationException("A trace never leaves the readers.");
+
     /// <summary>The comment whose blocks follow.</summary>
     public Remark? Remark { get; init; }
 

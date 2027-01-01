@@ -97,26 +97,28 @@ internal sealed class QuoteIndex
         _ => "",
     };
 
-    public IReadOnlyList<QuoteMatch> Locate(string quote, LocateOptions options)
+    public QuoteMatches Locate(string quote, LocateOptions options)
     {
         List<QuoteMatch> exact = [], normalized = [], anyCase = [];
+        var isComplete = true;
         var seen = new HashSet<(int, int, int)>();
         var areas = new AreaFinder(_document);
         Search(quote, plain: true);
         // A star may belong to the text, so the marks are taken away in two steps, and only when the quotation is not found as it is.
         foreach (var inside in (ReadOnlySpan<bool>)[false, true])
             if (exact.Count + normalized.Count + anyCase.Count == 0 && QuoteSearch.WithoutMarkdown(quote, inside) is { } clean) Search(clean, plain: false);
-        return [.. InOrder(exact), .. InOrder(normalized), .. InOrder(anyCase)];
+        QuoteMatch[] all = [.. InOrder(exact).Concat(InOrder(normalized)).Concat(InOrder(anyCase)).Take(options.MaxMatches)];
+        return new(all, isComplete && all.Length == exact.Count + normalized.Count + anyCase.Count);
 
         void Search(string words, bool plain)
         {
             var folded = FoldedText.Of(words);
             if (folded.Key.Length == 0) return;
-            foreach (var stream in _streams) QuoteSearch.Hits(stream.Text, stream.Text.Key, folded, options, hit => Take(stream, hit, words, plain, ignoringCase: false));
+            foreach (var stream in _streams) if (!QuoteSearch.Hits(stream.Text, stream.Text.Key, folded, options, hit => Take(stream, hit, words, plain, ignoringCase: false))) isComplete = false;
             if (!options.IgnoreCase) return;
             // Only after all the ways to read the text, or a place found in other letters would keep out the same one in the right letters.
             var lower = new FoldedText(folded.Key.ToLowerInvariant(), folded.Before, folded.Origins);
-            foreach (var stream in _streams) QuoteSearch.Hits(stream.Text, stream.Lower, lower, options, hit => IsOfOtherLetters(stream, hit, folded.Key) ? Take(stream, hit, words, plain, ignoringCase: true) : true);
+            foreach (var stream in _streams) if (!QuoteSearch.Hits(stream.Text, stream.Lower, lower, options, hit => IsOfOtherLetters(stream, hit, folded.Key) ? Take(stream, hit, words, plain, ignoringCase: true) : true)) isComplete = false;
         }
 
         // A place with the right letters was either given already or is over the limit of those.
@@ -134,7 +136,11 @@ internal sealed class QuoteIndex
             var place = (segments[first].Block, segments[first].Cell, from);
             if (seen.Contains(place)) return true;
             // Of a million places over the limit no texts are made.
-            if (first == final && exact.Count >= options.MaxMatches && plain && !ignoringCase && QuoteSearch.Same(words.AsSpan().Trim(), segments[first].Text.AsSpan(from, end - from))) return true;
+            if (first == final && exact.Count >= options.MaxMatches && plain && !ignoringCase && QuoteSearch.Same(words.AsSpan().Trim(), segments[first].Text.AsSpan(from, end - from)))
+            {
+                isComplete = false;
+                return true;
+            }
             var text = new StringBuilder();
             for (var i = first; i <= final; i++)
             {
@@ -145,7 +151,11 @@ internal sealed class QuoteIndex
             var kind = ignoringCase ? QuoteMatchKind.IgnoringCase
                 : plain && QuoteSearch.Same(words.AsSpan().Trim(), text.ToString()) ? QuoteMatchKind.Exact : QuoteMatchKind.Normalized;
             var list = kind switch { QuoteMatchKind.Exact => exact, QuoteMatchKind.Normalized => normalized, _ => anyCase };
-            if (list.Count >= options.MaxMatches) return true;
+            if (list.Count >= options.MaxMatches)
+            {
+                isComplete = false;
+                return true;
+            }
             seen.Add(place);
             list.Add(Describe(new QuoteMatch(kind, text.ToString()), segments, first, from, final, end, areas));
             return true;

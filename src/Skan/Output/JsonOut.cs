@@ -117,7 +117,7 @@ internal sealed class JsonOut
     private void Write(Block block)
     {
         _to.WriteStartObject();
-        _to.WriteString("type", block switch { Heading => "heading", Paragraph => "paragraph", ListItem => "listItem", Code => "code", Table => "table", _ => "picture" });
+        _to.WriteString("type", block.TypeName);
         if (block is TextBlock text) Text("text", text.Text);
         switch (block)
         {
@@ -138,7 +138,7 @@ internal sealed class JsonOut
                 Text("contentType", picture.ContentType);
                 Number("pixelWidth", picture.PixelWidth);
                 Number("pixelHeight", picture.PixelHeight);
-                Bytes(picture.Data);
+                Bytes(picture.Data, picture.Size);
                 break;
         }
         if (block.Role != BlockRole.Body) _to.WriteString("role", JsonShape.NameOf(JsonShape.Roles, block.Role));
@@ -231,7 +231,7 @@ internal sealed class JsonOut
         Text("description", attachment.Description);
         Text("relationship", attachment.Relationship);
         if (attachment.IsInline) _to.WriteBoolean("inline", true);
-        if (attachment.Inner is null) Bytes(attachment.Data);
+        if (attachment.Inner is null) Bytes(attachment.Data, attachment.Size);
         else if (_options.Data && inside < JsonShape.MostInside)
         {
             _to.WritePropertyName("document");
@@ -239,11 +239,10 @@ internal sealed class JsonOut
         }
     }
 
-    private void Bytes(ReadOnlyMemory<byte> data)
+    private void Bytes(ReadOnlyMemory<byte> data, long size)
     {
-        if (data.IsEmpty) return;
-        _to.WriteNumber("size", data.Length);
-        if (_options.Data) _to.WriteBase64String("data", data.Span);
+        if (size > 0) _to.WriteNumber("size", size);
+        if (_options.Data && !data.IsEmpty) _to.WriteBase64String("data", data.Span);
     }
 
     private void List<T>(string name, IReadOnlyList<T> items, Action<T> write)

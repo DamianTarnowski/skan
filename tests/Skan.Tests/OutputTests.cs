@@ -138,7 +138,7 @@ public class OutputTests
 
     [Fact]
     public void Csv_holds_no_formula_of_a_stranger() =>
-        Assert.Equal("'=cmd|x,-5\r\n\"a \"\"b\"\"\"", new Table(2, 2, [new(0, 0, "=cmd|x"), new(0, 1, "-5"), new(1, 0, "a \"b\"")]).ToCsv());
+        Assert.Equal("'=cmd|x,-5\r\n\"a \"\"b\"\"\",", new Table(2, 2, [new(0, 0, "=cmd|x"), new(0, 1, "-5"), new(1, 0, "a \"b\"")]).ToCsv());
 
     [Fact]
     public void Text_does_not_put_a_tag_or_a_link_together_from_its_parts()
