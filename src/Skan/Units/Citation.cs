@@ -36,9 +36,15 @@ internal static class Citation
         var found = Search(tree, steps);
         if (found.Count == 0) found = Search(tree, Split(steps));
         if (found.Count == 0) found = Search(tree, Raised(steps));
-        // "Article 9" is what some contracts call their clause 9, which is printed as a number alone.
-        if (found.Count == 0 && steps.Exists(s => (s.Kinds & Article) != 0) && !tree.HasArticles) found = Search(tree, [.. steps.Select(s => (s.Kinds & Article) != 0 ? s with { Kinds = s.Kinds | Clause } : s)]);
-        return found;
+        if (found.Count > 0) return found;
+        // "Section 7.0" is the seventh.
+        if (steps.Exists(s => IsWhole(s.Number))) return Search(tree, [.. steps.Select(s => IsWhole(s.Number) ? s with { Number = s.Number[..^2] } : s)]);
+        // "Article 9" is what some contracts call their clause 9, which is printed as a number alone. Clause 9 of an exhibit is not what they mean.
+        if (tree.HasArticles || !steps.Exists(s => (s.Kinds & Article) != 0)) return found;
+        found = Search(tree, [.. steps.Select(s => (s.Kinds & Article) != 0 ? s with { Kinds = s.Kinds | Clause } : s)]);
+        return tree.Roots.Any(r => r.Kind == ProvisionKind.Clause) ? [.. found.Where(u => !Addresses.IsOfAnnex(u))] : found;
+
+        static bool IsWhole(string number) => number.EndsWith(".0", StringComparison.Ordinal) && number.IndexOf('.') == number.Length - 2;
     }
 
     private static IReadOnlyList<Provision> Search(ProvisionTree tree, List<Step> steps)
@@ -214,8 +220,7 @@ internal static class Citation
             at++;
         }
         else if (at < text.Length && text[at] == ')') at++;
-        // "Section 7.0" is the seventh.
-        if (letters > from) return number.EndsWith(".0", StringComparison.Ordinal) && number.IndexOf('.') == number.Length - 2 ? number[..^2] : number;
+        if (letters > from) return number;
         var upper = number.ToUpperInvariant();
         return number.Length <= 6 || UnitWords.Ordinals.ContainsKey(upper) || UnitWords.Names.Contains(upper) || MarkReader.Roman(number) > 0 ? number : null;
     }

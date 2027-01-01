@@ -266,4 +266,176 @@ public class ContractTests
             """);
         Assert.Equal(["Clause 1", "Clause 1.1", "Clause 1.2", "Clause 2", "Clause 2.1", "Clause 2.2", "Clause 3", "Clause 3.1", "Clause 3.2"], Addresses(document));
     }
+
+    // ---- what a review found
+
+    [Fact]
+    public void One_point_nought_is_looked_up_as_it_is_printed()
+    {
+        var document = Lines("""
+            Section 1 General provisions.
+            Section 1.0 Specific fee.
+            Section 1.1 Rules.
+            """);
+        Assert.Equal("1.0", Assert.Single(document.Provisions().Find("Section 1.0")).Number);
+    }
+
+    [Fact]
+    public void An_article_that_is_not_in_the_tree_is_not_found_in_an_exhibit()
+    {
+        var clauses = string.Concat(Enumerable.Range(1, 8).Select(i => $"{i}. Terms. The Keeper shall do the work of the day number {i}.\n"));
+        Assert.Empty(Lines(Preamble + clauses + "ARTICLE 9\nGOVERNING LAW\nThe law of England applies.\nEXHIBIT A\n" + clauses + "9. Spare rope.").Provisions().Find("Article 9"));
+        Assert.Empty(Lines(Preamble + clauses + "EXHIBIT A\n" + clauses + "9. Spare rope.").Provisions().Find("Article 9"));
+    }
+
+    [Fact]
+    public void An_amount_in_an_article_starts_no_clause()
+    {
+        var document = Lines("""
+            Article 1. The minimum load shall be 1.1 MW.
+            Article 2. The maximum load shall be 2.1 MW.
+            Article 3. The amount is USD 3.1 Million.
+            3.1 Due date.
+            3.2 Penalties.
+            """);
+        Assert.Equal("3.1 Due date.", Assert.Single(document.Provisions().Find("Article 3.1")).ToText().Trim());
+    }
+
+    [Theory]
+    [InlineData("Article 1", "Article 2")]
+    [InlineData("Section 1.1", "Section 1.2")]
+    public void Articles_with_their_names_in_the_margin_stay_apart(string first, string second)
+    {
+        var document = Hanging((first, ["The service is due."]), (second, ["The service is due."]));
+        Assert.Equal(2, document.Provisions().Count);
+        var tight = Assert.IsType<ReadResult.Done>(Document.Read(PdfBuilder.OnePage(PdfBuilder.At(72, 740, first) + PdfBuilder.At(180, 740, "The service is due.") + PdfBuilder.At(72, 726, second) + PdfBuilder.At(180, 726, "The service is due.")))).Document;
+        Assert.Equal(2, tight.Provisions().Count);
+    }
+
+    [Fact]
+    public void Paragraphs_that_every_section_has_do_not_make_contents_of_the_first()
+    {
+        var document = Lines("""
+            TABLE OF CONTENTS
+            Section 1. Scope.
+            (1) Scope.
+            (2) Rule.
+            (3) Other.
+            The Harbour, which owns the lighthouse and the land around it, and the Keeper, who has kept the lamp since the storm of the year before, agree on all that is written down here.
+            Section 2. Duration.
+            (1) Scope.
+            (2) Rule.
+            (3) Other.
+            Section 3. Fees.
+            """);
+        Assert.Equal(["Section 1", "Section 2", "Section 3"], document.Provisions().Roots.Select(r => r.Address));
+    }
+
+    [Fact]
+    public void Two_clauses_with_parts_are_enough_also_in_a_contract()
+    {
+        var document = Lines("""
+            1. General terms.
+            1.1 The parties shall perform the work and each party shall be paid under this agreement.
+            1.2 The price shall be paid in cash and shall include all taxes.
+            2. More terms.
+            2.1 The parties shall deliver the goods to the other party.
+            2.2 The parties shall abide by the terms of this agreement.
+            """);
+        Assert.Equal(6, document.Provisions().Count);
+    }
+
+    [Fact]
+    public void A_chapter_does_not_take_the_limits_of_its_article()
+    {
+        var document = Lines("""
+            Chapter 1 Scope
+            Article 1. The rules apply.
+            Article 2. The following limits apply:
+            1.1.1 Specific limits.
+            1.1.2 Exceptions.
+            Article 3. The regulation ends.
+            """);
+        Assert.Single(document.Provisions().Find("Article 2 Clause 1.1.1"));
+    }
+
+    [Fact]
+    public void The_order_of_an_annex_does_not_change_that_of_the_act()
+    {
+        var document = Lines("""
+            Section 1 Scope
+            Article 1. The law applies.
+            Article 2. It shall enter into force.
+            ANNEX A
+            Section 1.1 Testing.
+            """);
+        Assert.Single(document.Provisions().Find("Section 1 Article 1"));
+    }
+
+    [Fact]
+    public void Prices_beside_weights_are_a_table()
+    {
+        var document = Hanging(("1.50", ["50 kg"]), ("2.50", ["100 kg"]), ("3.50", ["150 kg"]), ("4.50", ["200 kg"]));
+        Assert.DoesNotContain("50 kg 2.50", Shown(document));
+        var tight = Assert.IsType<ReadResult.Done>(Document.Read(PdfBuilder.OnePage(string.Concat(Enumerable.Range(0, 3).Select(i => PdfBuilder.At(72, 740 - i * 14, $"{i + 1}.50") + PdfBuilder.At(180, 740 - i * 14, $"{50 * (i + 1)} kg")))))).Document;
+        Assert.Equal(3, Assert.Single(tight.Blocks.OfType<Table>()).RowCount);
+    }
+
+    [Fact]
+    public void Short_contents_are_contents_also_before_a_long_preamble()
+    {
+        const string Long = "The Harbour, which owns the lighthouse and the land around it, and the Keeper, who has kept the lamp since the storm of the year before, agree on all that is written down here.";
+        var document = Lines($"""
+            TABLE OF CONTENTS
+            Section 1 Scope
+            Section 2 Duration
+            Section 3 Fees
+            {Long}
+            {Long}
+            Section 1 Scope of work.
+            Section 2 Duration of work.
+            Section 3 Fees for work.
+            """);
+        Assert.Equal("Section 2 Duration of work.", Assert.Single(document.Provisions().Find("Section 2")).ToText().Trim());
+    }
+
+    [Fact]
+    public void Every_fifth_line_may_have_its_number_in_the_margin()
+    {
+        var page = new StringBuilder();
+        for (var i = 1; i <= 15; i++)
+        {
+            if (i % 5 == 0) page.Append(PdfBuilder.At(72, 740 - i * 14, $"{i}"));
+            page.Append(PdfBuilder.At(180, 740 - i * 14, "the witness said that the lamp was burning and that"));
+        }
+        var document = Assert.IsType<ReadResult.Done>(Document.Read(PdfBuilder.OnePage(page.ToString()))).Document;
+        Assert.DoesNotContain("10 the witness", Shown(document));
+    }
+
+    [Fact]
+    public void What_a_machine_shall_do_is_no_contract()
+    {
+        var document = Lines("""
+            1. The motor shall run and the light shall blink.
+            2. The brake shall close, the alarm shall sound and the fan shall stop.
+            3. The light shall fade, the gate shall open, the lock shall engage, the pump shall start and the bell shall ring.
+            """);
+        Assert.Equal(0, document.Provisions().Count);
+    }
+
+    [Fact]
+    public void An_exhibit_with_a_dotted_number_holds_its_own_clauses()
+    {
+        var clauses = """
+            1. Terms. The Keeper shall light the lamp.
+            2. Money. The Harbour shall pay the wage.
+            3. The end. It ends after two years.
+
+            """;
+        var provisions = Lines(Preamble + clauses + "EXHIBIT 10.4\n" + clauses).Provisions();
+        Assert.Equal(["Clause 2", "Exhibit 10.4, Clause 2"], provisions.Find("Clause 2").Select(p => p.Address));
+        Assert.Single(provisions.Find("Exhibit 10.4 Clause 2"));
+        // Over the whole contract it is only the name it was filed under, also when every page says so.
+        Assert.Equal("Clause 2", Assert.Single(Lines("EXHIBIT 10.4\n" + Preamble + clauses + "EXHIBIT 10.4\n4. Notices. They shall be in writing.").Provisions().Find("Clause 2")).Address);
+    }
 }

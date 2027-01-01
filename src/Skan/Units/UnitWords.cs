@@ -44,7 +44,7 @@ internal static class UnitWords
         "umowa", "umowy", "umowie", "umowę", "umową", "strony", "stron", "stronom", "niniejszej", "niniejszą", "niniejsza", "zamawiający", "zamawiającego", "wykonawca", "wykonawcy", "zobowiązuje",
         "vertrag", "vertrages", "vertrags", "vertragspartei", "vertragsparteien", "vertragspartner", "parteien", "auftragnehmer", "auftraggeber", "hiermit", "vereinbarung");
 
-    private const int LongestOfContracts = 16, Fewest = 10, InThousand = 10;
+    private const int LongestOfContracts = 16, Fewest = 10, InThousand = 10, FewestBesides = 3; // a list of what a machine "shall" do has no parties
 
     private static FrozenDictionary<string, int> Numbered(params string[][] lists) =>
         lists.SelectMany(l => l.Select((word, i) => (word, i))).ToFrozenDictionary(p => p.word, p => p.i + 1, StringComparer.Ordinal);
@@ -55,7 +55,7 @@ internal static class UnitWords
         Span<int> counts = stackalloc int[3];
         var words = Common.GetAlternateLookup<ReadOnlySpan<char>>();
         var ofContracts = OfContracts.GetAlternateLookup<ReadOnlySpan<char>>();
-        var (left, all, legal) = (100_000, 0, 0);
+        var (left, all, legal, shall) = (100_000, 0, 0, 0);
         foreach (var block in blocks)
         {
             if (block is not TextBlock { Role: BlockRole.Body, Text: var text }) continue;
@@ -65,12 +65,16 @@ internal static class UnitWords
                 while (at < text.Length && char.IsLetter(text[at])) at++;
                 if (at > from && at - from <= 5 && words.TryGetValue(text.AsSpan(from, at - from), out var tongue)) counts[(int)tongue]++;
                 if (at > from) all++;
-                if (at - from is >= 5 and <= LongestOfContracts && ofContracts.Contains(text.AsSpan(from, at - from))) legal++;
+                if (at - from is >= 5 and <= LongestOfContracts && ofContracts.Contains(text.AsSpan(from, at - from)))
+                {
+                    legal++;
+                    if (text.AsSpan(from, at - from).Equals("shall", StringComparison.OrdinalIgnoreCase)) shall++;
+                }
                 left -= at + 1 - from;
                 at++;
             }
             if (left <= 0) break;
         }
-        return (counts[1] > counts[0] && counts[1] >= counts[2] ? Tongue.Polish : counts[2] > counts[0] ? Tongue.German : Tongue.English, legal >= Fewest && legal * 1000L >= (long)InThousand * all);
+        return (counts[1] > counts[0] && counts[1] >= counts[2] ? Tongue.Polish : counts[2] > counts[0] ? Tongue.German : Tongue.English, legal >= Fewest && legal - shall >= FewestBesides && legal * 1000L >= (long)InThousand * all);
     }
 }

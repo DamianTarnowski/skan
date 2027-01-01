@@ -35,8 +35,8 @@ public sealed partial class ProvisionTree
     /// <summary>Those that stand for more than one number, "art. 41–43".</summary>
     internal Provision[] Ranges => field ??= [.. _all.Where(u => u.Mark.Upper is not null)];
 
-    internal bool HasArticles => _hasArticles ??= Array.Exists(_all, u => u is { Kind: ProvisionKind.Article, IsQuoted: false });
-    private bool? _hasArticles;
+    /// <summary>Whether something in the document starts as an article, also when it did not get into the tree.</summary>
+    internal bool HasArticles { get; }
 
     internal Document Document { get; }
     internal Tongue Tongue { get; }
@@ -51,8 +51,9 @@ public sealed partial class ProvisionTree
             if (byNumbers && !MayBeByNumbers(leads, isContract)) break;
             var builder = new UnitBuilder(this, leads, Tongue, byNumbers);
             var roots = builder.Build();
-            if (byNumbers ? !(isContract ? AreClauses(roots) : IsByNumbers(roots, leads)) : builder.Mains < 2 || builder.InOrder == 0 || AreOnlyNames(roots)) continue;
+            if (byNumbers ? !(isContract && AreClauses(roots) || IsByNumbers(roots, leads)) : builder.Mains < 2 || builder.InOrder == 0 || AreOnlyNames(roots)) continue;
             _roots = roots;
+            HasArticles = leads.Exists(l => l.Marks is [{ Word: ProvisionKind.Article, Quoted: false }, ..]);
             _all = [.. InOrder(roots)];
             break;
         }

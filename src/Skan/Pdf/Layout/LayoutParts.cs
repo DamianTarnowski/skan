@@ -51,6 +51,9 @@ internal sealed class LayoutLine
     /// <summary>Whether it has a wide gap in it, as a title and its page number in a table of contents.</summary>
     public bool IsSpread { get; set; }
 
+    /// <summary>Whether it starts with the number of a clause that hangs in the margin.</summary>
+    public bool StartsClause { get; set; }
+
     private string? _text;
 
     public string Text => _text ??= string.Concat(Words.Select((w, i) => i == 0 || w.IsJoined ? w.Text : " " + w.Text));

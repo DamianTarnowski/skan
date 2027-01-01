@@ -68,6 +68,7 @@ internal sealed class MarkReader(Tongue tongue)
             var word = at;
             while (word > from && char.IsLetter(text[word - 1])) word--;
             if (word < at && (char.IsLower(text[word]) || UnitWords.Starts.ContainsKey(text[word..at].ToUpperInvariant()))) break;
+            if (!IsTitle(text.AsSpan(from + end, at - from - Math.Min(end, at - from)))) break;
             to.Add(Part(index, block, from, at + 1));
             from = at + 1;
         }
@@ -75,6 +76,24 @@ internal sealed class MarkReader(Tongue tongue)
     }
 
     private const int LongestTitle = 160;
+
+    private static readonly string[] Small = ["and", "or", "of", "the", "to", "for", "in", "on", "by", "with", "from", "upon", "under", "as", "at", "a", "an", "not"];
+
+    /// <summary>"GRANT OF RIGHTS" and "Independent contractor." are titles, "The amount is USD" is none.</summary>
+    private static bool IsTitle(ReadOnlySpan<char> text)
+    {
+        text = text.Trim();
+        if (text.IsEmpty || text[^1] is '.' or ':' or '-' or '\u2013' or '\u2014') return true;
+        foreach (var part in text.Split(' '))
+        {
+            var word = text[part].Trim(",;()\"'");
+            if (word.IsEmpty || !char.IsLower(word[0])) continue;
+            var isSmall = false;
+            foreach (var small in Small) isSmall |= word.SequenceEqual(small);
+            if (!isSmall) return false;
+        }
+        return true;
+    }
 
     /// <summary>"Annexes to the regulation of … (Journal of Laws item 377) Annex 1": where the journal prints the line of all annexes and the name of the first one as one paragraph, the place of that name.</summary>
     private static int FirstAnnex(string text)
@@ -292,7 +311,7 @@ internal sealed class MarkReader(Tongue tongue)
         if (Same("nr", at) || Same("no", at)) { at += 2; if (At(at) == '.') at++; while (At(at) == ' ') at++; }
         var number = at;
         // In Polish and German "§ 1.1." is the first paragraph of § 1; elsewhere 1.1 is one number.
-        var mark = Number(ref at, dotted: kind is ProvisionKind.Section or ProvisionKind.Clause or ProvisionKind.Article && tongue == Tongue.English, any: true);
+        var mark = Number(ref at, dotted: kind is ProvisionKind.Section or ProvisionKind.Clause || kind is ProvisionKind.Article or ProvisionKind.Annex && tongue == Tongue.English, any: true);
         if (mark is null)
         {
             at = number;

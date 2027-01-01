@@ -168,7 +168,8 @@ internal sealed class PageLayout(ReadContext context)
             if (end > from + 1)
             {
                 var pieces = lines.GetRange(from, end - from);
-                row = new LayoutLine { IsSpread = isSpread && !HasNumberInMargin(pieces) || pieces.Exists(p => p.IsSpread) };
+                var startsClause = isSpread && HasNumberInMargin(pieces);
+                row = new LayoutLine { IsSpread = isSpread && !startsClause || pieces.Exists(p => p.IsSpread), StartsClause = startsClause || pieces.Exists(p => p.StartsClause) };
                 foreach (var word in pieces.SelectMany(p => p.Words).OrderBy(w => w.Left)) row.Add(word);
                 row.Finish();
             }
@@ -180,8 +181,15 @@ internal sealed class PageLayout(ReadContext context)
     /// <summary>Whether all that stands in the first of two columns are numbers of clauses: "(a)", "1.1". That is a list and no table.</summary>
     private static bool AreClauses(List<List<LayoutLine>> rows, int from, int to)
     {
-        for (var i = from; i <= to; i++) if (rows[i].Count > 1 && (!Lists.IsNumber(rows[i].MinBy(l => l.Left)!.Words, out var isPlain) || isPlain)) return false;
-        return true;
+        var numbers = new List<string>();
+        for (var i = from; i <= to; i++)
+        {
+            if (rows[i].Count < 2) continue;
+            var first = rows[i].MinBy(l => l.Left)!;
+            if (!Lists.IsNumber(first.Words, out var isPlain) || isPlain) return false;
+            numbers.Add(first.Words[^1].Text);
+        }
+        return Lists.CountOn(numbers); // 1.50, 2.50 and 3.50 are prices
     }
 
     /// <summary>Whether the only wide gap in a row is that after the number of a clause.</summary>
@@ -209,12 +217,14 @@ internal sealed class PageLayout(ReadContext context)
             if (isPlain) plain++;
         }
         var rows = others.Where(i => i.Line is not null).OrderBy(i => i.Line!.Base).ThenBy(i => i.Box.Left).ToList();
-        // A paper may count its lines in the margin. Those numbers stand for nothing in the text.
+        // A paper may count its lines in the margin, or every fifth of them. Those numbers stand for nothing in the text.
         if (plain == marks.Count && marks.Count * 2 > rows.Count) return null;
+        marks.Sort((a, b) => a.Base.CompareTo(b.Base));
+        if (!Lists.CountOn(marks.ConvertAll(m => m.Words[^1].Text))) return null;
         var bound = new Dictionary<LayoutLine, LayoutLine>(ReferenceEqualityComparer.Instance);
         var at = 0;
         var alone = new List<LayoutLine>();
-        foreach (var mark in marks.OrderBy(m => m.Base))
+        foreach (var mark in marks)
         {
             while (at < rows.Count && rows[at].Line!.Base < mark.Base - 0.4 * _body) at++;
             LayoutLine? first = null;
@@ -228,7 +238,7 @@ internal sealed class PageLayout(ReadContext context)
         foreach (var item in others)
         {
             if (item.Line is not { } line || !bound.TryGetValue(line, out var mark)) { all.Add(item); continue; }
-            var whole = new LayoutLine { IsSpread = line.IsSpread, Role = line.Role };
+            var whole = new LayoutLine { IsSpread = line.IsSpread, StartsClause = true, Role = line.Role };
             foreach (var word in mark.Words) whole.Add(word);
             foreach (var word in line.Words) whole.Add(word);
             whole.Finish();

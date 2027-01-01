@@ -53,6 +53,10 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         _mains = [.. Enumerable.Range(0, leads.Count).Where(i => leads[i].Marks is [{ IsMain: true, Quoted: false }, ..])];
         // A title "Załącznik nr 1 – Cennik" right before "Załącznik nr 2 – …" is a line of a list, not an annex.
         var annexes = new List<int>();
+        // "Exhibit 10.4" over a contract is the name it was filed under, and after its clauses it is a paper of its own.
+        var names = new HashSet<Order>();
+        for (var i = 0; i < leads.Count && leads[i].Marks is not [{ Word: not ProvisionKind.Annex, Quoted: false }, ..]; i++)
+            if (leads[i].Marks is [{ Word: ProvisionKind.Annex, Digits: Digits.Dotted } name, ..]) names.Add(name.Order);
         for (var i = 0; i < leads.Count; i++)
         {
             if (!IsAnnex(i)) continue;
@@ -71,6 +75,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         var (articles, sections, dotted) = (0, 0, 0);
         foreach (var i in _mains)
         {
+            // An annex may have another order.
+            if (articles + sections + dotted > 0 && _annexes.Length > 0 && i > _annexes[0]) break;
             if (leads[i].Marks[0].Word == ProvisionKind.Article) articles++;
             else if (leads[i].Marks[0] is { Label: "Section" } section) if (section.Digits == Digits.Dotted) dotted++; else sections++;
         }
@@ -81,7 +87,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             if (lead.Rest is { } text && text.StartsWith("OBWIESZCZENIE", StringComparison.OrdinalIgnoreCase)) { _isAnnouncement = true; break; }
         }
 
-        bool IsAnnex(int i) => leads[i].Marks is [{ Word: ProvisionKind.Annex, Quoted: false }, ..];
+        bool IsAnnex(int i) => leads[i].Marks is [{ Word: ProvisionKind.Annex, Quoted: false } mark, ..] && !(mark.Digits == Digits.Dotted && names.Contains(mark.Order));
     }
 
     /// <summary>Tells Exhibit C from Article C, a hundred, by the one before it.</summary>
@@ -131,20 +137,23 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         }
     }
 
+    /// <summary>The first sentence after the contents, when the numbers before it come again after it; otherwise where they start.</summary>
     private int EndOfContents(int first)
     {
         var end = first;
         while (end < leads.Count && leads[end] is not { EndsSentence: true, Length: > 150 }) end++;
         var later = new HashSet<(ProvisionKind?, Digits, Order)>();
         for (var k = end; k < leads.Count; k++) if (leads[k].Marks is [var mark, ..]) later.Add((mark.Word, mark.Digits, mark.Order));
+        // The first one has to come again: else it is that of the text, and only the numbers in it are those of the next one too.
+        if (!later.Contains((leads[first].Marks[0].Word, leads[first].Marks[0].Digits, leads[first].Marks[0].Order))) return first;
         var (all, again) = (0, 0);
         for (var k = first; k < end; k++)
         {
-            if (leads[k].Marks is not [var mark, ..]) continue;
+            if (leads[k].Marks is not [var mark, ..] || mark.Word is null && (mark.Around is Around.Bracket or Around.Brackets || mark.Digits is not (Digits.Number or Digits.Dotted))) continue;
             all++;
             if (later.Contains((mark.Word, mark.Digits, mark.Order))) again++;
         }
-        return all >= 4 && again * 2 > all ? end : first;
+        return all >= 3 && again * 3 >= all * 2 ? end : first;
     }
 
     /// <summary>The last article or section before the next annex, seen from a place.</summary>
@@ -559,7 +568,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         {
             // 4.2.1 lies in 4 when 4.2 was not read.
             level = _open.Count - 1;
-            while (level >= floor && !(_open[level].Mark is { Digits: Digits.Number or Digits.Dotted, Order.Letters: "" } && mark.Order.Before.StartsWith(_open[level].Number + ".", StringComparison.Ordinal))) level--;
+            while (level >= floor && !(_open[level].Kind is ProvisionKind.Clause or ProvisionKind.Section or ProvisionKind.Article or ProvisionKind.Paragraph && _open[level].Mark is { Digits: Digits.Number or Digits.Dotted, Order.Letters: "" } && mark.Order.Before.StartsWith(_open[level].Number + ".", StringComparison.Ordinal))) level--;
         }
         if (level < floor)
         {

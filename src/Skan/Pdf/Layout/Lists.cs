@@ -103,5 +103,37 @@ internal static class Lists
         return isClosed && (text.Length == 1 && char.IsAsciiLetter(text[0]) || text.Length <= 5 && (!text.ContainsAnyExcept("ivxl") || !text.ContainsAnyExcept("IVXL")));
     }
 
+    /// <summary>Whether most of the numbers go on as those of clauses do: 1.2 after 1.1, 1.1.1 after 1.1, 2 or 2.1 after 1.4, with up to two missing. Letters are not looked at.</summary>
+    public static bool CountOn(List<string> numbers)
+    {
+        var (all, right) = (0, 0);
+        int[]? before = null;
+        foreach (var text in numbers)
+        {
+            var digits = text.AsSpan().Trim("()[].:");
+            if (digits.IsEmpty || digits.ContainsAnyExcept("0123456789.")) continue;
+            var number = new int[digits.Count('.') + 1];
+            var at = 0;
+            foreach (var part in digits.Split('.')) if (!int.TryParse(digits[part], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number[at++])) number[at - 1] = -1;
+            if (before is not null)
+            {
+                all++;
+                if (GoesOn(before, number)) right++;
+            }
+            before = number;
+        }
+        return right * 3 >= all * 2;
+
+        static bool GoesOn(int[] before, int[] number)
+        {
+            var same = 0;
+            while (same < before.Length && same < number.Length && before[same] == number[same]) same++;
+            if (same == number.Length) return false;
+            if (number[same] - (same < before.Length ? before[same] : 0) is < 1 or > 3) return false;
+            for (var i = same + 1; i < number.Length; i++) if (number[i] is < 0 or > 1) return false;
+            return true;
+        }
+    }
+
     public static bool IsMark(List<LayoutWord> words) => words.Count == 1 && (words[0].Text.Length == 1 && Bullets.Contains(words[0].Text[0]) || words[0].Text.Length <= 5 && Mark(words[0].Text + " x", out _) > 0);
 }

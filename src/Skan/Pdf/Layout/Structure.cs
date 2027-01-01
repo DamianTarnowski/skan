@@ -315,7 +315,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var gap = line.Base - p.Base;
         // Lines of a large heading stand further apart than those of the text.
         var isLarge = line.Size > 1.15 * _body && Math.Abs(line.Size - p.Size) < 0.5 && line.IsBold == p.IsBold;
-        if (gap > Math.Max(step, isLarge ? 1.1 * line.Size : 0) * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.Angle != p.Angle || line.Role != p.Role) return true;
+        if (gap > Math.Max(step, isLarge ? 1.1 * line.Size : 0) * 1.35 || gap < 0 || line.IsSpread || p.IsSpread || line.StartsClause || line.Angle != p.Angle || line.Role != p.Role) return true;
         if (Math.Abs(line.Size - p.Size) > 0.12 * _body) return true;
         if (isTagged && TagOf(p, page)?.Kind == TagKind.Heading != (TagOf(line, page)?.Kind == TagKind.Heading)) return true;
         var isShort = p.Right < right - 3 * _body;
