@@ -31,6 +31,7 @@ internal static class Json
         if (match.IsRecognized) to.WriteBoolean("recognized", true);
         Pages(to, match.Page, match.LastPage);
         to.WriteString("text", match.Text);
+        if (match.Scale != 1) to.WriteNumber("scale", match.Scale);
         more?.Invoke(to);
         Areas(to, match.Areas);
         to.WriteEndObject();
@@ -47,6 +48,7 @@ internal static class Json
         if (chunk.LastAddress is { } last && last != chunk.Address) to.WriteString("lastAddress", last);
         if (chunk.Role != BlockRole.Body) to.WriteString("role", Name(chunk.Role));
         if (chunk.IsRecognized) to.WriteBoolean("recognized", true);
+        if (chunk.Scale != 1) to.WriteNumber("scale", chunk.Scale);
         Pages(to, chunk.Page, chunk.LastPage);
         to.WriteNumber("tokens", chunk.Tokens);
         if (chunk.Repeated > 0) to.WriteNumber("repeated", chunk.Repeated);

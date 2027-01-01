@@ -674,9 +674,27 @@ internal sealed class Chunker(Document document, ChunkOptions options)
         var (firstUnit, lastUnit) = Provisions(pieces);
         return new(index, draft.Text)
         {
-            Address = firstUnit?.Address, LastAddress = lastUnit?.Address ?? firstUnit?.Address,
+            Address = firstUnit?.Address, LastAddress = lastUnit?.Address ?? firstUnit?.Address, Scale = Scale(pieces),
             Role = role, IsRecognized = pieces.Exists(p => document.Blocks[p.Block].IsRecognized), Headings = headings, Tokens = draft.Tokens, Repeated = draft.Repeated, Page = page, LastPage = last, Areas = areas, FirstBlock = pieces[0].Block, LastBlock = pieces[^1].Block,
         };
+    }
+
+    /// <summary>The scale of all numbers in the tables of a chunk; 1 when they differ or when one is not sure.</summary>
+    private decimal Scale(List<ChunkPiece> pieces)
+    {
+        decimal? scale = null;
+        foreach (var piece in pieces)
+        {
+            if (piece.Table is null) continue;
+            var scales = Values.ValueIndex.Of(document).ScalesOf(piece.Block);
+            for (var i = piece.From; i < Math.Min(piece.To, scales.Count); i++)
+            {
+                if (!scales[i].IsOfAmount) continue;
+                if (!scales[i].IsSure || scale is { } other && other != scales[i].Times) return 1;
+                scale = scales[i].Times;
+            }
+        }
+        return scale ?? 1;
     }
 
     private (int? Page, int? LastPage) Areas(List<PageArea> to, ChunkPiece first, ChunkPiece last, AreaFinder finder)

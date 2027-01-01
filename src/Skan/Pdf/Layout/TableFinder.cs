@@ -1304,7 +1304,34 @@ internal sealed partial class TableFinder(ReadContext context)
             }
         var headers = 0;
         if (isRuled && cuts.Count > 0) for (var i = 0; i < rows.Count && rows[i][0].Base < cuts[0]; i++) headers = target[i] + 1;
-        return Finished(output, count, lanes.Count, new(left, tops[0], right, tops[count]), headers < count ? headers : 0);
+        return Finished(output, count, lanes.Count, new(left, tops[0], right, tops[count]), headers < count ? headers : 0) is { } table ? table with { HeaderRows = BeforeAmounts(table) } : null;
+    }
+
+    /// <summary>
+    /// The rows over the first line, as long as they are a header. The rest of a table that was cut by a page or by its own header begins with a row like any other: with numbers in all of its cells, or
+    /// with one below nought or with groups, as 3,062.2, which no header has. "Dose | 0.1 | 0.5" may be one.
+    /// </summary>
+    private static int BeforeAmounts(PlacedTable table)
+    {
+        var values = new Values.TextValues();
+        for (var row = 0; row < table.HeaderRows; row++)
+        {
+            int filled = 0, amounts = 0;
+            bool isSure = false, hasFirst = false;
+            foreach (var cell in table.Cells)
+            {
+                if (cell.Row > row) break;
+                if (cell.Row < row || string.IsNullOrWhiteSpace(cell.Text)) continue;
+                filled++;
+                hasFirst |= cell.Column == 0;
+                values.Read(cell.Text, true);
+                if (cell.Text.Length < 3 && cell.Text != "0" || values.Content != Values.CellContent.Amount) continue;
+                amounts++;
+                isSure |= values.Numbers[0] is var number && (number.Sign == Values.Sign.Minus || number.Value >= 1000 && number.End - number.Start > 4);
+            }
+            if (amounts > 0 && isSure || amounts >= 2 && amounts == filled && hasFirst) return row;
+        }
+        return table.HeaderRows;
     }
 
     private List<Lane> Lanes(List<List<Piece>> rows)

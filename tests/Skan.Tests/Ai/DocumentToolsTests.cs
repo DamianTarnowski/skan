@@ -204,4 +204,25 @@ public class DocumentToolsTests
         Assert.Throws<ArgumentException>(() => DocumentTools.For(new Dictionary<string, Document>()));
         Assert.Throws<ArgumentException>(() => DocumentTools.For(new Dictionary<string, Document> { [" "] = Contract }));
     }
+
+    [Fact]
+    public async Task Models_are_told_that_a_table_is_in_thousands()
+    {
+        Table Of(params string[][] rows) => new(rows.Length, rows[0].Length, [.. rows.SelectMany((r, y) => r.Select((t, x) => new TableCell(y, x, t)))]) { HeaderRows = 1 };
+        var mixed = With(Of(["w tys. zł", "2026", "Zmiana %"], ["Przychody", "1 234", "5,2"], ["Koszty", "1 100", "3,1"]));
+        foreach (var value in (string[])["1234", "1234000"])
+        {
+            var answer = await AskJson(mixed, "find_values", ("values", new[] { value }));
+            Assert.Equal(("yes", 1000), (answer.GetProperty("values")[0].GetProperty("found").GetString(), answer.GetProperty("values")[0].GetProperty("places")[0].GetProperty("scale").GetInt32()));
+            Assert.Contains("times the scale", answer.GetProperty("note").GetString());
+        }
+        Assert.Equal(1000, (await AskJson(mixed, "read_tables", ("table", 1))).GetProperty("scale").GetProperty("2026").GetInt32());
+        Assert.Equal(1000, (await AskJson(With(Of(["w tys. zł", "2026"], ["Kasa", "12"])), "read_tables", ("table", 1))).GetProperty("scale").GetInt32());
+        Assert.Contains("the printed number times this: 1000 in one table.", await Ask(DocumentTools.For(mixed), "read_document"));
+        Assert.Contains("numbers in its table times 1000 -->", await Ask(DocumentTools.For(With(Of(["w tys. zł", "2026"], ["Kasa", "12"]))), "search_document", ("words", "kasa")));
+        var plain = With(Of(["w zł", "2026"], ["Kasa", "12"]));
+        Assert.DoesNotContain("times", await Ask(DocumentTools.For(plain), "search_document", ("words", "kasa")));
+        Assert.DoesNotContain("scale", (await AskJson(plain, "read_tables", ("table", 1))).GetRawText());
+        Assert.DoesNotContain("scale", (await AskJson(plain, "find_values", ("values", new[] { "12" }))).GetRawText());
+    }
 }

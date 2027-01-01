@@ -115,9 +115,11 @@ public sealed partial record Document
     /// It is never found in a part of a longer number, of a date or of the number of an account, nor where the sign is another. An empty list means that the number is not there,
     /// at least not in digits. "1.2 million", "1,2 mln" and "1,2 Mrd." are found by their full value, and by 1.2 only as <see cref="QuoteMatchKind.Uncertain"/>; an amount in two parts,
     /// "1 mln 200 tys.", is not put together.
-    /// <para><see cref="QuoteMatchKind.Exact"/> says this value and no other. A percentage is found by both of its values, 12 and 0.12. <see cref="QuoteMatchKind.Normalized"/> is a cell of a sheet
-    /// that holds the value and shows it rounded or in thousands. <see cref="QuoteMatchKind.Uncertain"/> can be read in two ways, and neither the table nor the rest of the document
-    /// tells in which. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign, its percent mark and a word such as "million", but without a currency.</para>
+    /// <para>A table "in thousands" or "w mln zł" is understood: its 1 234 is found both as printed and as 1234000, and <see cref="QuoteMatch.Scale"/> says 1000 each time.</para>
+    /// <para><see cref="QuoteMatchKind.Exact"/> says this value and no other. A percentage is found by both of its values, 12 and 0.12. <see cref="QuoteMatchKind.Normalized"/> is a cell
+    /// that holds the value and shows it rounded or in thousands, or one whose heading leaves out the noughts. <see cref="QuoteMatchKind.Uncertain"/> can be read in two ways, and neither the table nor the
+    /// rest of the document tells in which, or only a sentence for the whole document says that its amounts are in thousands. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign, its
+    /// percent mark and a word such as "million", but without a currency.</para>
     /// </summary>
     /// <param name="value">The number.</param>
     /// <param name="maxMatches">Most places to give, the sure ones first.</param>
@@ -125,6 +127,21 @@ public sealed partial record Document
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
         return ValueIndex.Of(this).Locate(value, maxMatches);
+    }
+
+    /// <summary>
+    /// What the numbers of a table are to be multiplied by, one for each of its <see cref="Table.Cells"/>: 1000 under "w tys. zł", "in thousands of euros", "TEUR" or "$'000", 1000000 under "in millions". It may be
+    /// said in the heading of the column, in the corner or the name of the table, in the name of the row, in a line right over the table or at the top of the page. <see cref="Table.Values"/> gives the
+    /// numbers as they are printed, so the full amount is one times the other. 1 where nothing says so and where there is no number; null where it is likely but not sure, as when only a sentence somewhere
+    /// in the document says that its amounts are in thousands.
+    /// </summary>
+    /// <param name="table">A table of this document.</param>
+    /// <exception cref="ArgumentException">The table is not one of the <see cref="Blocks"/>.</exception>
+    public IReadOnlyList<decimal?> ScalesOf(Table table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        for (var i = 0; i < Blocks.Count; i++) if (ReferenceEquals(Blocks[i], table)) return [.. ValueIndex.Of(this).ScalesOf(i).Select(s => s.IsSure ? s.Times : (decimal?)null)];
+        throw new ArgumentException("The table does not belong to this document.", nameof(table));
     }
 
     /// <summary>

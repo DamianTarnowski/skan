@@ -81,10 +81,25 @@ public sealed class SkanDocumentReader(ReadOptions? options = null, ReadLimits? 
                 if (block.Bounds is { } bounds) element.Metadata["bounds"] = (double[])[bounds.Left, bounds.Top, bounds.Right, bounds.Bottom];
                 if (block switch { TextBlock { Parts: [.., var part] } => part.Area.Page, Table table => table.LastPage, _ => null } is { } last && last != block.Page) element.Metadata["lastPage"] = last;
                 if (block.Role != BlockRole.Body) element.Metadata["role"] = Name(block.Role);
+                if (block is Table counted && Scale(document, counted) is { } scale) element.Metadata["scale"] = (double)scale;
                 section.Elements.Add(element);
             }
         }
         return made;
+    }
+
+    /// <summary>By what the numbers of a table are to be multiplied, when it says that they are in thousands or millions, all of them.</summary>
+    private static decimal? Scale(Document document, Table table)
+    {
+        var (scales, values) = (document.ScalesOf(table), table.Values(document.FindDecimalMark()));
+        decimal? all = null;
+        for (var i = 0; i < scales.Count; i++)
+        {
+            if (values[i] is null || table.Cells[i].Row < table.HeaderRows || table.Cells[i].Text.Contains('%')) continue;
+            if (scales[i] is not { } own || all is { } other && other != own) return null;
+            all = own;
+        }
+        return all is 1 ? null : all;
     }
 
     private static string? NameOf(string identifier, string? mediaType)

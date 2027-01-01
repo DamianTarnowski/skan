@@ -11,6 +11,23 @@ internal sealed class TextValues
     public List<PrintedNumber> Numbers { get; } = [];
     public List<PrintedDate> Dates { get; } = [];
 
+    /// <summary>Whether the cell that was read last holds an amount and nothing else. A year and a date are none.</summary>
+    public CellContent Content
+    {
+        get
+        {
+            if (Dates.Count > 0) return CellContent.Other;
+            foreach (var number in Numbers)
+            {
+                if (!number.IsAll) continue;
+                var isYear = number is { Of: 1, Doubt: '\0', LastDigit: 0, Noughts: 0, Value: >= 1900 and < 2100 } && number.End - number.Start == 4;
+                if (isYear && !number.HasUnit) continue;
+                return isYear ? CellContent.YearWithUnit : number.HasUnit || number.Noughts != 0 ? CellContent.WithUnit : CellContent.Amount;
+            }
+            return CellContent.Other;
+        }
+    }
+
     public void Read(string text, bool isCell)
     {
         Numbers.Clear();

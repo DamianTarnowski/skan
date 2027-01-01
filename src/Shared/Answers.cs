@@ -130,7 +130,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
             []),
         new("find_values", "Check numbers and dates",
             "Checks whether amounts, percentages and dates really stand in a document, and where: the page, the words around each, and in a table the names of its row and column. "
-            + "Use it before you state numbers from a document, with all of them in one call. A number is found however it is printed: 1234.5 also in \"1 234,50 zł\" or \"$1,234.50\", 1200000 in \"1,2 mln zł\", and a date also with the name of its month.",
+            + "Use it before you state numbers from a document, with all of them in one call. A number is found however it is printed: 1234.5 also in \"1 234,50 zł\" or \"$1,234.50\", 1200000 in \"1,2 mln zł\" and in a table in thousands that prints 1 200, and a date also with the name of its month.",
             [
                 new("values", "array", $"What to look for, at most {Checks.MostValues}: numbers with a point and nothing between the digits, such as 1234.56 or -5, and dates such as 2026-12-31.", Required: true, Most: Checks.MostValues)
             ]),
@@ -279,6 +279,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
         if (Of(PageContent.Scan) is { Length: > 0 } scans) yield return $"Only pictures, without text: page {Ranges(scans)}. {(scannedPages is null ? "They need OCR." : $"If you can look at pictures, {scannedPages} shows them; otherwise they need OCR.")}";
         int[] parts = [.. document.Pages.Where(p => p.Content is not (PageContent.Scan or PageContent.Drawing or PageContent.Unreadable) && p.NeedsOcr && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (parts.Length > 0) yield return $"With text and with a scan beside it, whose writing is missing here: page {Ranges(parts)}. {(scannedPages is null ? "It needs OCR." : $"If you can look at pictures, {scannedPages} shows it; otherwise it needs OCR.")}";
+        if (Checks.ScalesOfTables(document, first, last) is { } scales) yield return scales;
         int[] recognized = [.. document.Pages.Where(p => p.IsRecognized && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (recognized.Length > 0) yield return $"Text that a program read off a picture, which may hold mistakes: page {Ranges(recognized)}.";
         if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";

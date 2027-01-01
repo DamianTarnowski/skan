@@ -66,6 +66,7 @@ sealed record Skan.Chunk : IEquatable<Chunk>
     IReadOnlyList<PageArea> Areas { get; init; }
     IReadOnlyList<string> Headings { get; init; }
     bool IsRecognized { get; init; }
+    decimal Scale { get; init; }
     int FirstBlock { get; init; }
     int Index { get; init; }
     int LastBlock { get; init; }
@@ -171,6 +172,7 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<HiddenText> Hidden { get; init; }
     IReadOnlyList<SignatureClaim> Signatures { get; init; }
     IReadOnlyList<Warning> Warnings { get; init; }
+    IReadOnlyList<decimal?> ScalesOf(Table table)
     MailInfo? Mail { get; init; }
     ProvisionTree Provisions()
     QuoteMatches Locate(string quote, LocateOptions? options = null)
@@ -405,6 +407,7 @@ sealed record Skan.QuoteMatch : IEquatable<QuoteMatch>
     QuoteMatch(QuoteMatchKind Kind, string Text)
     QuoteMatchKind Kind { get; init; }
     bool IsRecognized { get; init; }
+    decimal Scale { get; init; }
     int? LastPage { get; init; }
     int? Page { get; init; }
     string Text { get; init; }

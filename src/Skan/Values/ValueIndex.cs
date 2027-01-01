@@ -17,6 +17,11 @@ internal sealed class ValueIndex
     private readonly List<(Place Place, PrintedNumber Number)> _numbers = [];
     private readonly List<(Place Place, PrintedDate Date)> _dates = [];
 
+    private readonly Dictionary<int, CellScale[]> _scales = [];
+
+    /// <summary>What the numbers of a table are to be multiplied by, cell by cell.</summary>
+    public IReadOnlyList<CellScale> ScalesOf(int block) => _scales.TryGetValue(block, out var known) ? known : [];
+
     /// <summary>The mark of decimals in most of the document.</summary>
     public DecimalMark Mark { get; }
 
@@ -26,6 +31,7 @@ internal sealed class ValueIndex
         var habit = new Habit();
         var tables = new Dictionary<int, TableHabit>();
         var reader = new TextValues();
+        var scales = new DocumentScales(document);
         var (dayFirst, monthFirst) = (0, 0);
         for (var i = 0; i < document.Blocks.Count; i++)
         {
@@ -38,13 +44,18 @@ internal sealed class ValueIndex
             var own = new TableHabit();
             reader.Read(table.Name ?? "", false);
             Keep(new(i, Name), null);
+            var (first, contents) = (_numbers.Count, new CellContent[table.Cells.Count]);
             for (var c = 0; c < table.Cells.Count; c++)
             {
                 reader.Read(table.Cells[c]);
+                contents[c] = reader.Content;
                 foreach (var number in reader.Numbers) own.Add(table.Cells[c].Column, number);
                 Keep(new(i, c), table.Cells[c].Number);
             }
             tables[i] = own;
+            var under = _scales[i] = scales.Of(i, table, contents);
+            for (var k = first; k < _numbers.Count; k++)
+                if (_numbers[k] is { Number: { HasUnit: false, IsAll: true } number } at && under[at.Place.Cell] is { Noughts: > 0 } scale) _numbers[k] = (at.Place, number with { Under = scale });
             habit.Add(own.Habit);
         }
         Mark = habit.Mark;
@@ -92,8 +103,13 @@ internal sealed class ValueIndex
         foreach (var (place, number) in _numbers)
         {
             var says = number.Says(value);
-            if (says == 0 && number.Behind != value) continue;
-            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End + number.Word);
+            if (says == 0 && number.Behind != value)
+            {
+                var inFull = number.SaysInFull(value);
+                if (inFull != 0) found.Add(inFull == 1 ? QuoteMatchKind.Normalized : QuoteMatchKind.Uncertain, place, number);
+                continue;
+            }
+            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number);
         }
         return found.Matches;
     }
@@ -107,7 +123,7 @@ internal sealed class ValueIndex
             if (number.Of != 100) continue;
             var says = (number with { Of = 1 }).Says(value);
             if (says == 0 && (behind is null || number.Behind != behind)) continue;
-            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End + number.Word);
+            found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number);
         }
         return found.Matches;
     }
@@ -134,7 +150,9 @@ internal sealed class ValueIndex
 
         public QuoteMatches Matches => new([.. _sure.Concat(_behind).Concat(_unsure).Take(most)], _isComplete && _sure.Count + _behind.Count + _unsure.Count <= most);
 
-        public void Add(QuoteMatchKind kind, Place place, int start, int end)
+        public void Add(QuoteMatchKind kind, Place place, in PrintedNumber number) => Add(kind, place, number.Start, number.End + number.Word, number.Under.Times);
+
+        public void Add(QuoteMatchKind kind, Place place, int start, int end, decimal scale = 1)
         {
             var list = kind switch { QuoteMatchKind.Exact => _sure, QuoteMatchKind.Normalized => _behind, _ => _unsure };
             if (list.Count >= most || _sure.Count >= most)
@@ -155,6 +173,7 @@ internal sealed class ValueIndex
                 IsRecognized = block.IsRecognized,
                 Page = areas.Count > 0 ? areas[0].Page : here,
                 LastPage = areas.Count > 0 ? areas[^1].Page : here,
+                Scale = scale,
             });
         }
     }

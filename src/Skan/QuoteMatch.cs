@@ -94,6 +94,12 @@ public sealed record QuoteMatch(QuoteMatchKind Kind, string Text)
     /// </summary>
     public bool IsRecognized { get; init; }
 
+    /// <summary>
+    /// What the number in <see cref="Text"/> is to be multiplied by, because the table, its heading or the document says "in thousands", "w mln zł", "TEUR" or the like: 1000, 1000000 or 1000000000.
+    /// 1 when nothing says so. Whoever takes 1 234 from such a table for an amount is wrong by as many times. A word that stands with the number itself, as in "1.2 million", is part of the text.
+    /// </summary>
+    public decimal Scale { get; init; } = 1;
+
     /// <summary>The page (slide, sheet) it starts on; null in formats without pages.</summary>
     public int? Page { get; init; }
 

@@ -425,12 +425,13 @@ internal sealed class NumberReader
             if (said is null) said = !isAlone ? Sign.PlusInBrackets : _isCell && (isAmount || hasMoney) ? Sign.Minus : Sign.Unsure;
             if (isAlone) (from, to, number) = (left, right, number with { Word = 0 });
             if (isAlone && _isCell) number = number with { InBrackets = true };
+            hasUnit |= hasMoney;
         }
         var isAll = left <= _first && right >= _last;
         if (number.Proof == 2) number = number with { Proof = hasUnit || isAll && _isCell ? (byte)3 : (byte)1 }; else if (number.Proof == 1 && hasUnit) number = number with { Proof = 3 };
         // "round(60,60),2" is a program, "[1,2]" a list, and neither has decimals.
         if (number.Proof == 1 && !isAll && !(from == 0 || IsSpace(text[from - 1])) | !(to == text.Length || IsSpace(text[to]) || to + 1 == text.Length || text[to] is '.' or ',' or ';' or ':' && IsSpace(text[to + 1]))) number = number with { Proof = 0 };
-        _to.Add(number with { Start = from, End = to, Sign = number.Value == 0 ? Sign.Plus : said ?? Sign.Plus, IsAll = isAll });
+        _to.Add(number with { Start = from, End = to, Sign = number.Value == 0 ? Sign.Plus : said ?? Sign.Plus, IsAll = isAll, HasUnit = hasUnit });
     }
 
     /// <summary>Over the spaces before a place or after it. Sheets fill the room between a currency and its number with them.</summary>

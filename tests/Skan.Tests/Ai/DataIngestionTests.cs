@@ -61,4 +61,13 @@ public class DataIngestionTests
         var elements = SkanDocumentReader.Convert(new() { Format = DocumentFormat.Xlsx, Blocks = [sheet] }, "s").EnumerateContent().Where(e => e is not IngestionDocumentSection);
         Assert.Equal(["first\tsecond", "last"], elements.Select(e => e.Text));
     }
+
+    [Fact]
+    public void A_table_in_thousands_says_so()
+    {
+        static Table Of(string corner) => new(2, 2, [new(0, 0, corner), new(0, 1, "2026"), new(1, 0, "Kasa"), new(1, 1, "1 200")]) { HeaderRows = 1 };
+        var tables = SkanDocumentReader.Convert(new() { Format = DocumentFormat.Docx, Blocks = [Of("w tys. zł"), Of("w zł")] }, "s").EnumerateContent().OfType<IngestionDocumentTable>().ToArray();
+        Assert.Equal(1000.0, tables[0].Metadata["scale"]);
+        Assert.False(tables[1].HasMetadata && tables[1].Metadata.ContainsKey("scale"));
+    }
 }

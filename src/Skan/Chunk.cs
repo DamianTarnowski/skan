@@ -29,6 +29,12 @@ public sealed record Chunk(int Index, string Text)
     /// <summary>Whether any of its new text was recognised on a picture and not taken from the file: <see cref="Block.IsRecognized"/>.</summary>
     public bool IsRecognized { get; init; }
 
+    /// <summary>
+    /// What the numbers of the tables in it are to be multiplied by, when it is surely the same for all of them: 1000 under "w tys. zł" or "in thousands of euros". Worth giving to a model with the text, because
+    /// the words that say so may stand in another chunk or only at the top of the page. 1 when nothing says so, and when it differs from column to column. See <see cref="Document.ScalesOf"/>.
+    /// </summary>
+    public decimal Scale { get; init; } = 1;
+
     /// <summary>How many tokens <see cref="Text"/> has, by <see cref="ChunkOptions.CountTokens"/>.</summary>
     public int Tokens { get; init; }
 

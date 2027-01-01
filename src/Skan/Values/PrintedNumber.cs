@@ -41,6 +41,11 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
     /// <summary>The number behind the text of a cell, when the cell shows it rounded or in thousands.</summary>
     public decimal? Behind { get; init; }
 
+    /// <summary>Whether a currency, a percent mark or a word such as "million" stands with it.</summary>
+    public bool HasUnit { get; init; }
+    /// <summary>What the table says it is to be multiplied by: 1000 under "w tys. zł".</summary>
+    public CellScale Under { get; init; } = CellScale.None;
+
     /// <summary>The other reading of a doubtful one: 1.234 for "1,234". It always has three decimals.</summary>
     public decimal Other => Value * 0.001m;
 
@@ -62,6 +67,18 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
         // "1.2 million" says 1,200,000. Who looks for 1.2 is shown it too, but not as what was meant.
         if (!other && !Is(Value * Power, size)) return Noughts != 0 && (Is(Value, size) || Doubt != 0 && Is(Other, size)) ? 2 : 0;
         return Doubt != 0 && Value != 0 || IsLoose || value != 0 && (Sign == Sign.Unsure || Sign == Sign.PlusInBrackets && value < 0) ? 2 : 1;
+    }
+
+    /// <summary>The same for a value without the noughts that the heading of the table took away: 0 when it does not say it, 1 when it surely does, 2 when it may.</summary>
+    public int SaysInFull(decimal value)
+    {
+        if (Under.Noughts == 0) return 0;
+        var part = value / Under.Times;
+        if (part * Under.Times != value) return 0;
+        // Of a cell of a sheet the heading is about what it holds. Where that is shown in thousands already, the two are the same and the value was found before.
+        if (Behind is { } exact) return exact == part && Shows(exact, 1) ? Under.IsSure ? 1 : 2 : 0;
+        var says = Says(part);
+        return says == 1 && !Under.IsSure ? 2 : says;
     }
 
     /// <summary>The number as the one behind the cell decides it, when the text shows that one, rounded or in thousands; otherwise null.</summary>
