@@ -124,6 +124,14 @@ public class ReferenceTests
     [InlineData("Wykonawca zapłaci za art. papiernicze i ust. kredytowe.", "")]
     public void What_is_no_reference(string sentence, string expected) => Assert.Equal(expected, Of(Contract, sentence));
 
+    [Fact]
+    public void A_point_that_names_its_own_number_means_something_else()
+    {
+        const string polish = "# UMOWA NR 7\n§ 1. Przedmiotem umowy jest świecenie.\n§ 2. Kontrola\n[1.] Latarnik spełnia wymóg zatrudnienia.\n[2.] Port może żądać:\n[1)] dokumentów co do wymogu z pkt 1,\n[2)] wyjaśnień.\n§ 3. Umowa trwa rok.";
+        Assert.Equal((ReferenceState.Unclear, "§ 2 ust. 2 pkt 1"), Assert.Single(ProvisionTests.Lines(polish).References()) is var r ? (r.State, r.Address) : default);
+        Assert.Equal(ReferenceState.Found, Assert.Single(ProvisionTests.Lines(polish.Replace("z pkt 1", "z niniejszego pkt 1")).References()).State);
+    }
+
     [Theory]
     [InlineData("Latarnik, o którym mowa w art. 2, czyści latarnie określone w art. 1 ust. 2 pkt 2.", "art. 2 | art. 1 ust. 2 pkt 2")]
     [InlineData("Przepisy art. 1–2a stosuje się zimą.", "art. 1–2a")]
@@ -244,6 +252,11 @@ public class ReferenceTests
             The price is fixed by Section 1.
             """);
         Assert.Equal("Section 1", Assert.Single(document.References()).Place.Text);
+        // A table of contents that became one paragraph.
+        Assert.Empty(ProvisionTests.Lines("Section 5.1: The Lamp Section 5.2: The Glass Section 5.3: The Stairs Section 5.4: The Sea").References());
+        Assert.Empty(ProvisionTests.Lines("Section 2.1: p Values Section 2.2: Significance Section 2.3: Confidence Section 2.4: Effect Sizes").References());
+        Assert.Equal(2, ProvisionTests.Lines("Annex A – Lamps; Annex B – Glass; and Annex C – Stairs").References().Count);
+        Assert.Equal(2, ProvisionTests.Lines("Section 5.1 and Section 5.2 tell what the Keeper does.").References().Count);
     }
 
     [Fact]

@@ -72,12 +72,36 @@ internal sealed class ReferenceIndex
         {
             found.Clear();
             reader.Read(text, found);
+            var titles = TitlesInRow(text, found);
             foreach (var printed in found)
             {
+                if (titles-- > 0) { Starts.Add(printed.Steps[^1].Number); NamedStarts.Add(printed.Steps[^1].Number); continue; }
                 var from = place.Cell >= 0 ? _tree.At(place.Block) : _tree.At(place.Block, printed.Start);
                 if (place.Cell < 0 && IsOwnNumber(document.Blocks[place.Block], place.Block, printed, from, text)) { Starts.Add(printed.Steps[^1].Number); NamedStarts.Add(printed.Steps[^1].Number); } else waiting.Add((place, printed, from));
             }
         }
+    }
+
+    /// <summary>How many numbers at the start of a text are titles of a table of contents that became one paragraph: "Section 5.1: The Model Section 5.2: The Write Up Section 5.3: …".</summary>
+    private static int TitlesInRow(string text, List<PrintedReference> found)
+    {
+        var (count, last) = (0, 0);
+        foreach (var printed in found)
+        {
+            if (printed.Steps.Length != 1 || printed.Upper is not null || (count == 0 ? printed.Start > 1 : text[printed.Start] != text[found[0].Start] || printed.Start != printed.First)) break;
+            // "Annex A – Lamps; Annex B – Glass; and Annex C" is a sentence that names them.
+            var before = printed.Start - 1;
+            while (before >= 0 && char.IsWhiteSpace(text[before])) before--;
+            if (count > 0 && before >= 0 && text[before] is (';' or ',')) break;
+            var next = printed.End;
+            while (next < text.Length && (char.IsWhiteSpace(text[next]) || text[next] is '.' or ':' or '-' or '–' or '—')) next++;
+            var number = printed.Steps[0].Number;
+            var value = ValueOf(number[(number.LastIndexOf('.') + 1)..], null);
+            var isTitle = next < text.Length && (char.IsUpper(text[next]) || char.IsLetter(text[next]) && text.AsSpan(printed.End, next - printed.End).Contains(':'));
+            if (!isTitle || count > 0 && value != last + 1) break;
+            (count, last) = (count + 1, value);
+        }
+        return count >= FewestInRow ? count : 0;
     }
 
     /// <summary>"§ 5. The price", and the same in a table of contents, is the provision itself and no reference to it.</summary>
@@ -142,6 +166,8 @@ internal sealed class ReferenceIndex
         }
         if (found.Count == 1 && isSure)
         {
+            // Point 1 that says "the condition of point 1", without "this", means something else: in the contract where we saw it, ust. 1. English papers do speak so of the clause they are in.
+            if (_tree.Tongue != Tongue.English && isRelative && !printed.IsSelf && printed.Whose == Whose.Unsaid && printed.Upper is null && found[0] == from) return (ReferenceState.Unclear, found[0].Address, found, null);
             if (printed.Upper is null) return (ReferenceState.Found, found[0].Address, found, null);
             var (range, isWhole) = Range(found[0], printed.Upper, steps[^1]);
             return (isWhole ? ReferenceState.Found : ReferenceState.Unclear, $"{found[0].Address}–{printed.Upper}", range, null);
