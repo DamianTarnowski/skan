@@ -614,6 +614,7 @@ enum Skan.WarningKind
     HiddenText = 4
     LeftOut = 3
     NeedsOcr = 0
+    NoPlaces = 5
     UnreadableText = 1
 
 readonly struct Skan.Word : IEquatable<Word>

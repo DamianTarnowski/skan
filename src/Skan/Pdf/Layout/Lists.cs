@@ -5,6 +5,9 @@ internal static class Lists
 {
     private const string Bullets = "•◦▪●■○□–—·‣⁃∙➢✓❖❑➤►▶*-\u2212→☐☑☒✔✗✘";
 
+    /// <summary>Signs that do not only begin an item but say something about it: whether its box is ticked. They stay in the text.</summary>
+    public static bool IsAnswer(char sign) => sign is '☐' or '☑' or '☒' or '□' or '✓' or '✔' or '✗' or '✘';
+
     /// <summary>The length of the mark a text starts with, without the space after it; 0 when it is no item of a list.</summary>
     public static int Mark(string text, out bool isBullet)
     {

@@ -46,7 +46,7 @@
 | `changes` | array | What was changed while changes were tracked, in the order of the text, see below. |
 | `comments` | array | The comments with their authors and places, see below. |
 | `hidden` | array | Text people would not see: `text`, `reason` (`invisible`, `sameColour`, `tooSmall`, `outsidePage`, `marked`, `covered`, `clipped`, `notDrawn`), `page`, `bounds`. |
-| `warnings` | array | `kind` (`needsOcr`, `unreadableText`, `damaged`, `leftOut`, `hiddenText`), `message`, `page`. |
+| `warnings` | array | `kind` (`needsOcr`, `unreadableText`, `damaged`, `leftOut`, `hiddenText`, `noPlaces`), `message`, `page`. |
 
 ## Blocks
 

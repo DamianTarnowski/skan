@@ -37,29 +37,88 @@ internal static class XfaForm
         }
         if (all.Length == 0) return null;
         context.Work(all.Length / 16);
+        all = Mended(all, context);
+
+        // What was filled in, by the name of the field. Parts of a form that repeat give several values to one name, in their order.
         var values = new Dictionary<string, Queue<string>>();
-        Walk(all, context, (names, text, _) =>
+        var order = new List<string>();
+        Walk(all, context, new()
         {
-            if (names.Contains("datasets")) Add(values, names[^1], text);
+            OnText = (names, text, _) =>
+            {
+                if (names.IndexOf("datasets") is var at && (at < 0 || at + 1 >= names.Count || names[at + 1] != "data") || string.IsNullOrWhiteSpace(text)) return;
+                if (!values.TryGetValue(names[^1], out var list))
+                {
+                    values[names[^1]] = list = new();
+                    order.Add(names[^1]);
+                }
+                context.Held(2L * text.Length + 50);
+                list.Enqueue(text.Trim());
+            },
         });
+
         var output = new List<Block>();
-        string? caption = null;
-        Walk(all, context, (names, text, isHidden) =>
+        var captions = new Dictionary<string, string>();
+        string? caption = null, group = null;
+        var (isBox, isChoice) = (false, false);
+        List<(bool IsSaved, List<string> Items)> columns = []; // what can be chosen: as it is shown, and as it is kept
+        Walk(all, context, new()
         {
-            if (!names.Contains("template") || !names.Contains("value") || names.Contains("script") || names.Contains("items") || names.Contains("image")) return;
-            text = text.Trim();
-            if (text.Length == 0) return;
-            if (names.Contains("caption")) caption = text;
-            else if (names.Contains("draw")) Say(text, isHidden);
-        }, (field, isHidden) =>
-        {
-            var value = field is not null && values.TryGetValue(field, out var found) && found.TryDequeue(out var next) ? next : null;
-            if (caption is not null || value is not null) Say(caption is null ? value! : value is null ? caption : $"{caption}{(caption[^1] is ':' or '?' ? "" : ":")} {value}", isHidden);
-            caption = null;
+            OnText = (names, text, isHidden) =>
+            {
+                text = text.Trim();
+                if (!names.Contains("template") || text.Length == 0) return;
+                if (names.Contains("items"))
+                {
+                    if (columns.Count == 0 || columns.Count > 4) return;
+                    context.Held(2L * text.Length + 50);
+                    columns[^1].Items.Add(text);
+                }
+                if (!names.Contains("value") || names.Contains("script") || names.Contains("items") || names.Contains("image")) return;
+                if (names.Contains("caption")) caption = text;
+                else if (names.Contains("draw")) Say(text, isHidden);
+            },
+            OnStart = (name, attribute) =>
+            {
+                if (name == "items") columns.Add((attribute == "1", []));
+                else if (name == "checkButton") isBox = true;
+                else if (name == "choiceList") isChoice = true;
+                else if (name == "exclGroup") group = attribute is not null && values.TryGetValue(attribute, out var chosen) && chosen.TryDequeue(out var one) ? one : "";
+            },
+            OnField = (field, isHidden) =>
+            {
+                if (isBox)
+                {
+                    // The first thing that can be chosen means that the box is ticked. Of boxes that exclude each other, the group holds the one that is.
+                    var on = columns.Count > 0 && columns[0].Items.Count > 0 ? columns[0].Items[0] : "1";
+                    var now = group ?? Next(field);
+                    if (caption is not null || now is not null) Say($"{(now == on ? "☒" : "☐")} {caption ?? field}", isHidden);
+                }
+                else
+                {
+                    var value = Next(field);
+                    if (isChoice && value is not null && columns.Count > 1 && columns.Find(c => c.IsSaved).Items is { } kept && columns.Find(c => !c.IsSaved).Items is { } shown && kept.Count == shown.Count && kept.IndexOf(value) is >= 0 and var at) value = shown[at];
+                    context.Work(columns.Sum(c => c.Items.Count) / 8);
+                    if (field is not null && caption is not null) captions.TryAdd(field, caption);
+                    if (caption is not null || value is not null) Say(caption is null ? value! : value is null ? caption : Joined(caption, value), isHidden);
+                }
+                (caption, isBox, isChoice) = (null, false, false);
+                columns.Clear();
+            },
+            OnEnd = name =>
+            {
+                if (name == "exclGroup") group = null;
+            },
         });
         if (output.Count == 0) return null;
-        context.Warn(WarningKind.LeftOut, "The form is drawn by programs of Adobe only (XFA). Its texts and what was filled in are given without their places, and its page, which only says so, was left out.");
+        // What was filled in more often than the form has fields, in a row that was added to it for example.
+        foreach (var name in order) while (values[name].TryDequeue(out var more)) Say(Joined(captions.GetValueOrDefault(name) ?? name, more), false);
+        context.Warn(WarningKind.NoPlaces, "The form is drawn by programs of Adobe only (XFA). Its texts and what was filled in are given without their places, and its page, which only says so, was left out.");
         return output;
+
+        string? Next(string? field) => field is not null && values.TryGetValue(field, out var found) && found.TryDequeue(out var next) ? next : null;
+
+        static string Joined(string caption, string value) => $"{caption}{(caption[^1] is ':' or '?' ? "" : ":")} {value}";
 
         void Say(string text, bool isHidden)
         {
@@ -74,15 +133,56 @@ internal static class XfaForm
         }
     }
 
-    private static void Add(Dictionary<string, Queue<string>> values, string name, string text)
+    /// <summary>Adobe's own program writes "Smith &amp; Son" into the data without saying that the sign means itself, and no reader of XML goes on after that.</summary>
+    private static MemoryStream Mended(MemoryStream xml, ReadContext context)
     {
-        if (string.IsNullOrWhiteSpace(text)) return;
-        if (!values.TryGetValue(name, out var list)) values[name] = list = new();
-        list.Enqueue(text.Trim());
+        var data = xml.GetBuffer().AsSpan(0, (int)xml.Length);
+        context.Work(data.Length / 64);
+        if (data.Length < 4 || data[0] is 0 or 0xFE or 0xFF || data[1] == 0) return xml; // not one byte for a sign
+        MemoryStream? output = null;
+        var done = 0;
+        for (var at = 0; at < data.Length;)
+        {
+            var next = data[at..].IndexOfAny((byte)'&', (byte)'<');
+            if (next < 0) break;
+            at += next;
+            if (data[at] == '<')
+            {
+                if (data[at..].StartsWith("<![CDATA["u8)) at = data[at..].IndexOf("]]>"u8) is >= 0 and var end ? at + end : data.Length;
+                else at++;
+                continue;
+            }
+            var name = data.Slice(at + 1, Math.Min(10, data.Length - at - 1));
+            var length = name.IndexOf((byte)';');
+            at++;
+            if (length > 0 && (name[0] == '#' || name.StartsWith("amp;"u8) || name.StartsWith("lt;"u8) || name.StartsWith("gt;"u8) || name.StartsWith("quot;"u8) || name.StartsWith("apos;"u8))) continue;
+            output ??= new();
+            output.Write(data[done..at]);
+            output.Write("amp;"u8);
+            done = at;
+            if (output.Length > 2L * Largest) return xml;
+        }
+        if (output is null) return xml;
+        output.Write(data[done..]);
+        return output;
     }
 
-    /// <summary>Calls <paramref name="onText"/> for the text of each innermost element with the names of those around it, and <paramref name="onField"/> at the end of each field.</summary>
-    private static void Walk(MemoryStream xml, ReadContext context, Action<List<string>, string, bool> onText, Action<string?, bool>? onField = null)
+    /// <summary>What a walk through the XML tells.</summary>
+    private sealed class Steps
+    {
+        /// <summary>The text of each innermost element with the names of those around it, and whether it is there but not shown.</summary>
+        public required Action<List<string>, string, bool> OnText { get; init; }
+
+        /// <summary>The beginning of some elements, with the one attribute that matters there.</summary>
+        public Action<string, string?>? OnStart { get; init; }
+
+        /// <summary>The end of each field, with its name.</summary>
+        public Action<string?, bool>? OnField { get; init; }
+
+        public Action<string>? OnEnd { get; init; }
+    }
+
+    private static void Walk(MemoryStream xml, ReadContext context, Steps steps)
     {
         xml.Position = 0;
         var names = new List<string>();
@@ -107,13 +207,16 @@ internal static class XfaForm
                         var isField = reader.LocalName == "field";
                         if (isField) fields.Push(reader.GetAttribute("name"));
                         var isShown = reader.GetAttribute("presence") is null or "visible";
+                        if (reader.LocalName is "items" or "exclGroup" or "checkButton" or "choiceList") steps.OnStart?.Invoke(reader.LocalName, reader.GetAttribute(reader.LocalName == "items" ? "save" : "name"));
+                        var isPicture = !reader.IsEmptyElement && reader.GetAttribute("contentType", "http://www.xfa.org/schema/xfa-data/1.0/")?.StartsWith("image/", StringComparison.Ordinal) == true;
                         if (reader.IsEmptyElement)
                         {
-                            if (isField) onField?.Invoke(fields.Pop(), hidden > 0 || !isShown);
+                            if (isField) steps.OnField?.Invoke(fields.Pop(), hidden > 0 || !isShown);
+                            if (reader.LocalName == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
                             if (reader.LocalName is "p" or "br") text.Append(' ');
                             break;
                         }
-                        names.Add(reader.LocalName);
+                        names.Add(isPicture ? "image" : reader.LocalName);
                         if (hidden == 0 && !isShown) hidden = names.Count;
                         if (!IsInline(reader.LocalName)) text.Clear();
                         break;
@@ -124,10 +227,11 @@ internal static class XfaForm
                         if (IsInline(names[^1])) text.Append(names[^1] == "p" ? " " : "");
                         else
                         {
-                            if (text.Length > 0) onText(names, text.ToString(), hidden > 0);
+                            if (text.Length > 0 && names[^1] != "image") steps.OnText(names, text.ToString(), hidden > 0);
                             text.Clear();
                         }
-                        if (names[^1] == "field" && fields.TryPop(out var field)) onField?.Invoke(field, hidden > 0);
+                        if (names[^1] == "field" && fields.TryPop(out var field)) steps.OnField?.Invoke(field, hidden > 0);
+                        if (names[^1] == "exclGroup") steps.OnEnd?.Invoke("exclGroup");
                         if (names.Count == hidden) hidden = 0;
                         names.RemoveAt(names.Count - 1);
                         break;

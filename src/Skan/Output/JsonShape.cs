@@ -42,7 +42,7 @@ internal static class JsonShape
 
     public static readonly (WarningKind Value, string Name)[] Warnings =
     [
-        (WarningKind.NeedsOcr, "needsOcr"), (WarningKind.UnreadableText, "unreadableText"), (WarningKind.Damaged, "damaged"), (WarningKind.LeftOut, "leftOut"), (WarningKind.HiddenText, "hiddenText"),
+        (WarningKind.NeedsOcr, "needsOcr"), (WarningKind.UnreadableText, "unreadableText"), (WarningKind.Damaged, "damaged"), (WarningKind.LeftOut, "leftOut"), (WarningKind.HiddenText, "hiddenText"), (WarningKind.NoPlaces, "noPlaces"),
     ];
 
     public static readonly (ChangeKind Value, string Name)[] Changes =

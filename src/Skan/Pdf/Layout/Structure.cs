@@ -714,7 +714,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             else if (draft.Mark > 0 && draft.Role == BlockRole.Body)
             {
                 var level = lists.Next(draft.Text.AsSpan(0, draft.Mark), draft.IsBullet, draft.Left, draft.Text[^1] == ':');
-                var start = draft.Mark;
+                var start = draft.IsBullet && Lists.IsAnswer(draft.Text[0]) ? 0 : draft.Mark;
                 while (start < draft.Text.Length && draft.Text[start] == ' ') start++;
                 made = new ListItem(draft.Text[start..]) { Marker = draft.IsBullet ? null : draft.Text[..draft.Mark], Level = level, Spans = Shifted(draft.Spans, start), Parts = [.. draft.Parts.Select((p, i) => i == 0 ? p with { Length = Math.Max(0, p.Length - start) } : p with { Start = p.Start - start })] };
             }

@@ -137,6 +137,11 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
             if (file.DictOf(annotation["A"]) is { } action && file.NameOf(action["S"]) == "URI" && Links.Safe(file.TextOf(action["URI"])) is { } address) _page.Links.Add(new(place, address));
             return;
         }
+        if (kind == "Widget" && Inherited(annotation, "FT") is Name { Value: "Btn" } && (file.IntOf(Inherited(annotation, "Ff")) & PushButton) == 0)
+        {
+            Box(annotation, place);
+            return;
+        }
         var look = file.Get(file.DictOf(annotation["AP"])?["N"]);
         if (look is Dict states) look = file.Get(states[file.NameOf(annotation["AS"]) ?? "Off"]);
         if (look is PdfStream form && file.NumbersOf(form.Dict["BBox"], 4) is { } box)
@@ -155,6 +160,19 @@ internal sealed class PageReader(PdfFile file, ReadContext context)
         }
         else if (kind == "FreeText" && file.TextOf(annotation["Contents"]) is { } note) Write(note, place);
         if (kind == "Widget" && _page.Glyphs.Count > before) _page.Fields.Add((before, _page.Glyphs.Count, place));
+    }
+
+    private const int PushButton = 1 << 16; // 12.7.5.2.1
+
+    /// <summary>A box to tick, or one of several that exclude each other. How it is drawn says nothing to a program, often not even a letter; whether it is ticked does.</summary>
+    private void Box(Dict widget, Bounds place)
+    {
+        var state = file.NameOf(widget["AS"]) ?? file.NameOf(Inherited(widget, "V"));
+        var size = Math.Clamp(place.Height * 0.8, 1.5, 14);
+        var (middle, half) = ((place.Left + place.Right) / 2, Math.Min(place.Width, size) / 2);
+        var before = _page.Glyphs.Count;
+        _page.Glyphs.Add(new() { Text = state is null or "Off" ? "☐" : "☒", X0 = middle - half, X1 = middle + half, Y0 = (place.Top + place.Bottom) / 2 + size * 0.35, Y1 = (place.Top + place.Bottom) / 2 + size * 0.35, Size = size, Mark = -1 });
+        _page.Fields.Add((before, before + 1, place));
     }
 
     /// <summary>Sets a text into a box, in letters as large as fit in, for want of anything that says how.</summary>

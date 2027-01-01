@@ -91,6 +91,49 @@ public class SignalsTests
         Assert.Contains("5213456784", Form("5213456784", "9990001122").ToText());
         Assert.Contains("9990001122", Form("5213456784", "9990001122").ToText());
         Assert.Equal("ID: 5213456784", Form("5213456784", "5213456784", "1 g ").ToText().Trim());
+        // The label and the value are printed in one piece, and the box of the field begins over the label.
+        Assert.Equal("ID: No. 5213456784", Form("5213456784", "No. 5213456784").ToText().Trim());
+        Assert.Equal("ID: 184,500.00 PLN", Form("184,500.00", "184,500.00 PLN").ToText().Trim());
+        Assert.Contains("52", Form("52", "152.10").ToText().Split([' ', '\n']));
+    }
+
+    [Fact]
+    public void Boxes_to_tick_say_whether_they_are_ticked()
+    {
+        var document = Strict.Read(With(b =>
+        {
+            // One is drawn with a letter, one with lines, one not at all; two exclude each other; a button to press is none of them.
+            var tick = b.Stream($"/Type/XObject/Subtype/Form/BBox[0 0 12 12]/Resources<</Font {b.Fonts()} 0 R>>", Bytes("BT /F1 10 Tf 2 2 Td (x) Tj ET"));
+            var lines = b.Stream("/Type/XObject/Subtype/Form/BBox[0 0 12 12]", Bytes("1 1 m 11 11 l 1 11 m 11 1 l S"));
+            string Box(int y, string more) => $"{b.Add($"<</Type/Annot/Subtype/Widget/FT/Btn/T(b{y})/Rect[72 {y - 2} 84 {y + 10}]{more}>>")} 0 R ";
+            var choice = b.Add("<</FT/Btn/Ff 49152/T(kind)/V/seller>>");
+            b.Page(At(90, 700, "pays VAT") + At(90, 680, "has a proxy") + At(90, 660, "lives abroad") + At(90, 640, "seller") + At(90, 620, "buyer") + At(72, 600, "o", 10) + At(90, 600, "Send"),
+                $"/Annots[{Box(700, $"/V/Yes/AS/Yes/AP<</N<</Yes {tick} 0 R>>>>")}{Box(680, $"/V/On/AS/On/AP<</N<</On {lines} 0 R>>>>")}{Box(660, "/V/Off/AS/Off")}{Box(640, $"/Parent {choice} 0 R/AS/seller")}{Box(620, $"/Parent {choice} 0 R/AS/Off")}{Box(600, "/Ff 65536")}]");
+        }));
+        Assert.Equal(["☒ pays VAT", "☒ has a proxy", "☐ lives abroad", "☒ seller", "☐ buyer", "o Send"], document.Blocks.OfType<TextBlock>().Select(b => b.Text));
+        Assert.Contains("- ☒ has a proxy", document.ToMarkdown());
+    }
+
+    private static Document Xfa(string xml) => Strict.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", System.Text.Encoding.UTF8.GetBytes(xml))} 0 R>>"; }));
+
+    [Fact]
+    public void A_form_of_adobe_gives_choices_as_people_see_them_boxes_and_every_value()
+    {
+        // The bare "&" is how Adobe's own program writes it.
+        var document = Xfa("""
+            <xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template><subform><draw><value><text>Lease &amp; deposit</text></value></draw>
+            <field name="landlord"><caption><value><text>Landlord</text></value></caption></field>
+            <field name="tenant"><caption><value><text>Tenant</text></value></caption></field>
+            <field name="use"><ui><choiceList/></ui><caption><value><text>Used for</text></value></caption><items><text>living</text><text>an office</text></items><items save="1" presence="hidden"><text>1</text><text>2</text></items></field>
+            <field name="garage"><ui><checkButton/></ui><caption><value><text>with a garage</text></value></caption><items><integer>1</integer><integer>0</integer></items></field>
+            <field name="cellar"><ui><checkButton/></ui><caption><value><text>with a cellar</text></value></caption><items><integer>1</integer><integer>0</integer></items></field>
+            <exclGroup name="pays"><field><ui><checkButton shape="round"/></ui><caption><value><text>monthly</text></value></caption><items><text>M</text></items></field>
+            <field><ui><checkButton shape="round"/></ui><caption><value><text>once a year</text></value></caption><items><text>Y</text></items></field></exclGroup></subform></template>
+            <xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><lease><landlord>Nowak & Son</landlord><tenant>Kowalska</tenant><tenant>Lis</tenant><use>2</use><garage>1</garage><cellar>0</cellar><pays>Y</pays>
+            <seal xfa:contentType="image/png">iVBORw0KGgo=</seal><note><![CDATA[R&D]]></note></lease></xfa:data><lists><code>17</code></lists></xfa:datasets></xdp:xdp>
+            """);
+        Assert.Equal(["Lease & deposit", "Landlord: Nowak & Son", "Tenant: Kowalska", "Used for: an office", "☒ with a garage", "☐ with a cellar", "☐ monthly", "☒ once a year", "Tenant: Lis", "note: R&D"], document.Blocks.Select(b => ((Paragraph)b).Text));
+        Assert.Equal([WarningKind.NoPlaces], document.Warnings.Select(w => w.Kind));
     }
 
     [Fact]

@@ -162,6 +162,8 @@ public enum WarningKind
     LeftOut,
     /// <summary>There is text people would not see. It may be meant to steer a language model.</summary>
     HiddenText,
+    /// <summary>The text is all there, but the file does not say where on its pages it stands, so there are no places.</summary>
+    NoPlaces,
 }
 
 /// <summary>Something to know about the document that was read.</summary>

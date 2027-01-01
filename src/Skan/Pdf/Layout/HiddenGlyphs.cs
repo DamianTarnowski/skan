@@ -82,16 +82,37 @@ internal static class HiddenGlyphs
                 if (Holds(place, (g.X0 + g.X1) / 2 + sin * g.Size * 0.3, (g.Y0 + g.Y1) / 2 - cos * g.Size * 0.3, 1)) printed.Add(i);
             }
             if (printed.Count == 0) continue;
-            var isCopy = printed.Count <= most && Written(own) is var value && Written(printed) == value;
+            if (own.Count == 1 && glyphs[own[0]].Text is "☒" or "☐")
+            {
+                // The empty box is often a letter of the page, and the field over it says what became of it.
+                foreach (var i in printed) if (glyphs[i].Text is "☐" or "□" or "❏" or "❐" or "❑" or "❒" or "■" or "▪" or "▫" or "○" or "❍") glyphs[i].IsCopy = true;
+                continue;
+            }
+            var isCopy = printed.Count <= most && IsWithin(Written(own), Written(printed));
             for (var i = from; i < to; i++) if (glyphs[i].Hidden is null) (glyphs[i].IsCopy, glyphs[i].IsApart) = (isCopy, !isCopy); // with the spaces
         }
 
         string Written(List<int> indexes)
         {
             context.Work(indexes.Count);
-            return string.Concat(WordBuilder.Words(page, 0, indexes).Select(w => w.Text));
+            return string.Join(' ', WordBuilder.Words(page, 0, indexes).Select(w => w.Text));
         }
+
+        // The box of a field may reach over the end of its label: "No. 5213456784" is printed and the field holds the number alone.
+        static bool IsWithin(string value, string all)
+        {
+            if (all.Replace(" ", "") == value.Replace(" ", "")) return true;
+            if (value.Length > LongestInLabel) return all.EndsWith(" " + value, StringComparison.Ordinal) || all.StartsWith(value + " ", StringComparison.Ordinal);
+            for (var at = all.IndexOf(value, StringComparison.Ordinal); at >= 0; at = all.IndexOf(value, at + 1, StringComparison.Ordinal))
+                if (!IsCut(all, at) && !IsCut(all, at + value.Length)) return true;
+            return false;
+        }
+
+        // Whether a place lies inside a word or a number, so that "52" is not found in "152" or in "52.10".
+        static bool IsCut(string text, int at) => at > 0 && at < text.Length && text[at - 1] != ' ' && text[at] != ' ' && (char.IsLetterOrDigit(text[at - 1]) || char.IsLetterOrDigit(text[at])) && text[at - 1] is not (':' or '(');
     }
+
+    private const int LongestInLabel = 200;
 
     private static bool IsLike(HashSet<int> colours, int colour)
     {

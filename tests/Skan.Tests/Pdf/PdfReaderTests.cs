@@ -917,7 +917,7 @@ public class PdfReaderTests
             """;
         var document = Strict.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", Bytes(xml))} 0 R>>"; }));
         Assert.Equal(["Request for leave", "Name: Anna Nowak", "How many days? 5"], document.Blocks.Select(b => ((Paragraph)b).Text));
-        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.LeftOut);
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.NoPlaces);
     }
 
     // ---- pages ----
