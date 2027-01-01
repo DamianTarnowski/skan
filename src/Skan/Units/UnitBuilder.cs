@@ -121,6 +121,10 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             var again = first + 1;
             while (again < leads.Count && !(leads[again].Marks is [var other, ..] && other.Word == mark.Word && other.Order == mark.Order && other.Digits == mark.Digits && other.Around == mark.Around)) again++;
             if (again == leads.Count) continue;
+            // Where the contents are a table, the first number is that of the text itself, and the same number comes again only in an annex.
+            var sentences = 0;
+            for (var k = first; k < again; k++) if (leads[k] is { EndsSentence: true, Length: > 150 }) sentences++;
+            if (sentences > 1 + (again - first) / 20) continue;
             for (var k = first; k < again; k++) leads[k].Marks = [];
             i = again;
         }

@@ -92,7 +92,7 @@ internal static class Citation
 
     /// <summary>4.2 says already that it lies in 4, and Section 1.2 needs no Article I.</summary>
     private static bool IsImplied(Provision unit, Provision above) =>
-        unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(above.Number + ".", StringComparison.Ordinal));
+        unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(KeyOf(above) + ".", StringComparison.Ordinal));
 
     private static bool Agrees(Provision unit, Step step) => ((step.Kinds & 1 << (int)unit.Kind) != 0 || (step.Kinds & Article) != 0 && unit.Mark.Digits == Digits.Dotted) && (KeyOf(unit) is var key && (key == step.Number || key == step.Worth) || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
 

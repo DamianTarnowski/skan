@@ -31,6 +31,7 @@ internal sealed class MarkReader(Tongue tongue)
         }
         var from = FirstAnnex(text.Text);
         if (from > 0) to.Add(Part(index, text, 0, from));
+        else from = FirstClauses(to, index, text);
         for (var at = from + 1; at < text.Text.Length && _looks > 0; at++)
         {
             var next = Cut(text.Text, at);
@@ -46,6 +47,34 @@ internal sealed class MarkReader(Tongue tongue)
         }
         to.Add(Part(index, text, from, text.Text.Length));
     }
+
+    /// <summary>"ARTICLE V INTELLECTUAL PROPERTY 5.1 Inventions. …", where the title and its first clause were read as one paragraph: the place of the last of such clauses. Those before it are added.</summary>
+    private int FirstClauses(List<Lead> to, int index, TextBlock block)
+    {
+        var (from, text) = (0, block.Text);
+        for (var depth = 0; depth < 3; depth++)
+        {
+            Take(from == 0 ? (block as ListItem)?.Marker : null, block, from, Math.Min(text.Length, from + 60));
+            var end = 0;
+            if (One(ref end, [], hasMarker: from == 0 && block is ListItem { Marker: not null }) is not { Digits: Digits.Number or Digits.Dotted or Digits.UpperRoman, Order: { Raised: 0, Letters: "" } } mark) break;
+            var first = $" {(mark.Digits == Digits.Dotted ? mark.Number : mark.Order.Main.ToString(CultureInfo.InvariantCulture))}.1";
+            var at = text.AsSpan(from, Math.Min(text.Length - from, LongestTitle)).IndexOf(first, StringComparison.Ordinal);
+            if (at <= 0) break;
+            at += from;
+            var next = at + first.Length;
+            if (next < text.Length && text[next] == '.') next++;
+            if (next + 1 >= text.Length || text[next] != ' ' || !(char.IsUpper(text[next + 1]) || text[next + 1] is '“' or '„' or '"' or '(')) break;
+            // "Article 5 and Section 5.1 Payment" only speaks of it.
+            var word = at;
+            while (word > from && char.IsLetter(text[word - 1])) word--;
+            if (word < at && (char.IsLower(text[word]) || UnitWords.Starts.ContainsKey(text[word..at].ToUpperInvariant()))) break;
+            to.Add(Part(index, block, from, at + 1));
+            from = at + 1;
+        }
+        return from;
+    }
+
+    private const int LongestTitle = 160;
 
     /// <summary>"Annexes to the regulation of … (Journal of Laws item 377) Annex 1": where the journal prints the line of all annexes and the name of the first one as one paragraph, the place of that name.</summary>
     private static int FirstAnnex(string text)
@@ -442,7 +471,9 @@ internal sealed class MarkReader(Tongue tongue)
             while (char.IsAsciiDigit(At(note)) && note - at < 3) note++;
             var noted = around != Around.None && note > at && At(note) == ')';
             if (noted) at = note + 1;
-            if (!Free(at)) return null;
+            // "2.TERM AND RENEWAL": some programs lose the space.
+            var isStuck = around == Around.Dot && from == 0 && number is { Digits: Digits.Number, Number.Length: <= 2 } && char.IsUpper(At(at)) && char.IsLetter(At(at + 1));
+            if (!Free(at) && !isStuck) return null;
             if (around == Around.None)
             {
                 // "2.5 million" is no clause, "2.5 Payment" may be; a number alone is one only in front of a title.

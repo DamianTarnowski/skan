@@ -41,14 +41,14 @@ public sealed partial class ProvisionTree
     private ProvisionTree(Document document)
     {
         (Document, _finder) = (document, new(document));
-        Tongue = UnitWords.Language(document.Blocks);
+        (Tongue, var isContract) = UnitWords.Look(document.Blocks);
         foreach (var byNumbers in (ReadOnlySpan<bool>)[false, true])
         {
             var leads = Leads();
-            if (byNumbers && !MayBeByNumbers(leads)) break;
+            if (byNumbers && !MayBeByNumbers(leads, isContract)) break;
             var builder = new UnitBuilder(this, leads, Tongue, byNumbers);
             var roots = builder.Build();
-            if (byNumbers ? !IsByNumbers(roots, leads) : builder.Mains < 2 || builder.InOrder == 0 || AreOnlyNames(roots)) continue;
+            if (byNumbers ? !(isContract ? AreClauses(roots) : IsByNumbers(roots, leads)) : builder.Mains < 2 || builder.InOrder == 0 || AreOnlyNames(roots)) continue;
             _roots = roots;
             _all = [.. InOrder(roots)];
             break;
@@ -79,7 +79,23 @@ public sealed partial class ProvisionTree
     private static bool AreOnlyNames(List<Provision> roots) =>
         InOrder(roots).Where(u => u is { Kind: ProvisionKind.Article or ProvisionKind.Section or ProvisionKind.Clause, IsQuoted: false, Mark.Word: not null }).Count(u => u.Title is null || u.LastBlock > u.FirstBlock && u.Inside is not [{ Mark.Word: not null }, ..]) < 2;
 
-    private static bool MayBeByNumbers(List<Lead> leads) => leads.Count(l => l.Marks is [{ Digits: Digits.Dotted }, ..]) >= 3;
+    private static bool MayBeByNumbers(List<Lead> leads, bool isContract) => leads.Count(l => l.Marks is [{ Digits: Digits.Dotted }, ..] || isContract && l.Marks is [{ Digits: Digits.Number, Word: null }, ..]) >= 3;
+
+    /// <summary>Whether the numbers of a contract are those of its clauses: a few at least, and nearly each of them right after the one before.</summary>
+    private static bool AreClauses(List<Provision> roots)
+    {
+        var (all, inOrder) = (0, 0);
+        Provision? last = null;
+        foreach (var clause in roots)
+        {
+            if (clause.Kind != ProvisionKind.Clause) continue;
+            all++;
+            // 3.1 after 2.9 is in order too, where the titles have no numbers.
+            if (clause.Mark.Order.IsFirst && (last is null || clause.Mark.Digits == Digits.Dotted) || last is not null && clause.Mark.Order.Follows(last.Mark.Order)) inOrder++;
+            last = clause;
+        }
+        return all >= 3 && inOrder * 4 >= all * 3;
+    }
 
     /// <summary>
     /// Whether numbers alone make a contract. A paper or a manual has numbers on its headings too, but the text under them has none; in a contract nearly every paragraph is numbered, and those
