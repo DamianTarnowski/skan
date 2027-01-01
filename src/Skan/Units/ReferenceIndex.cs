@@ -116,11 +116,11 @@ internal sealed class ReferenceIndex
         var before = printed.Start;
         while (before > 0 && char.IsWhiteSpace(text[before - 1])) before--;
         // A title that got into the middle of a paragraph: "… in any period. Section 7.2 Right of First Refusal."
-        if (printed.Start > 1 && !(before < printed.Start && text[before - 1] == '.' && printed.Steps[0].Rank is >= (int)ProvisionKind.Article and <= (int)ProvisionKind.Clause && printed.End < text.Length && text[printed.End] is ' ' or '.')) return false;
+        if (before > 0 && printed.Start > 1 && !(before < printed.Start && text[before - 1] == '.' && printed.Steps[0].Rank is >= (int)ProvisionKind.Article and <= (int)ProvisionKind.Clause && printed.End < text.Length && text[printed.End] is ' ' or '.')) return false;
         var next = printed.End;
         while (next < text.Length && (char.IsWhiteSpace(text[next]) || text[next] is '.' or ':' or '-' or '–' or '—' or '[' or '(')) next++;
         if (printed.Steps.Length == 1 && printed.Whose == Whose.Unsaid && (next >= text.Length || char.IsUpper(text[next]))) return true;
-        if (printed.Start > 1) return false;
+        if (before > 0 && printed.Start > 1) return false;
         return block is Heading || printed.Whose == Whose.Unsaid && printed.Steps[0].Rank <= (int)ProvisionKind.Clause && text.Length < LongestTitle && text.TrimEnd() is var line && line[^1] is not ('.' or ';' or ':' or ',');
     }
 
