@@ -438,4 +438,17 @@ public class ContractTests
         // Over the whole contract it is only the name it was filed under, also when every page says so.
         Assert.Equal("Clause 2", Assert.Single(Lines("EXHIBIT 10.4\n" + Preamble + clauses + "EXHIBIT 10.4\n4. Notices. They shall be in writing.").Provisions().Find("Clause 2")).Address);
     }
+
+    [Fact]
+    public void A_clause_starts_a_paragraph_also_without_a_gap()
+    {
+        string[] lines =
+        [
+            "4.4 Oil. The Harbour shall deliver the oil before the first day of each", "month, and the sum due for it is 2.5 per cent of the wage, or", "2.5 Million in the coins of the town.",
+            "4.5 Survival. What is said in this part is good also after the end.", "4.6. \"Lamp\" means the lamp at the top, and its height above the sea is", "3.14 Metres more than that of the old one.", "5.1 Notices. They shall be in writing.",
+        ];
+        var page = string.Concat(lines.Select((line, i) => PdfBuilder.At(72, 740 - i * 12, line)));
+        var document = Assert.IsType<ReadResult.Done>(Document.Read(PdfBuilder.OnePage(page))).Document;
+        Assert.Equal(["4.4 Oil.", "4.5 Surv", "4.6. \"La", "5.1 Noti"], Shown(document).Split('\n').Select(t => t[..8]));
+    }
 }

@@ -103,6 +103,15 @@ internal static class Lists
         return isClosed && (text.Length == 1 && char.IsAsciiLetter(text[0]) || text.Length <= 5 && (!text.ContainsAnyExcept("ivxl") || !text.ContainsAnyExcept("IVXL")));
     }
 
+    /// <summary>Whether a line starts as a clause or a section does: "4.5 Survival.", "14.9. Each of". Not "2.5 Million" and not "3.14 is", when the line before it has ended.</summary>
+    public static bool IsClause(List<LayoutWord> words)
+    {
+        if (words.Count < 2 || words[1].Text is not [var first, ..] || !(char.IsUpper(first) || first is '\u201C' or '\u201E' or '"' && words[1].Text.Length > 1 && char.IsUpper(words[1].Text[1]))) return false;
+        var text = words[0].Text.AsSpan();
+        if (!char.IsAsciiDigit(text[0]) || !text.TrimEnd('.').Contains('.') || words[1].Text is "Million" or "Billion" or "Mio" or "Mrd") return false;
+        return IsNumber([words[0]], out _);
+    }
+
     /// <summary>Whether most of the numbers go on as those of clauses do: 1.2 after 1.1, 1.1.1 after 1.1, 2 or 2.1 after 1.4, with up to two missing. Letters are not looked at.</summary>
     public static bool CountOn(List<string> numbers)
     {
