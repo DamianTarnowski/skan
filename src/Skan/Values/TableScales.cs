@@ -24,6 +24,8 @@ internal enum CellContent : byte
     WithUnit,
     /// <summary>2026 EUR, which over a column is a year and otherwise an amount.</summary>
     YearWithUnit,
+    /// <summary>2026 alone, which may be either as well.</summary>
+    Year,
 }
 
 /// <summary>
@@ -41,7 +43,7 @@ internal sealed class TableScales(ScaleReader reader)
     private static readonly FrozenSet<string> Short = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
         "nota", "noty", "nocie", "note", "notes", "anhang", "ziffer", "tz", "lp", "nr", "no", "poz", "pos", "strona", "str", "page", "seite");
 
-    private const int LongestShort = 12;
+    private const int LongestShort = 12, LongestNumber = 4;
 
     /// <summary>Words in the name of a row whose number is rather none of money.</summary>
     private static readonly FrozenSet<string> Doubtful = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
@@ -53,7 +55,28 @@ internal sealed class TableScales(ScaleReader reader)
     public sealed class Headings
     {
         internal CellScale Whole;
-        internal readonly Dictionary<int, Scale> Columns = [];
+        private readonly Dictionary<int, Scale> _columns = [];
+        private readonly Dictionary<string, int> _scaled = []; // how many columns leave out noughts, by currency
+
+        internal IReadOnlyDictionary<int, Scale> Columns => _columns;
+
+        internal int Size => _columns.Count + Without.Count;
+
+        internal void Set(int place, Scale scale)
+        {
+            if (_columns.TryGetValue(place, out var known)) Count(known, -1);
+            _columns[place] = scale;
+            Count(scale, 1);
+
+            void Count(Scale one, int by)
+            {
+                if (one.Noughts > 0) _scaled[one.Money ?? ""] = _scaled.GetValueOrDefault(one.Money ?? "") + by;
+            }
+        }
+
+        /// <summary>Whether some column has noughts left out of the same currency, or of one that is not told.</summary>
+        internal bool HasScaled(string? money) => _scaled.GetValueOrDefault("") > 0 || _scaled.GetValueOrDefault(money ?? "") > 0;
+
         internal readonly HashSet<int> Without = []; // columns of notes, numbers and percentages
         internal bool HasAmounts;
     }
@@ -69,9 +92,10 @@ internal sealed class TableScales(ScaleReader reader)
         var scales = new CellScale[cells.Count];
         Array.Fill(scales, CellScale.None);
         var own = headings = new Headings { Whole = over.Whole };
-        foreach (var (place, scale) in over.Columns) own.Columns[place] = scale;
+        foreach (var (place, scale) in over.Columns) own.Set(place, scale);
         own.Without.UnionWith(over.Without);
         if (cells.Count == 0) return scales;
+        TellYears(cells, contents);
         if (table.Name is { } name && reader.Read(name, ScalePlace.Caption) is { } named) own.Whole = new(named.Noughts, true);
         int[] places = [.. new SortedSet<int>(cells.Select(c => c.Column))];
         if (units is not null)
@@ -79,7 +103,7 @@ internal sealed class TableScales(ScaleReader reader)
             var filled = new SortedSet<int>();
             for (var c = 0; c < contents.Length; c++) if (contents[c] != CellContent.Other) filled.Add(cells[c].Column);
             if (filled.Count != units.Count) own.Whole = CellScale.None; // it cannot be told which is of which
-            else foreach (var (place, unit) in filled.Zip(units)) own.Columns[place] = unit;
+            else foreach (var (place, unit) in filled.Zip(units)) own.Set(place, unit);
         }
         var section = own.Whole;
         var isFirstOfAmounts = false; // no names of rows before them
@@ -102,7 +126,8 @@ internal sealed class TableScales(ScaleReader reader)
                 continue;
             }
             own.HasAmounts = true;
-            var (row, isDoubtful) = NameOf(from, i);
+            var (row, isDoubtful, isPercentage) = NameOf(from, i);
+            if (isPercentage) continue;
             for (var c = from; c < i; c++)
             {
                 var column = cells[c].Column;
@@ -112,17 +137,11 @@ internal sealed class TableScales(ScaleReader reader)
                     : !own.Columns.TryGetValue(column, out var unit) ? section
                     : unit.Noughts > 0 ? new(unit.Noughts, true)
                     // EUR beside TEUR is meant as it stands. EUR, USD and CHF side by side under "in thousands" only tell the currencies.
-                    : IsBesideScaled(unit) ? CellScale.None : section with { IsSure = false };
+                    : own.HasScaled(unit.Money) ? CellScale.None : section with { IsSure = false };
                 if (scale.Noughts > 0) scales[c] = scale with { IsSure = scale.IsSure && row is not { Noughts: 0 } && !isDoubtful, IsOfAmount = true };
             }
         }
         return scales;
-
-        bool IsBesideScaled(Scale money)
-        {
-            foreach (var other in own.Columns.Values) if (other.Noughts > 0 && (other.Money is null || other.Money == money.Money)) return true;
-            return false;
-        }
 
         void Header(int from, int to)
         {
@@ -137,7 +156,7 @@ internal sealed class TableScales(ScaleReader reader)
                     if (isWhole && scale.Noughts > 0) own.Whole = section = new(scale.Noughts, true);
                     if (!isWhole || cell.ColumnSpan == 1 && isFirstOfAmounts) Each(cell, place =>
                     {
-                        if (!own.Columns.TryGetValue(place, out var known) || scale.Noughts > 0 || known.Noughts == 0) own.Columns[place] = scale;
+                        if (!own.Columns.TryGetValue(place, out var known) || scale.Noughts > 0 || known.Noughts == 0) own.Set(place, scale);
                         own.Without.Remove(place);
                     });
                 }
@@ -163,25 +182,71 @@ internal sealed class TableScales(ScaleReader reader)
                 {
                     if (scale is { } said) section = said.Noughts > 0 ? new(said.Noughts, true) : section with { IsSure = section.Noughts == 0 };
                 }
-                else if (scale is { } other) Each(cells[c], place => { own.Columns[place] = other; own.Without.Remove(place); });
+                else if (scale is { } other) Each(cells[c], place => { own.Set(place, other); own.Without.Remove(place); });
                 else if (HasNoAmounts(cells[c].Text)) Each(cells[c], place => own.Without.Add(place));
             }
         }
 
         // What the name of a row says, and whether it speaks of something else than money.
-        (Scale? Scale, bool IsDoubtful) NameOf(int from, int to)
+        (Scale? Scale, bool IsDoubtful, bool IsPercentage) NameOf(int from, int to)
         {
             for (var c = from; c < to; c++)
             {
                 var text = cells[c].Text;
-                if (contents[c] == CellContent.Amount && !text.AsSpan().ContainsAnyExcept(Numeric)) return (null, false);
+                if (contents[c] == CellContent.Amount && !text.AsSpan().ContainsAnyExcept(Numeric))
+                {
+                    // The number of the row, with its name after it.
+                    if (c == from && c + 1 < to && text.Length <= LongestNumber && contents[c + 1] == CellContent.Other && text.AsSpan().IndexOfAny('-', '(') < 0 && cells[c + 1].Text.AsSpan().ContainsAnyExcept(Numeric)) continue;
+                    return (null, false, false);
+                }
                 if (string.IsNullOrWhiteSpace(text)) continue;
-                if (reader.Read(text, ScalePlace.Label) is { } scale) return (scale, false);
-                if (text.Contains("%)", StringComparison.Ordinal) || text.Contains("%]", StringComparison.Ordinal) || text.Contains("per share", StringComparison.OrdinalIgnoreCase) || text.Contains("je Aktie", StringComparison.OrdinalIgnoreCase)) return (null, true);
-                foreach (var word in text.AsSpan().EnumerateWords()) if (Doubtful.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text.AsSpan(word))) return (null, true);
-                return (null, false);
+                if (reader.Read(text, ScalePlace.Label) is { } scale) return (scale, false, false);
+                if (IsOfPercents(text)) return (null, false, true);
+                if (text.Contains("%)", StringComparison.Ordinal) || text.Contains("%]", StringComparison.Ordinal) || text.Contains("per share", StringComparison.OrdinalIgnoreCase) || text.Contains("je Aktie", StringComparison.OrdinalIgnoreCase)) return (null, true, false);
+                foreach (var word in text.AsSpan().EnumerateWords()) if (Doubtful.GetAlternateLookup<ReadOnlySpan<char>>().Contains(text.AsSpan(word))) return (null, true, false);
+                return (null, false, false);
             }
-            return (null, false);
+            return (null, false, false);
+        }
+    }
+
+    /// <summary>"Margin %" and "Margin (%)", but not "Loan at 5%".</summary>
+    private static bool IsOfPercents(ReadOnlySpan<char> text)
+    {
+        text = text.TrimEnd(" )]:\u00A0");
+        return text is [.., '%'] && text[..^1].TrimEnd() is var before && (before.IsEmpty || !char.IsAsciiDigit(before[^1]));
+    }
+
+    /// <summary>
+    /// Tells years from amounts such as 2000. In a column that has amounts it is one too, when the rest of its row has amounts, or when the headings speak of quite other years. What is left is a year.
+    /// </summary>
+    private static void TellYears(IReadOnlyList<TableCell> cells, CellContent[] contents)
+    {
+        if (!contents.Contains(CellContent.Year)) return;
+        var (columns, years, hasAmounts) = (new HashSet<int>(), new HashSet<int>(), false);
+        for (var c = 0; c < contents.Length; c++) if (contents[c] == CellContent.Amount) columns.Add(cells[c].Column);
+        for (var i = 0; i < contents.Length;)
+        {
+            var (from, isOfAmounts, hasName) = (i, false, false);
+            for (; i < contents.Length && cells[i].Row == cells[from].Row; i++)
+            {
+                isOfAmounts |= contents[i] is CellContent.Amount or CellContent.WithUnit;
+                hasName |= contents[i] == CellContent.Other && cells[i].Text.AsSpan().ContainsAnyExcept(Numeric);
+            }
+            for (var c = from; c < i; c++)
+            {
+                if (contents[c] != CellContent.Year) continue;
+                var year = YearOf(cells[c].Text);
+                if (!hasAmounts && !isOfAmounts) years.Add(year);
+                contents[c] = columns.Contains(cells[c].Column) && (isOfAmounts || hasAmounts && hasName && years.Count > 0 && !years.Contains(year) && !years.Contains(year - 1) && !years.Contains(year + 1)) ? CellContent.Amount : CellContent.Other;
+            }
+            hasAmounts |= isOfAmounts;
+        }
+
+        static int YearOf(string text)
+        {
+            var at = text.AsSpan().IndexOfAnyInRange('0', '9');
+            return at >= 0 && at + 4 <= text.Length && int.TryParse(text.AsSpan(at, 4), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var year) ? year : 0;
         }
     }
 

@@ -140,7 +140,7 @@ public class ScaleTests
         var table = Table(["", "2026"], ["Kasa", "1 234"]);
         var document = With(new Paragraph("Kwoty w sprawozdaniu przedstawiono w tysiącach złotych."), new Paragraph("a"), new Paragraph("b"), new Paragraph("c"), table);
         Assert.Equal("?", Scales(document));
-        Assert.Equal((QuoteMatchKind.Uncertain, 1000m), Assert.Single(document.LocateNumber(1_234_000)) is var match ? (match.Kind, match.Scale) : default);
+        Assert.Equal((QuoteMatchKind.Uncertain, null), Assert.Single(document.LocateNumber(1_234_000)) is var match ? (match.Kind, match.Scale) : default);
         Assert.Equal("1", Scales(document with { Blocks = [new Paragraph("Other amounts are presented in millions of euros."), .. document.Blocks] }));
     }
 
@@ -168,6 +168,70 @@ public class ScaleTests
         Assert.Equal(1, Assert.Single(With(new Paragraph("Bez tabeli w tys. zł")).Chunks()).Scale);
     }
 
+    // What a review by another program found.
+    [Fact]
+    public void A_full_amount_behind_a_cell_is_not_to_be_multiplied()
+    {
+        var document = With(new Table(3, 2, [new(0, 0, "in thousands"), new(0, 1, "2025"), new(1, 0, "Sales"), new(1, 1, "1 235") { Number = 1_234_567 }, new(2, 0, "Costs"), new(2, 1, "1 235") { Number = 1_234.5 }]) { HeaderRows = 1 });
+        var table = (Table)document.Blocks[0];
+        Assert.Equal([null, null, null, 1_234_567m, null, 1_234_500m], table.Values().Zip(document.ScalesOf(table), (v, s) => v * s).Select((v, i) => i == 1 ? null : v));
+        Assert.Equal(1000, Assert.Single(document.LocateNumber(1_234_567)).Scale); // of what is printed
+    }
+
+    [Theory]
+    [InlineData("12 million EUR", "1")]
+    [InlineData("1 234 TEUR", "1")]
+    [InlineData("Amounts are in euros, not in thousands of euros.", "1")]
+    [InlineData("Kwoty w zł, a nie w tys. zł", "1")]
+    [InlineData("31.12.2025 TEUR", "1000")]
+    [InlineData("2025 TEUR", "1000")]
+    [InlineData("TEUR1)", "1000")]
+    [InlineData("In thousands of euros, unless otherwise stated", "1000")]
+    public void Only_a_heading_over_a_table_is_one(string line, string scale) => Assert.Equal(scale, Scales(With(new Paragraph(line), Table(["Item", "2025"], ["Sales", "7"]))));
+
+    [Theory]
+    [InlineData("Revenue", "10", "1000000")]
+    [InlineData("Margin %", "12", "1")]
+    [InlineData("Margin (%)", "12", "1")]
+    [InlineData("Number of employees", "12", "?")]
+    public void The_name_of_a_row_may_say_that_it_is_no_money(string name, string value, string scale) => Assert.Equal(scale, Scales(With(Table(["in millions", "2025"], [name, value]))));
+
+    [Fact]
+    public void A_numbered_row_has_its_name_after_the_number()
+    {
+        var document = With(new Paragraph("in millions"), Table(["No.", "Item", "2025"], ["1", "Profit (in thousands)", "7"], ["2", "Sales", "8"]));
+        Assert.Equal("7", Assert.Single(document.LocateNumber(7_000)).Text);
+        Assert.Equal("8", Assert.Single(document.LocateNumber(8_000_000)).Text);
+    }
+
+    [Fact]
+    public void An_amount_may_look_like_a_year()
+    {
+        var over = new Paragraph("in thousands");
+        Assert.Equal("1000 1000", Scales(With(over, Table(["Item", "2025"], ["Sales", "7"], ["Cost", "2050"]))));
+        Assert.Equal("1000 1000 1000 1000", Scales(With(over, Table(["Item", "2025", "2024"], ["Sales", "7", "8"], ["Cost", "2025", "8"]))));
+        // A heading in the middle, and a column of years.
+        Assert.Equal("1000 1000 1 1 1000 1000", Scales(With(over, Table(["Item", "2025", "2024"], ["Sales", "7", "8"], ["Costs", "2025", "2024"], ["Rent", "3", "4"]))));
+        Assert.Equal("1 1000 1 1000", Scales(With(over, Table(["Name", "Founded", "Sales"], ["One", "1999", "7"], ["Two", "2004", "8"]))));
+    }
+
+    [Fact]
+    public void A_loss_with_its_currency_is_printed_in_full()
+    {
+        var document = With(Table(["in thousands", "2025"], ["Loss", "-$5"], ["Other", "$7"], ["Sales", "9"]));
+        Assert.Equal("1 1 1000", Scales(document));
+        Assert.Empty(document.LocateNumber(-5_000));
+    }
+
+    [Fact]
+    public void A_scale_that_is_only_likely_is_not_told_as_sure()
+    {
+        var document = With(new Paragraph("All amounts are presented in thousands of euros."), new Paragraph("One."), new Paragraph("Two."), new Paragraph("Three."), new Paragraph("Four."), Table(["Item", "2025"], ["Sales", "7"]));
+        Assert.Equal("?", Scales(document));
+        Assert.Null(Assert.Single(document.LocateNumber(7)).Scale);
+        Assert.Equal(QuoteMatchKind.Uncertain, Assert.Single(document.LocateNumber(7_000)).Kind);
+    }
+
     [Fact]
     public void A_table_of_another_document_is_refused() => Assert.Throws<ArgumentException>(() => With().ScalesOf(Table(["a"], ["1"])));
 
@@ -182,9 +246,15 @@ public class ScaleTests
             With([.. Enumerable.Range(0, 20).Select(_ => new Paragraph(string.Concat(Enumerable.Repeat("w mln zł ", 20_000))))]),
             With([.. Enumerable.Range(0, Many).Select(i => i % 2 == 0 ? (Block)new Paragraph("TEUR TEUR") : new Table(1, 2, [new(0, 0, "1"), new(0, 1, "2")]))]),
             With(Table([new string('(', 390)], [string.Concat(Enumerable.Repeat("'000", 100))])),
+            With(new Table(2, Many, [.. Enumerable.Range(0, Many).Select(i => new TableCell(0, i, "EUR")), .. Enumerable.Range(0, Many).Select(i => new TableCell(1, i, "1"))]) { HeaderRows = 1 }),
+            With([new Table(1, Many, [.. Enumerable.Range(0, Many).Select(i => new TableCell(0, i, "EUR"))]), .. Enumerable.Range(0, Many).Select(_ => new Table(1, 2, [new(0, 0, "One"), new(0, 1, "Two")]))]),
         ];
         var watch = Stopwatch.StartNew();
-        foreach (var document in documents) document.LocateNumber(5000);
-        Assert.True(watch.Elapsed < Patience.Seconds(5), watch.Elapsed.ToString());
+        foreach (var document in documents)
+        {
+            document.LocateNumber(5000);
+            foreach (var table in document.Blocks.OfType<Table>()) document.ScalesOf(table);
+        }
+        Assert.True(watch.Elapsed < Patience.Seconds(20), watch.Elapsed.ToString());
     }
 }

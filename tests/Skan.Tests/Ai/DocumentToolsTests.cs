@@ -219,10 +219,33 @@ public class DocumentToolsTests
         Assert.Equal(1000, (await AskJson(mixed, "read_tables", ("table", 1))).GetProperty("scale").GetProperty("2026").GetInt32());
         Assert.Equal(1000, (await AskJson(With(Of(["w tys. zł", "2026"], ["Kasa", "12"])), "read_tables", ("table", 1))).GetProperty("scale").GetInt32());
         Assert.Contains("the printed number times this: 1000 in one table.", await Ask(DocumentTools.For(mixed), "read_document"));
-        Assert.Contains("numbers in its table times 1000 -->", await Ask(DocumentTools.For(With(Of(["w tys. zł", "2026"], ["Kasa", "12"]))), "search_document", ("words", "kasa")));
+        Assert.Contains("numbers in its table that have no unit of their own are to be multiplied by 1000 -->", await Ask(DocumentTools.For(With(Of(["w tys. zł", "2026"], ["Kasa", "12"]))), "search_document", ("words", "kasa")));
         var plain = With(Of(["w zł", "2026"], ["Kasa", "12"]));
-        Assert.DoesNotContain("times", await Ask(DocumentTools.For(plain), "search_document", ("words", "kasa")));
+        Assert.DoesNotContain("multiplied", await Ask(DocumentTools.For(plain), "search_document", ("words", "kasa")));
         Assert.DoesNotContain("scale", (await AskJson(plain, "read_tables", ("table", 1))).GetRawText());
         Assert.DoesNotContain("scale", (await AskJson(plain, "find_values", ("values", new[] { "12" }))).GetRawText());
+    }
+
+    [Fact]
+    public async Task Models_are_told_which_cells_of_a_table_are_printed_in_full()
+    {
+        var table = new Table(4, 2, [new(0, 0, "Item"), new(0, 1, "2025"), new(1, 0, "Sales"), new(1, 1, "7"), new(2, 0, "Costs"), new(2, 1, "6"), new(3, 0, "Fee"), new(3, 1, "5 EUR")]) { HeaderRows = 1 };
+        var answer = await AskJson(With(new Paragraph("in thousands"), table), "read_tables", ("table", 1));
+        Assert.Equal(1000, answer.GetProperty("scale").GetInt32());
+        Assert.Equal("""[{"row":"Fee","column":"2025","printed":"5 EUR","scale":1}]""", answer.GetProperty("except").GetRawText());
+        Assert.Contains("\"except\" lists", answer.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task Models_are_told_about_numbers_that_cannot_be_right()
+    {
+        var document = With(new Paragraph("Within thirty (42) days to the account PL61 1090 1014 0000 0712 1981 2847."));
+        var text = await Ask(DocumentTools.For(document), "read_document");
+        Assert.Contains("\"thirty\" is 30 and the digits say 42", text);
+        Assert.Contains("IBAN PL61109010140000071219812847", text);
+        // What was left out is not spoken of.
+        var mail = With(new Paragraph("New mail."), new Paragraph("thirty (42) days") { Role = BlockRole.Quoted });
+        Assert.Contains("42", await Ask(DocumentTools.For(mail), "read_document"));
+        Assert.DoesNotContain("42", await Ask(DocumentTools.For(mail), "read_document", ("new_text_only", true)));
     }
 }

@@ -384,17 +384,18 @@ internal sealed class NumberReader
     private void Around(ReadOnlySpan<char> text, int start, int end, int from, int to, PrintedNumber number)
     {
         int left = from, right = to; // with the currency, which does not belong to the number
+        var hasCurrency = false;
         var said = SignBefore(text, ref left);
         from = left;
         var near = left > 0 && IsSpace(text[left - 1]) ? left - 1 : left;
         if (CurrencyBefore(text, near) is var money && money < near)
         {
-            left = money;
+            (left, hasCurrency) = (money, true);
             if (said is null && (said = SignBefore(text, ref left)) is not null) from = left; // -$5
         }
         right += number.Word;
         near = right < text.Length && IsSpace(text[right]) ? right + 1 : right;
-        if (CurrencyAfter(text, near) is var after && after > near) right = after;
+        if (CurrencyAfter(text, near) is var after && after > near) (right, hasCurrency) = (after, true);
         var isAmount = text[start..end].ContainsAnyExceptInRange('0', '9');
         // "100 zł- netto" has a dash of the sentence, unlike "100,00- zł".
         if (said is null && (right == to || left <= _first && right + 1 >= _last) && right < text.Length && DateReader.IsDash(text[right]) && !DateReader.IsDash(text[to - 1]) && (right + 1 == text.Length || !char.IsLetterOrDigit(text[right + 1])))
@@ -410,7 +411,7 @@ internal sealed class NumberReader
                 number = number with { Word = 0 }; // it lies within now
             }
         }
-        var hasUnit = number.Of != 1 || right - left > to - from;
+        var hasUnit = number.Of != 1 || hasCurrency || right - left > to - from;
         int open = Back(text, left), close = On(text, right);
         if (open > 0 && text[open - 1] == '(' && close < text.Length && text[close] == ')')
         {

@@ -14,6 +14,6 @@ public sealed record NumberInWords(decimal Value, QuoteMatch Words)
     /// <summary>Where the digits stand; null when there are none.</summary>
     public QuoteMatch? DigitsPlace { get; init; }
 
-    /// <summary>Whether the words and the digits say the same; null when there are no digits.</summary>
+    /// <summary>Whether the words and the digits say the same; null when there are no digits. A minus is compared only when the words say it, because a dash before an amount is mostly one of a list.</summary>
     public bool? Agrees => Digits is { } digits ? digits == Value : null;
 }

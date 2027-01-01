@@ -3,7 +3,7 @@ namespace Skan.Values;
 /// <summary>Finds what stands outside a table and says by what its numbers are to be multiplied: the line over it, the head of its page, or a sentence for the whole document.</summary>
 internal sealed class DocumentScales
 {
-    private const int LinesAbove = 3;
+    private const int LinesAbove = 3, FewColumns = 8;
 
     private readonly Document _document;
     private readonly ScaleReader _reader = new();
@@ -57,7 +57,8 @@ internal sealed class DocumentScales
                 case Table last:
                     if (_last is not { } known || known.Block != i) return default;
                     // A heading that was taken for a table of its own says what it says. Rows that go on, over the page or beside, most likely mean the same as those before.
-                    if (last.Page == table.Page && !known.Headings.HasAmounts && (seen == 0 || known.Columns == table.ColumnCount)) return (null, null, known.Headings);
+                    // One with far more columns is no heading of this one, and is not to be handed on from each small table to the next.
+                    if (last.Page == table.Page && !known.Headings.HasAmounts && (seen == 0 || known.Columns == table.ColumnCount) && known.Headings.Size <= 2L * table.ColumnCount + FewColumns) return (null, null, known.Headings);
                     return seen == 0 && (last.Page == table.Page || known.Columns == table.ColumnCount && table.HeaderRows == 0) && known.Headings.Whole.Noughts > 0 ? (known.Headings.Whole with { IsSure = false }, null, null) : default;
                 case TextBlock text when text.Page == table.Page:
                     if (_reader.Units(text.Text) is { } units)

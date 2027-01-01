@@ -70,6 +70,14 @@ internal sealed class SpelledReader
         "zl", "pln", "zloty", "zlote", "zlotych", "zlotego", "zlotymi", "zlotowki", "eur", "euro", "euros", "usd", "dollar", "dollars", "dolar", "dolary", "dolarow", "gbp", "pound", "pounds", "funt", "funty", "funtow", "chf", "franken",
         "frank", "franki", "frankow", "franc", "francs", "czk", "koron", "korony", "korona", "kronen", "sek", "nok", "dkk");
 
+    /// <summary>"Six (6,000,000) Million shares"</summary>
+    public static bool IsScale(ReadOnlySpan<char> word) => word.Length <= 10 && Scales.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word);
+
+    private static readonly FrozenSet<string> Scales = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "hundred", "thousand", "million", "billion", "tysiąc", "tysiące", "tysięcy", "milion", "miliony", "milionów", "tausend", "millionen");
+
+    /// <summary>"cents", "gr"</summary>
+    public static bool IsHundredth(ReadOnlySpan<char> word) => word.Length <= 12 && Hundredths.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word);
+
     private static readonly FrozenSet<string> Hundredths = FrozenSet.Create(StringComparer.Ordinal, "gr", "grosz", "grosze", "groszy", "cent", "cents", "centy", "centow", "eurocent", "eurocents", "eurocentow", "pence", "penny", "pennies");
 
     /// <summary>Words between a number and its currency: "polskich złotych", "US dollars", "British pounds".</summary>
@@ -138,10 +146,12 @@ internal sealed class SpelledReader
             if (_places.Count > MostWords || Value() is not { } value) continue;
             var (start, words, isAmbiguous) = (_places[0].Start, _places.Count, _places.Count == 1 && _places[0].Word is { Language: Language.English, Value: 10 } or { Language: Language.German, Value: 11 });
             if (IsOrdinal(text, end) || IsPartOf(text, start)) continue;
-            if (Part(text, ref end, first.Language) is not { } part) continue;
+            if (!Part(text, ref end, first.Language, out var part, out var hasPart)) continue;
             value += part;
-            if (part != 0 && Next(text, end, first.Language) is { Word.Role: Role.Scale } scale) (value, end) = (value * scale.Word.Value, scale.End); // two and a half million
-            var number = With(text, start, end, value, words) with { IsAmbiguous = isAmbiguous };
+            if (hasPart && value < 1_000 && Next(text, end, first.Language) is { Word.Role: Role.Scale } scale) (value, end) = (value * scale.Word.Value, scale.End); // two and a half million
+            var number = With(text, start, end, value, words);
+            if (isAmbiguous) number = number with { IsAmbiguous = !IsSaid(text, end) };
+            if (Minus(text, start) is >= 0 and var minus) number = number with { Start = minus, Value = -number.Value };
             to.Add(number);
             at = Math.Max(end, number.End);
         }
@@ -152,10 +162,12 @@ internal sealed class SpelledReader
     /// <summary>A line that ends in "ninety-" may be followed by the spaces that the next one begins with.</summary>
     public const int MostBetween = 24;
 
-    /// <summary>"one half of one percent" is not one percent.</summary>
+    /// <summary>"one half of one percent" is not one percent, and what comes after "point" alone is no number.</summary>
     private bool IsPartOf(ReadOnlySpan<char> text, int start)
     {
-        if (WordBefore(text, ref start) is not "of") return false;
+        var before = WordBefore(text, ref start);
+        if (before.Length is >= 5 and <= 9 && Points.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Plain(before))) return true;
+        if (before is not "of") return false;
         return Parts.GetAlternateLookup<ReadOnlySpan<char>>().ContainsKey(Plain(WordBefore(text, ref start)));
 
         static ReadOnlySpan<char> WordBefore(ReadOnlySpan<char> text, ref int at)
@@ -168,6 +180,23 @@ internal sealed class SpelledReader
         }
     }
 
+    /// <summary>"ten dollars" is English and "elf Euro" German, whatever the rest of the document is.</summary>
+    private bool IsSaid(ReadOnlySpan<char> text, int end)
+    {
+        while (end < text.Length && char.IsWhiteSpace(text[end])) end++;
+        var stop = EndOfWord(text, end);
+        return stop > end && stop - end <= LongestWord && (_places[0].Word.Language == Language.English
+            ? Plain(text[end..stop]) is "dollars" or "pounds" or "euros" or "cents" or "percent" or "pence" or "francs" : Plain(text[end..stop]) is "euro" or "franken" or "prozent" or "cent");
+    }
+
+    /// <summary>Where "minus" stands before a number; -1 when it does not.</summary>
+    private static int Minus(ReadOnlySpan<char> text, int start)
+    {
+        var end = start;
+        while (end > 0 && start - end < 3 && char.IsWhiteSpace(text[end - 1])) end--;
+        return end < start && end >= 5 && text[(end - 5)..end].Equals("minus", StringComparison.OrdinalIgnoreCase) && (end == 5 || !char.IsLetterOrDigit(text[end - 6])) ? end - 5 : -1;
+    }
+
     private static bool IsAfterDigit(ReadOnlySpan<char> text, int at)
     {
         var before = at - 1;
@@ -175,38 +204,51 @@ internal sealed class SpelledReader
         return before >= 0 && char.IsAsciiDigit(text[before]);
     }
 
-    /// <summary>What comes after the whole ones: "and one-half", "and seven tenths", "point five", "i pół". Nothing when there is none, null when it has no end in decimals or cannot be read.</summary>
-    private decimal? Part(ReadOnlySpan<char> text, ref int end, Language language)
+    /// <summary>What comes after the whole ones: "and one-half", "and seven tenths", "point five", "i pół". False when it has no end in decimals or cannot be read; then the whole ones alone would be wrong.</summary>
+    private bool Part(ReadOnlySpan<char> text, ref int end, Language language, out decimal part, out bool isAny)
     {
+        (part, isAny) = (0, false);
         var at = Skip(text, end);
-        if (at == end || at == text.Length) return 0;
+        if (at == end || at == text.Length) return true;
         var stop = EndOfWord(text, at);
-        if (stop == at || stop - at > LongestWord) return 0;
+        if (stop == at || stop - at > LongestWord) return true;
         var word = Plain(text[at..stop]);
         if (Points.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word))
         {
-            decimal value = 0, size = 1;
+            // "point two five", "point twenty-five" and "point zero five"
+            var size = 1m;
             for (var digits = 0; digits < 6; digits++)
             {
                 at = Skip(text, stop);
                 var last = EndOfWord(text, at);
-                if (Find(text[at..last]) is not { } digit || (digit.Language & language) == 0 || digit.Role is not (Role.Unit or Role.Zero or Role.Teen or Role.Ten) || digits > 0 && digit.Role is Role.Teen or Role.Ten) break;
-                size *= digit.Value < 10 ? 0.1m : 0.01m;
-                value += digit.Value * size;
+                if (Find(text[at..last]) is not { } digit || (digit.Language & language) == 0) break;
+                var value = digit.Value;
+                if (digit.Role is Role.Unit or Role.Zero) size *= 0.1m;
+                else if (digits == 0 && digit.Role is Role.Teen or Role.Ten)
+                {
+                    size = 0.01m;
+                    var next = Skip(text, last);
+                    var nextEnd = EndOfWord(text, next);
+                    if (digit.Role == Role.Ten && Find(text[next..nextEnd]) is { Role: Role.Unit } unit && (unit.Language & language) != 0) (value, last) = (value + unit.Value, nextEnd);
+                    digits = 6;
+                }
+                else break;
+                part += value * size;
+                isAny = true;
                 (stop, end) = (last, last);
             }
-            return value;
+            return true;
         }
-        if (!Ands.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word)) return 0;
+        if (!Ands.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word)) return true;
         at = Skip(text, stop);
         stop = EndOfWord(text, at);
-        if (stop == at || stop - at > LongestWord) return 0;
+        if (stop == at || stop - at > LongestWord) return true;
         word = Plain(text[at..stop]);
-        if (word is "pol") { end = stop; return 0.5m; }
+        if (word is "pol") { (end, part, isAny) = (stop, 0.5m, true); return true; }
         long many = 1;
         if (word is not "a")
         {
-            if (Find(text[at..stop]) is not { } first || (first.Language & language) == 0) return 0;
+            if (Find(text[at..stop]) is not { } first || (first.Language & language) == 0) return true;
             _places.Clear();
             _places.Add(new(at, stop, first));
             while (_places.Count < 4 && Next(text, stop, language) is { } next)
@@ -214,15 +256,15 @@ internal sealed class SpelledReader
                 _places.Add(next);
                 stop = next.End;
             }
-            if (Value() is not (> 0 and < 1000 and var value)) return 0;
+            if (Value() is not (> 0 and < 1000 and var value)) return true;
             many = (long)value;
         }
         at = Skip(text, stop);
         stop = EndOfWord(text, at);
-        if (stop == at || stop - at > LongestWord || !Parts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Plain(text[at..stop]), out var of)) return 0;
-        if (of == 3 || many >= of) return null;
-        end = stop;
-        return (decimal)many / of;
+        if (stop == at || stop - at > LongestWord || !Parts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Plain(text[at..stop]), out var of)) return true;
+        if (of == 3 || many >= of) return false;
+        (end, part, isAny) = (stop, (decimal)many / of, true);
+        return true;
 
         static int Skip(ReadOnlySpan<char> text, int at)
         {
@@ -250,7 +292,7 @@ internal sealed class SpelledReader
         if (language != Language.Polish && text[at..stop] is "and" or "And" or "AND" or "und" && _places[^1].Word.Role is Role.Scale or Role.TimesHundred or Role.Joined)
         {
             at = stop;
-            while (at < text.Length && char.IsWhiteSpace(text[at])) at++;
+            while (at < text.Length && at - stop < MostBetween && (char.IsWhiteSpace(text[at]) || text[at] == '-')) at++;
             if (at == stop || at == text.Length || !char.IsLetter(text[at])) return null;
             stop = EndOfWord(text, at);
             // "one thousand dollars and fifty cents" ends before "and", but "one hundred and fifty" does not.
@@ -395,7 +437,7 @@ internal sealed class SpelledReader
     private int Cents(ReadOnlySpan<char> text, int at)
     {
         var from = at;
-        while (at < text.Length && at - from < 3 && char.IsWhiteSpace(text[at])) at++;
+        while (at < text.Length && at - from < MostBetween && char.IsWhiteSpace(text[at])) at++;
         var stop = EndOfWord(text, at);
         return at > from && stop > at && stop - at <= LongestWord && Hundredths.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Plain(text[at..stop])) ? stop : 0;
     }

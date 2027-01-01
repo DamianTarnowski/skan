@@ -22,6 +22,25 @@ internal sealed class ValueIndex
     private readonly List<(Place Place, PrintedDate Date)> _dates = [];
 
     private readonly Dictionary<int, CellScale[]> _scales = [];
+    private readonly Dictionary<Table, int> _tables = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Which of the blocks a table is; -1 when it is none.</summary>
+    public int IndexOf(Table table) => _tables.GetValueOrDefault(table, -1);
+
+    /// <summary>What the values of a table are to be multiplied by, which are those behind its cells where there are such. A cell that shows 1234567 as "1 235" in thousands holds the full amount already.</summary>
+    public IReadOnlyList<decimal?> ScalesOfValues(int block)
+    {
+        var (printed, table) = (_scales[block], (Table)_document.Blocks[block]);
+        var (all, reader) = (new decimal?[printed.Length], new TextValues());
+        for (var i = 0; i < all.Length; i++) all[i] = printed[i].Noughts == 0 || ExactNumber.Of(table.Cells[i]) is { } exact && !IsShown(table.Cells[i], exact) ? 1 : printed[i].IsSure ? printed[i].Times : null;
+        return all;
+
+        bool IsShown(TableCell cell, decimal exact)
+        {
+            reader.Read(cell);
+            return reader.Numbers is [var number] && number.ShowsInFull(exact);
+        }
+    }
 
     /// <summary>What the numbers of a table are to be multiplied by, cell by cell.</summary>
     public IReadOnlyList<CellScale> ScalesOf(int block) => _scales.TryGetValue(block, out var known) ? known : [];
@@ -45,6 +64,7 @@ internal sealed class ValueIndex
                 Keep(new(i, Whole), null);
                 continue;
             }
+            _tables.TryAdd(table, i);
             var own = new TableHabit();
             reader.Read(table.Name ?? "", false);
             Keep(new(i, Name), null);
@@ -116,28 +136,62 @@ internal sealed class ValueIndex
             found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number);
         }
         foreach (var pair in SpelledIndex.Of(_document).Alone)
-            if (pair.Words.Value == value) found.Add(QuoteMatchKind.Normalized, pair.Place, pair.Words.Start, pair.Words.End);
+            if (pair.Words.Value == value || pair.Words.IsPercentage && pair.Words.Value / 100 == value) found.Add(QuoteMatchKind.Normalized, pair.Place, pair.Words.Start, pair.Words.End);
         return found.Matches;
     }
 
     /// <summary>The numbers in words that have digits beside them, a currency, or "in words" before them.</summary>
     public IReadOnlyList<NumberInWords> InWords()
     {
-        var all = new List<NumberInWords>();
+        var (all, found) = (new List<NumberInWords>(), new Found(this, 0));
         foreach (var pair in SpelledIndex.Of(_document).Pairs)
         {
-            var words = One(pair.Place, pair.Words.Start, pair.Words.End, 1);
+            var words = found.At(QuoteMatchKind.Exact, pair.Place, pair.Words.Start, pair.Words.End);
             if (pair.Digits is not { } digits) { all.Add(new(pair.Words.Value, words)); continue; }
-            var value = pair.Agrees == true ? pair.Words.Value : SpelledIndex.Size(digits);
-            all.Add(new(pair.Words.Value, words) { Digits = value, DigitsPlace = One(pair.DigitsPlace, digits.Start, digits.End + digits.Word, digits.Under.Times) });
+            all.Add(new(pair.Words.Value, words)
+            {
+                Digits = pair.Agrees == true ? pair.Words.Value : SpelledIndex.Value(digits, pair.Words.Value),
+                DigitsPlace = found.At(QuoteMatchKind.Exact, pair.DigitsPlace, digits.Start, digits.End + digits.Word, digits.Under),
+            });
+        }
+        return all;
+    }
+
+    /// <summary>Account, tax, register and other numbers, in their order.</summary>
+    public IReadOnlyList<DocumentIdentifier> Identifiers()
+    {
+        var (reader, places, found, all) = (new IdentifierReader(), new Found(this, 0), new List<PrintedIdentifier>(), new List<DocumentIdentifier>());
+        var before = "";
+        for (var i = 0; i < _document.Blocks.Count; i++)
+        {
+            if (_document.Blocks[i] is not Table table)
+            {
+                var text = QuoteIndex.TextOf(_document.Blocks[i]);
+                reader.Heading(before);
+                Read(new(i, Whole), before = text);
+                continue;
+            }
+            Read(new(i, Name), table.Name ?? "");
+            var headings = new Dictionary<int, string>();
+            var (row, left) = (-1, "");
+            for (var c = 0; c < table.Cells.Count; c++)
+            {
+                var cell = table.Cells[c];
+                var text = QuoteIndex.Shown(cell.Text, cell.Spans);
+                if (cell.Row != row) (row, left) = (cell.Row, "");
+                if (headings.TryGetValue(cell.Column, out var heading)) reader.Heading(heading); else headings[cell.Column] = text;
+                reader.Heading(left);
+                Read(new(i, c), left = text);
+            }
+            before = "";
         }
         return all;
 
-        QuoteMatch One(Place place, int start, int end, decimal scale)
+        void Read(Place place, string text)
         {
-            var found = new Found(this, 1);
-            found.Add(QuoteMatchKind.Exact, place, start, end, scale);
-            return found.Matches[0];
+            found.Clear();
+            reader.Read(text, found);
+            foreach (var one in found) all.Add(new(one.Kind, one.Value, places.At(QuoteMatchKind.Exact, place, one.Start, one.End)) { IsValid = one.IsValid, IsNamed = one.IsNamed });
         }
     }
 
@@ -179,9 +233,12 @@ internal sealed class ValueIndex
 
         public QuoteMatches Matches => new([.. _sure.Concat(_behind).Concat(_unsure).Take(most)], _isComplete && _sure.Count + _behind.Count + _unsure.Count <= most);
 
-        public void Add(QuoteMatchKind kind, Place place, in PrintedNumber number) => Add(kind, place, number.Start, number.End + number.Word, number.Under.Times);
+        /// <summary>A text with formats is put together anew each time it is asked for, and a long one may hold many numbers.</summary>
+        private readonly Dictionary<Place, string> _texts = [];
 
-        public void Add(QuoteMatchKind kind, Place place, int start, int end, decimal scale = 1)
+        public void Add(QuoteMatchKind kind, Place place, in PrintedNumber number) => Add(kind, place, number.Start, number.End + number.Word, number.Under);
+
+        public void Add(QuoteMatchKind kind, Place place, int start, int end, CellScale? under = null)
         {
             var list = kind switch { QuoteMatchKind.Exact => _sure, QuoteMatchKind.Normalized => _behind, _ => _unsure };
             if (list.Count >= most || _sure.Count >= most)
@@ -189,21 +246,26 @@ internal sealed class ValueIndex
                 _isComplete = false;
                 return;
             }
+            list.Add(At(kind, place, start, end, under));
+        }
+
+        public QuoteMatch At(QuoteMatchKind kind, Place place, int start, int end, CellScale? under = null)
+        {
             var block = index._document.Blocks[place.Block];
             var cell = place.Cell >= 0 ? ((Table)block).Cells[place.Cell] : null;
-            var text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);
+            if (!_texts.TryGetValue(place, out var text)) _texts[place] = text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);
             var areas = new List<PageArea>();
             if (place.Cell != Name) _finder.Find(areas, place.Block, cell is null ? null : place.Cell, text, start, end);
             var here = cell?.Page ?? block.Page;
-            list.Add(new(kind, text[start..end])
+            return new(kind, text[start..end])
             {
                 Ranges = [place.Cell == Name ? new(place.Block, 0, 0) : new(place.Block, start, end - start) { Cell = cell is null ? null : place.Cell }],
                 Areas = areas,
                 IsRecognized = block.IsRecognized,
                 Page = areas.Count > 0 ? areas[0].Page : here,
                 LastPage = areas.Count > 0 ? areas[^1].Page : here,
-                Scale = scale,
-            });
+                Scale = under is not { Noughts: > 0 } scale ? 1 : scale.IsSure ? scale.Times : null,
+            };
         }
     }
 }

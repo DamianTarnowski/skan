@@ -214,7 +214,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
         }
         if (!values.Flag("page_headers") && wanted.Blocks.Any(b => b.Role is BlockRole.PageHeader or BlockRole.PageFooter)) about.Append("\nWhat is printed at the top and bottom of the pages is left out; page_headers=true returns it.");
         if (newOnly && wanted.Blocks.Any(b => b.Role is BlockRole.Quoted or BlockRole.Signature)) about.Append("\nOlder mails quoted in this one, or its signature, are left out as you asked.");
-        foreach (var line in Notes(document, first, last)) about.Append('\n').Append(line);
+        foreach (var line in Notes(document, first, last, newOnly)) about.Append('\n').Append(line);
         if (chunk is null) return new([about.ToString()]);
 
         return Marked(about.Append('\n'), chunk.Text);
@@ -273,14 +273,17 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     private static int? LastPageOf(Block block) => block switch { Table { LastPage: { } last } => last, TextBlock { Parts: [.., var part] } => part.Area.Page, _ => block.Page };
 
     /// <summary>What a reader should know besides the text.</summary>
-    private IEnumerable<string> Notes(Document document, int first = 1, int last = int.MaxValue)
+    private IEnumerable<string> Notes(Document document, int first = 1, int last = int.MaxValue, bool newOnly = false)
     {
         int[] Of(PageContent content) => [.. document.Pages.Where(p => p.Content == content && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (Of(PageContent.Scan) is { Length: > 0 } scans) yield return $"Only pictures, without text: page {Ranges(scans)}. {(scannedPages is null ? "They need OCR." : $"If you can look at pictures, {scannedPages} shows them; otherwise they need OCR.")}";
         int[] parts = [.. document.Pages.Where(p => p.Content is not (PageContent.Scan or PageContent.Drawing or PageContent.Unreadable) && p.NeedsOcr && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (parts.Length > 0) yield return $"With text and with a scan beside it, whose writing is missing here: page {Ranges(parts)}. {(scannedPages is null ? "It needs OCR." : $"If you can look at pictures, {scannedPages} shows it; otherwise it needs OCR.")}";
-        if (Checks.ScalesOfTables(document, first, last) is { } scales) yield return scales;
-        if (Checks.NumbersThatDiffer(document, first, last) is { } differ) yield return differ;
+        // What was left out is not spoken of.
+        var shown = newOnly ? document with { Blocks = [.. document.Blocks.Where(b => b.Role is not (BlockRole.Quoted or BlockRole.Signature))] } : document;
+        if (Checks.ScalesOfTables(shown, first, last) is { } scales) yield return scales;
+        if (Checks.NumbersThatDiffer(shown, first, last) is { } differ) yield return differ;
+        if (Checks.NumbersThatAreWrong(shown, first, last) is { } wrong) yield return wrong;
         int[] recognized = [.. document.Pages.Where(p => p.IsRecognized && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (recognized.Length > 0) yield return $"Text that a program read off a picture, which may hold mistakes: page {Ranges(recognized)}.";
         if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";

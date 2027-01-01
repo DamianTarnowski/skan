@@ -99,6 +99,9 @@ internal readonly record struct PrintedNumber(int Start, int End, decimal Value,
         return null;
     }
 
+    /// <summary>Whether it is the number behind its cell, perhaps rounded, and not that number in thousands.</summary>
+    public bool ShowsInFull(decimal exact) => Shows(exact, 1);
+
     private bool Shows(decimal exact, double thousands)
     {
         var (size, printed, room) = (Math.Abs((double)exact), (double)Value / Of, 0.5000001 * Math.Pow(10, LastDigit) / Of);

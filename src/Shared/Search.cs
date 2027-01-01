@@ -104,7 +104,7 @@ internal static class Search
         var to = new StringBuilder();
         if (piece.Page is { } page) to.Append(CultureInfo.InvariantCulture, $"page {page}{(piece.LastPage is { } last && last != page ? $" to {last}" : "")}");
         if (to.Length == 0) to.Append(CultureInfo.InvariantCulture, $"piece {piece.Index + 1}");
-        if (piece.Scale != 1) to.Append(CultureInfo.InvariantCulture, $", numbers in its table times {piece.Scale:0}");
+        if (piece.Scale != 1) to.Append(CultureInfo.InvariantCulture, $", numbers in its table that have no unit of their own are to be multiplied by {piece.Scale:0}");
         return to.ToString();
     }
 }

@@ -140,9 +140,16 @@ public sealed partial record Document
     public IReadOnlyList<NumberInWords> NumbersInWords() => ValueIndex.Of(this).InWords();
 
     /// <summary>
+    /// Gives the numbers that stand for companies, people, accounts and papers, with their places: bank accounts (IBAN), Polish NIP, REGON, PESEL, KRS, land registers and invoices in KSeF, VAT numbers of
+    /// the European Union, LEI and ISIN. Each one's check digits are worked out, so that a mistyped account is seen before money goes there. A number that is wrong is given only where the document says what it is meant
+    /// to be: "NIP: 123-456-78-90". Useful too for hiding personal data before a text goes elsewhere, but not as the only means: a number that is misspelt and not named is not recognized.
+    /// </summary>
+    public IReadOnlyList<DocumentIdentifier> Identifiers() => ValueIndex.Of(this).Identifiers();
+
+    /// <summary>
     /// What the numbers of a table are to be multiplied by, one for each of its <see cref="Table.Cells"/>: 1000 under "w tys. zł", "in thousands of euros", "TEUR" or "$'000", 1000000 under "in millions". It may be
     /// said in the heading of the column, in the corner or the name of the table, in the name of the row, in a line right over the table or at the top of the page. <see cref="Table.Values"/> gives the
-    /// numbers as they are printed, so the full amount is one times the other. 1 where nothing says so and where there is no number; null where it is likely but not sure, as when only a sentence somewhere
+    /// numbers as they are printed, so the full amount is one times the other. 1 where nothing says so, where there is no number, and where a sheet holds the full amount and only shows it in thousands; null where it is likely but not sure, as when only a sentence somewhere
     /// in the document says that its amounts are in thousands.
     /// </summary>
     /// <param name="table">A table of this document.</param>
@@ -150,8 +157,8 @@ public sealed partial record Document
     public IReadOnlyList<decimal?> ScalesOf(Table table)
     {
         ArgumentNullException.ThrowIfNull(table);
-        for (var i = 0; i < Blocks.Count; i++) if (ReferenceEquals(Blocks[i], table)) return [.. ValueIndex.Of(this).ScalesOf(i).Select(s => s.IsSure ? s.Times : (decimal?)null)];
-        throw new ArgumentException("The table does not belong to this document.", nameof(table));
+        var values = ValueIndex.Of(this);
+        return values.IndexOf(table) is >= 0 and var block ? values.ScalesOfValues(block) : throw new ArgumentException("The table does not belong to this document.", nameof(table));
     }
 
     /// <summary>

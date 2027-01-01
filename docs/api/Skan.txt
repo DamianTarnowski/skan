@@ -168,6 +168,7 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<Chunk> Chunks(ChunkOptions? options = null)
     IReadOnlyList<Comment> Comments { get; init; }
     IReadOnlyList<Document> ByPage()
+    IReadOnlyList<DocumentIdentifier> Identifiers()
     IReadOnlyList<DocumentPage> Pages { get; init; }
     IReadOnlyList<HiddenText> Hidden { get; init; }
     IReadOnlyList<NumberInWords> NumbersInWords()
@@ -228,6 +229,15 @@ enum Skan.DocumentFormat
     Xlsx = 2
     Xml = 16
 
+sealed record Skan.DocumentIdentifier : IEquatable<DocumentIdentifier>
+    DocumentIdentifier(IdentifierKind Kind, string Value, QuoteMatch Place)
+    IdentifierKind Kind { get; init; }
+    QuoteMatch Place { get; init; }
+    bool IsNamed { get; init; }
+    bool? IsValid { get; init; }
+    string Value { get; init; }
+    void Deconstruct(out IdentifierKind Kind, out string Value, out QuoteMatch Place)
+
 sealed record Skan.DocumentInfo : IEquatable<DocumentInfo>
     DateTimeOffset? Created { get; init; }
     DateTimeOffset? Modified { get; init; }
@@ -274,6 +284,18 @@ sealed record Skan.HiddenText : IEquatable<HiddenText>
     int? Page { get; init; }
     string Text { get; init; }
     void Deconstruct(out string Text, out HiddenReason Reason)
+
+enum Skan.IdentifierKind
+    Iban = 0
+    Isin = 9
+    Krs = 4
+    KsefInvoice = 6
+    LandRegister = 5
+    Lei = 8
+    Nip = 1
+    Pesel = 3
+    Regon = 2
+    VatNumber = 7
 
 sealed record Skan.JsonOptions : IEquatable<JsonOptions>
     JsonOptions()
@@ -417,7 +439,7 @@ sealed record Skan.QuoteMatch : IEquatable<QuoteMatch>
     QuoteMatch(QuoteMatchKind Kind, string Text)
     QuoteMatchKind Kind { get; init; }
     bool IsRecognized { get; init; }
-    decimal Scale { get; init; }
+    decimal? Scale { get; init; }
     int? LastPage { get; init; }
     int? Page { get; init; }
     string Text { get; init; }

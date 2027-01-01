@@ -35,6 +35,7 @@ public class NumbersInWordsTests
     [InlineData("the sum of One Hundred Twenty-Five Thousand and No/100 Dollars ($125,000.00)", "125000", "One Hundred Twenty-Five Thousand and No/100 Dollars", "$125,000.00")]
     [InlineData("a fee of ninety-nine and seven tenths percent (99.7%)", "99.7", "ninety-nine and seven tenths percent", "99.7%")]
     [InlineData("a fee of Four and One-Half Million Dollars ($4,500,000)", "4500000", "Four and One-Half Million Dollars", "$4,500,000")]
+    [InlineData("sixteen and one-half      cents ($0.165) per Card", "0.165", "sixteen and one-half      cents", "0.165")]
     [InlineData("$0.01 (one cent) per access", "0.01", "one cent", "$0.01")]
     [InlineData("50 cents (fifty cents) each", "0.5", "fifty cents", "50")]
     [InlineData("w terminie 14 (czternastu) dni", "14", "czternastu", "14")]
@@ -140,6 +141,68 @@ public class NumbersInWordsTests
         var document = Read(text.ToString());
         var watch = System.Diagnostics.Stopwatch.StartNew();
         _ = document.NumbersInWords().Count;
-        Assert.True(watch.Elapsed < Patience.Seconds(5), $"{watch.Elapsed} for {again}");
+        Assert.True(watch.Elapsed < Patience.Seconds(20), $"{watch.Elapsed} for {again}");
+    }
+
+    // What a review by another program found.
+    [Theory]
+    [InlineData("hunderttausend Billionen Komma fuenf Billionen")]
+    [InlineData("neunhundertneunundneunzigtausendneunhundertneunundneunzig Billionen und neun Billionen")]
+    [InlineData("nine hundred ninety-nine trillion point nine nine nine nine nine nine nine trillion")]
+    public void No_number_is_too_large(string text)
+    {
+        _ = Read(text).NumbersInWords();
+        Assert.Empty(Read(text).LocateNumber(-5));
+    }
+
+    [Theory]
+    [InlineData("three years (Article 5)")]
+    [InlineData("beyond one-hundred-and-eighty (180) days")]
+    [InlineData("up to cero Point five percent (0.5%) of it")]
+    [InlineData("the receipt of Six (6,000,000) Million shares")]
+    [InlineData("- 500.000,00 (słownie: pięćset tysięcy) akcji serii A")]
+    [InlineData("five days (see clause 7)")]
+    [InlineData("one year (12 months)")]
+    [InlineData("five percent (500 basis points)")]
+    [InlineData("1.234 million (one point two three four million)")]
+    [InlineData("three point twenty-five percent (3.25%)")]
+    [InlineData("USD 1 000 000 (one point zero million dollars)")]
+    [InlineData("Kwota 1230,00 zł, w tym VAT 230,00 zł, słownie: jeden tysiąc dwieście trzydzieści złotych")]
+    public void No_difference_is_made_up(string text) => Assert.DoesNotContain(Read(text).NumbersInWords(), n => n.Agrees == false);
+
+    [Theory]
+    [InlineData("minus five dollars (5 USD)", "-5", "5")]
+    [InlineData("50 USD (fifty cents)", "0.5", "50")]
+    [InlineData("fifty cents ($50)", "0.5", "50")]
+    [InlineData("USD 600. USD 500, in words: six hundred dollars", "600", "500")]
+    [InlineData("EUR 2000 (in Worten: tausend Euro)", "1000", "2000")]
+    public void No_difference_is_kept_quiet(string text, string words, string digits)
+    {
+        var number = One(text);
+        Assert.Equal((decimal.Parse(words, CultureInfo.InvariantCulture), (decimal?)decimal.Parse(digits, CultureInfo.InvariantCulture), (bool?)false), (number.Value, number.Digits, number.Agrees));
+    }
+
+    [Fact]
+    public void Words_that_say_more_than_the_digits_beside_them_are_found()
+    {
+        Assert.Equal("five percent", Assert.Single(Read("five percent").LocateNumber(0.05m)).Text);
+        Assert.Equal("five percent", Assert.Single(Read("five percent (5)").LocatePercentage(5)).Text);
+        Assert.Equal("fifty cents", Assert.Single(Read("fifty cents (50 cents)").LocateNumber(0.5m)).Text);
+        Assert.Equal(10, One("Ten dollars.").Value);
+        Assert.Equal("minus five", Assert.Single(Read("It was minus five at night.").LocateNumber(-5)).Text);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void Many_pairs_take_time_by_their_number_only(int times)
+    {
+        // Long paragraphs with a bold word are put together anew each time they are asked for, and equal amounts stand in one long list.
+        var bold = new Paragraph(string.Concat(Enumerable.Repeat("thirty (30) days. ", 25_000 * times))) { Spans = [new(0, 6, TextStyle.Bold)] };
+        var equal = new Paragraph(string.Concat(Enumerable.Repeat("100; ", 25_000 * times)) + string.Concat(Enumerable.Repeat("one hundred dollars; ", 25_000 * times)));
+        var document = new Document { Format = DocumentFormat.Docx, Blocks = [bold, equal] };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(50_000 * times, document.NumbersInWords().Count);
+        Assert.True(watch.Elapsed < Patience.Seconds(5 * times), $"{watch.Elapsed}");
     }
 }

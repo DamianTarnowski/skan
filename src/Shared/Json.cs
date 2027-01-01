@@ -31,7 +31,7 @@ internal static class Json
         if (match.IsRecognized) to.WriteBoolean("recognized", true);
         Pages(to, match.Page, match.LastPage);
         to.WriteString("text", match.Text);
-        if (match.Scale != 1) to.WriteNumber("scale", match.Scale);
+        WriteScale(to, match.Scale);
         more?.Invoke(to);
         Areas(to, match.Areas);
         to.WriteEndObject();
@@ -48,13 +48,19 @@ internal static class Json
         if (chunk.LastAddress is { } last && last != chunk.Address) to.WriteString("lastAddress", last);
         if (chunk.Role != BlockRole.Body) to.WriteString("role", Name(chunk.Role));
         if (chunk.IsRecognized) to.WriteBoolean("recognized", true);
-        if (chunk.Scale != 1) to.WriteNumber("scale", chunk.Scale);
+        WriteScale(to, chunk.Scale);
         Pages(to, chunk.Page, chunk.LastPage);
         to.WriteNumber("tokens", chunk.Tokens);
         if (chunk.Repeated > 0) to.WriteNumber("repeated", chunk.Repeated);
         to.WriteString("text", chunk.Text);
         Areas(to, chunk.Areas);
         to.WriteEndObject();
+    }
+
+    /// <summary>By what a number is to be multiplied; "unsure" when that is only likely.</summary>
+    public static void WriteScale(Utf8JsonWriter to, decimal? scale)
+    {
+        if (scale is null) to.WriteString("scale", "unsure"); else if (scale != 1) to.WriteNumber("scale", scale.Value);
     }
 
     public static void Write(Utf8JsonWriter to, HiddenText hidden, int most = int.MaxValue)

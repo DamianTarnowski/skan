@@ -100,7 +100,13 @@ internal sealed class ScaleReader
         {
             Phrase? here = null;
             for (var k = i; k < Math.Min(i + 4, _tokens.Count) && here is null; k++) if (Find(text, k) is { } phrase && phrase.From == i) here = phrase;
-            if (here is { } found) i = found.To;
+            if (here is { } found)
+            {
+                // "12 million EUR" over a table is an amount, unlike "2024 TEUR" and "31.12.2024 TEUR".
+                if (IsKind(i - 1, Kind.Digits) && !IsYear(text, i - 1)) return null;
+                i = found.To;
+                if (IsKind(i + 1, Kind.Digits) && !IsYear(text, i + 1) && !IsDate(i + 1) && !IsNote(text, i + 1)) return null;
+            }
             else if (_tokens[i].Kind is Kind.Mark or Kind.Line or Kind.Digits || IsBefore(text, i)) continue;
             else if (Money(text, i) is { } money) here = new(new(0, money), i, i);
             else return null;
@@ -211,9 +217,10 @@ internal sealed class ScaleReader
         var mayHaveYear = place is ScalePlace.Heading or ScalePlace.Caption;
         if (IsKind(before, Kind.Digits) && !(mayHaveYear && IsYear(text, before))) return false;
         // TEUR1) has the number of a note.
-        var hasNote = IsKind(after, Kind.Digits) && Touches(after) && _tokens[after].End - _tokens[after].Start == 1 && (after + 1 == _tokens.Count || IsMark(text, after + 1, ")"));
+        var hasNote = IsNote(text, after);
         if (IsKind(after, Kind.Digits) && !hasNote && !(mayHaveYear && IsYear(text, after))) return false;
         if (IsMark(text, after, "-–−") && IsKind(after + 1, Kind.Digits) && Touches(after + 1)) return false;
+        if (IsDenied(text, from)) return false;
         var isAfterWord = IsBefore(text, from - 1);
         var isOpen = from == 0 || _tokens[from - 1].Kind is Kind.Line or Kind.Digits || IsMark(text, from - 1, "([{/|:;,–—-*");
         var isClosed = to == _tokens.Count - 1 || _tokens[to + 1].Kind is Kind.Line or Kind.Digits || IsMark(text, to + 1, ")]}/|:;,.–—-*");
@@ -223,6 +230,22 @@ internal sealed class ScaleReader
             ScalePlace.Caption => isAfterWord && (hasMoney || isClosed) || isOpen && isClosed && !IsCut(text, from, to),
             _ => isAfterWord && hasMoney && _asked++ < MostAsked && IsToldBy(text, from, to),
         };
+    }
+
+    /// <summary>The 1 of "TEUR1)"</summary>
+    private bool IsNote(ReadOnlySpan<char> text, int i) => IsKind(i, Kind.Digits) && Touches(i) && _tokens[i].End - _tokens[i].Start == 1 && (i + 1 == _tokens.Count || IsMark(text, i + 1, ")"));
+
+    /// <summary>The 31 of 31.12.2024</summary>
+    private bool IsDate(int i) => IsShort(i) && IsKind(i + 1, Kind.Mark) && Touches(i + 1) && IsShort(i + 2) && Touches(i + 2);
+
+    private bool IsShort(int i) => IsKind(i, Kind.Digits) && _tokens[i].End - _tokens[i].Start <= 2;
+
+    /// <summary>"in euros, not in thousands of euros"</summary>
+    private bool IsDenied(ReadOnlySpan<char> text, int from)
+    {
+        for (var i = from - 1; i >= from - 3 && IsKind(i, Kind.Word); i--)
+            if (text[_tokens[i].Start.._tokens[i].End] is "not" or "Not" or "NOT" or "nie" or "Nie" or "NIE" or "nicht" or "Nicht" or "non" or "pas" or "no" or "ne" or "never") return true;
+        return false;
     }
 
     /// <summary>Whether the text ends inside brackets, as "(last year: TEUR" does when the number stands in the next block.</summary>

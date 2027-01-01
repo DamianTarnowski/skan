@@ -21,7 +21,7 @@ internal sealed class TextValues
             {
                 if (!number.IsAll) continue;
                 var isYear = number is { Of: 1, Doubt: '\0', LastDigit: 0, Noughts: 0, Value: >= 1900 and < 2100 } && number.End - number.Start == 4;
-                if (isYear && !number.HasUnit) continue;
+                if (isYear && !number.HasUnit) return CellContent.Year;
                 return isYear ? CellContent.YearWithUnit : number.HasUnit || number.Noughts != 0 ? CellContent.WithUnit : CellContent.Amount;
             }
             return CellContent.Other;
