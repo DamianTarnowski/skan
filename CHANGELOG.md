@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Tables "in thousands": `Document.ScalesOf(table)` tells for every cell what its number is to be multiplied by, from the heading of its column, the name of its row, the corner, a line right over the table or the top of the page ("w tys. zł", "in millions of euros", "TEUR", "$'000"). `LocateNumber(1_234_000)` now finds the "1 234" of such a table, and `QuoteMatch.Scale` and `Chunk.Scale` say so. Where it is only likely, the scale is null and the match `Uncertain`.
+- `Document.NumbersInWords()` gives the numbers written in words, in Polish, English and German, with the digits beside them, and tells where the two differ: "thirty (45) days". `LocateNumber(30)` finds "thirty days" too.
+- `Document.Identifiers()` finds bank accounts, Polish NIP, REGON, PESEL, KRS, land registers and KSeF numbers, VAT numbers of the European Union, LEI and ISIN, and works out their check digits.
+- Tools for a language model: `read_document` notes numbers whose words and digits differ and numbers whose check digits are wrong; `read_tables` and `find_values` say what a number is to be multiplied by.
+
 ## 1.0.0 (2027-01-01)
 
 The first stable version: what compiles against it will compile against every 1.x. There was no preview.3; everything since preview.2 is here. It is made for contracts, laws and invoices, and for the programs and

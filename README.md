@@ -86,6 +86,7 @@ foreach (var change in draft.Changes)
 
 - `DocumentComparison.Compare` tells two versions apart, also a Word file and the PDF that came back: what was added, removed, changed and moved, where on both sides, and in which of them a number or a date is another. Line ends, hyphens and quotation marks do not count. [docs/compare.md](https://github.com/DamianTarnowski/skan/blob/main/docs/compare.md)
 - `Provisions` finds the articles, sections, paragraphs and points of acts and contracts in Polish, English and German with the address each is cited by. `Find("art. 7 ust. 2 pkt 3")` looks one up, `At` tells where a quotation stands, and a chunk of a search index carries its address.
+- `NumbersInWords` compares what is written in words with the digits beside it, in Polish, English and German, and finds "thirty (45) days". `Identifiers` finds bank accounts, tax numbers, company registers and the like, and works out their check digits, so a mistyped account is seen before money goes there.
 - `Changes` and `Comments` hold what was tracked in Word, OpenDocument and RTF: who, when, what and where.
 - Any XML, such as an electronic invoice or a tax ledger, is read as lines and tables with the names of its elements, and the files written into it are attachments.
 
@@ -95,7 +96,7 @@ foreach (var change in draft.Changes)
 - In a mail a chunk is either new text, a quoted mail, a forwarded one or a signature (`chunk.Role`), so an index can leave out what comes again with every answer.
 - `Locate` finds a quotation with its page and rectangles. Spaces, line ends and quotation marks may differ, words may not, so a sentence that a model made up is not found. `IsComplete` says whether all places were given.
 - `LocateNumber(1234.5m)`, `LocatePercentage(12.5m)` and `LocateDate(new(2026, 12, 31))` find a value however it is printed: "1 234,50 zł", "$1,234.50", "31 grudnia 2026", "12/31/2026"; 1200000 also in "1,2 mln zł" and "1.2 million". What can be read in two ways, such as "1,234" or "03/04/2026", is marked as uncertain unless the rest of the document tells.
-- `table.Values(...)` gives the number of every cell as a `decimal`, also in a PDF, and `table.Records(...)` its rows with the names of the columns; `ToRecordsJson` writes them for a model.
+- `table.Values(...)` gives the number of every cell as a `decimal`, also in a PDF, and `table.Records(...)` its rows with the names of the columns; `ToRecordsJson` writes them for a model. `document.ScalesOf(table)` tells which of the numbers are in thousands or millions.
 - `ByPage` gives a document for each page, for programs that index or show text by the page; what goes on over a page is divided where the page ends.
 - `ToJson` and `Document.FromJson` keep a document that was read; the shape is in [docs/json.md](https://github.com/DamianTarnowski/skan/blob/main/docs/json.md).
 - **Skan.Tool** is a command line tool and an MCP server: `dnx Skan.Tool report.pdf`, or `dnx -y Skan.Tool mcp --root folder` for an assistant.

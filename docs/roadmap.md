@@ -10,6 +10,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Word, Excel, PowerPoint, also the files of Word and Excel 97–2003; OpenDocument texts, spreadsheets and presentations; RTF and EPUB | done |
 | Mail, HTML, XML, CSV, Markdown, text | done |
 | Tracked changes and comments; numbers and dates with their place; tables as records | done |
+| Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits | done, not released yet |
 | Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English and German only on texts we made up |
 | Text of a program for OCR put back into its pages | done |
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
@@ -213,6 +214,34 @@ A cell of a workbook holds the number behind what it shows. We took the numbers 
 
 For PDFs, MuPDF gave the words, and a small program of its own drew 505 dates and 1,851 numbers from 72 Polish acts and 100 pages of opendataloader-bench. `LocateDate` finds all 505 dates. `LocateNumber` is sure of 1,630 numbers and unsure of 62, two of them because "million" follows; 139 are the number of an item of a list, which is no part of the text and is not searched, 7 it gives only at other places, and 13 it does not find. Of the 11,495 places it gave, that program doubted four. We looked at them, and all four are right: the 6 in "nr 6⁸⁾", the 12 in "nr 12¹¹⁾", and twice a date that is printed up the margin.
 
+### Tables in thousands
+
+In eleven annual reports in Polish, English and German we picked two numbers from each of up to 45 tables and asked another program's language model, which saw the text of the page and not our answer, what each has to be multiplied by: 612 questions. Five reports were used to write the rules; six were kept aside, and only their totals were looked at.
+
+| | Written with | Kept aside |
+|---|---|---|
+| amounts in thousands or millions | 203 | 258 |
+| right, and sure | 189 | 232 |
+| right, but only likely | 8 | 5 |
+| missed, so given as printed | 6 | 21 |
+| a wrong scale | 0 | 0 |
+| full amounts left alone | 72 of 72 | 22 of 22 |
+| numbers that are no money (shares, people, percentages) given a scale: sure / only likely | 2 / 2 of 17 | 10 / 8 of 40 |
+
+The last line is the weak one: under "in thousands of euros" a count of employees in a row that does not say so is taken for money.
+
+### Numbers in words
+
+num2words, a program of others, wrote 20,589 numbers and sums in Polish, English and German. All are read as the same number.
+
+Contracts have both forms side by side. In 255 contracts of [CUAD](https://www.atticusprojectai.org/cuad) that we wrote the rules with, 3,378 pairs agree and 7 differ, all of them in the text: "fifty-five (45) days", "six [4] months", "$80 (eighty cents)". In 255 kept aside, looked at once, 3,629 agree and 10 differ: 6 are in the text, and 4 were our mistakes ("cero Point five percent (0.5%)" twice, "one-hundred-and-eighty (180)", "Six (6,000,000) Million"). Those are repaired since, so that half is no longer aside. A count made with num2words alone finds 3,497 pairs there, 3,491 of which we have too.
+
+In Polish resolutions and contracts 425 pairs agree and 4 differ, all in the text; in German laws 16 agree.
+
+### Accounts and tax numbers
+
+53,332 made-up numbers, right and wrong ones, were judged by Skan and by python-stdnum. They differ in three Belgian VAT numbers, whose check digits 98 and 99 cannot come out of the rule. In 551 electronic invoices in XML, python-stdnum finds 228 accounts and VAT numbers; we find all but one number, which stands in five of them as "NL8200.98.395.B.01". For REGON, PESEL, KRS and land registers we had no real papers in number, only the rules.
+
 ### Signatures
 
 118 signed PDFs from the collections above all open. pyHanko, a program that signs and checks PDFs, sees the same signatures with the same reach in 97 of them. In the other 21 it gives an error, does not see the signature, or judges differently what was added afterwards: for us a line end after the signed part adds nothing. All 6 files that we signed with pyHanko are read the same. Of 14 files made with OpenSSL 11 open, and the other three hold no document. We had no real `.asice`; those are only built in the tests.
@@ -343,7 +372,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
 - Signatures are never checked. For a plain XML file the reach is always unknown. An XML signature that comes only with the certificate of an office, or with several possible ones, names nobody. Signatures inside Office, OpenDocument and EPUB files and PGP are not reported; a signed `.msg` keeps its content as an attachment. Data for checking a signature that was added to a PDF later counts as something added.
-- Numbers: an amount in two parts ("1 mln 200 tys.") is not put together, "1.2–1.5 million" gives a million only to the second number, and "5m", "5k" and a header "in thousands" are not taken into account. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
+- Numbers: an amount in two parts ("1 mln 200 tys.") is not put together, "1.2–1.5 million" gives a million only to the second number, and "5m", "5k" are not read. In tables in thousands, a row that counts people or shares and does not say so is taken for money. Numbers in words are read in Polish, English and German only. Numbers of list items are not searched. Three or four numbers of three digits in a row, with single spaces between them, are read as one. A header that stands over several columns without a merged cell names only the first of them.
 - In tables without lines and without amounts whose cells hold several lines each, about one cell in ten is not right, most often in long ones whose rows stand no further apart than the lines within them. A name of two lines beside a single row of numbers may become two rows. Names and addresses set in columns, formulas over several lines and listings of programs are sometimes taken for tables. Tables in a cell of another table become text of that cell.
 - PDF: signs that are drawn among the letters instead of written are not recognised. U+FFFD stands in their place, with a warning; a sign drawn as a small picture is not noticed.
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.

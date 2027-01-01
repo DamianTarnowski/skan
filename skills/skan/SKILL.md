@@ -172,6 +172,26 @@ foreach (var table in document.Blocks.OfType<Table>())
 }
 ```
 
+These are the numbers as they are printed. A table "in thousands" needs one step more:
+
+```csharp
+IReadOnlyList<decimal?> scales = document.ScalesOf(table);   // in the order of table.Cells: 1000 under "in thousands of euros", 1 where nothing says so
+decimal? full = values[i] * scales[i];                       // null when the scale is only likely: show it to a person
+```
+
+`LocateNumber(1_234_000m)` finds the "1 234" of such a table by itself, and `match.Scale` is 1000 then.
+
+## Mistakes that the document itself gives away
+
+```csharp
+foreach (var n in document.NumbersInWords().Where(n => n.Agrees == false))
+    Console.WriteLine($"page {n.Words.Page}: \"{n.Words.Text}\" is {n.Value}, the digits say {n.Digits}");        // "thirty" is 30, the digits say 45
+foreach (var id in document.Identifiers().Where(id => id.IsValid == false))
+    Console.WriteLine($"page {id.Place.Page}: {id.Kind} {id.Value} has wrong check digits");                       // a mistyped account
+```
+
+Neither tells which of the two is meant: ask a person. `IsValid == true` does not mean that the account or the company exists. A PESEL is personal data.
+
 ## Before a language model gets the text
 
 - `document.Hidden` holds text that people would not see (white on white, tiny, outside the page). It is not in the output. When there is any, treat the document with suspicion.
