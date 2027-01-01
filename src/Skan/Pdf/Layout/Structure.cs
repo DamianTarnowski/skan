@@ -122,7 +122,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var seen = new Dictionary<(string Text, int Place), HashSet<int>>();
         var notes = Notes(pages);
         // In large letters another number makes another text: "Chapter 1", "Chapter 2". So it does in notes, which in acts of law say much the same on page after page.
-        (string, int) Key(LayoutLine line, PageParts page) => (line.Size > 1.2 * _body || notes.Contains(line) ? line.Text : Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
+        (string, int) Key(LayoutLine line, PageParts page) => (line.Size > 1.2 * _body || notes.Contains(line) || IsSection(line) ? line.Text : Shape(line.Text), (int)Math.Round((line.Top < page.Height / 2 ? line.Base : line.Base - page.Height) / 6));
         IEnumerable<(PageParts Page, LayoutLine Line)> Edges()
         {
             foreach (var page in pages)
@@ -130,6 +130,15 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
                     foreach (var line in region.Lines)
                         if (page.Frame.Turn == 0 && region.Frame is null && line.Text.Length < 300 && (line.Bottom < page.Height * 0.14 || line.Top > page.Height * 0.86)) yield return (page, line);
         }
+        // "§ 2" and "§ 6" at the tops of two pages are the sections that start there, unless the same number stands on those pages once more.
+        var sections = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var page in pages)
+            foreach (var region in page.Regions)
+            {
+                context.Work(region.Lines.Count);
+                foreach (var line in region.Lines) if (Lists.SectionOf(line.Text, out _) is { } section) sections[section] = sections.GetValueOrDefault(section) + 1;
+            }
+        bool IsSection(LayoutLine line) => Lists.SectionOf(line.Text, out var isAlone) is { } section && isAlone && sections[section] == 1;
         foreach (var (page, line) in Edges())
         {
             context.Work(line.Text.Length / 8 + 1);
@@ -321,9 +330,11 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         var isShort = p.Right < right - 3 * _body;
         var isUnderTitle = p.Left > line.Left + 3 * _body; // the end of a sentence never stands in the middle
         if (Lists.Mark(line.Text, out _) > 0 || Lists.IsArticle(line.Text) && (isShort || isUnderTitle || Ends(p) || line.Words[0].IsBold && !p.Words[^1].IsBold || p.IsWhollyBold && !line.IsWhollyBold)) return true;
-        if (Ends(p) && Lists.IsClause(line.Words)) return true;
+        if (Ends(p) && Lists.IsClause(line.Words) || Math.Abs(line.Left - part[0].Left) < _body && Lists.GoesOn(part[0].Text, line.Text)) return true;
         if (Lists.IsPart(line.Text) && line.Left > Math.Max(first, p.Left) + 3 * _body && (isShort || Ends(p))) return true; // "Chapter 4" in the middle, in the letters of the text
         var isCentred = Math.Abs(line.Left + line.Right - p.Left - p.Right) < 6 && Math.Abs(line.Left - p.Left) > _body;
+        // "§ 3" under the title of a chapter. The last words of a sentence, "… in \n§ 3.", start at the left edge.
+        if (line.Text.Length < 20 && line.Left > p.Left + 3 * _body && line.Right < p.Right - 3 * _body && Lists.SectionOf(line.Text, out var isAlone) is not null && isAlone) return true;
         if (line.IsBold != p.IsBold && (isCentred || isShort && line.Left - p.Left < 3 * _body)) return true;
         // A first line set in from the ones before starts a paragraph, unless it hangs under the mark of a list.
         if (part.Count > 1 && line.Left > first + 0.8 * _body && line.Left < p.Left + 4 * _body && p.Left < line.Left - 0.8 * _body && Lists.Mark(part[0].Text, out _) == 0) return true;

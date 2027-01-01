@@ -27,8 +27,8 @@ internal static class Addresses
         return string.Join(", ", parts);
     }
 
-    /// <summary>An announcement puts the whole text of an act in its annex, and nobody cites that act as an annex.</summary>
-    private static bool IsWholeAct(Provision annex) => annex is { Number: "", AnnouncesAct: true };
+    /// <summary>An announcement puts the whole text of an act in its annex, and nobody cites that act as an annex. Neither does a contract that was sent out as an annex cite itself so.</summary>
+    private static bool IsWholeAct(Provision annex) => annex is { Number: "", AnnouncesAct: true } or { IsWholeDocument: true };
 
     /// <summary>Whether the address starts with an annex.</summary>
     public static bool IsOfAnnex(Provision unit) => Annex(unit) is { } annex && !IsWholeAct(annex);

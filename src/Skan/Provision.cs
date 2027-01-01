@@ -56,6 +56,9 @@ public sealed class Provision
     /// <summary>Of an annex: whether it holds the whole act that the text before it announces.</summary>
     internal bool AnnouncesAct { get; init; }
 
+    /// <summary>Of an annex: whether the document is this annex and nothing else, as a contract with "Załącznik nr 10 do SWZ" or "Exhibit 10.1" over its title.</summary>
+    internal bool IsWholeDocument { get; set; }
+
     /// <summary>The last part with a number such as 4.2, and which ways to write a number were used for the parts: asked for at every new one, so not looked for among them.</summary>
     internal Provision? LastDotted { get; private set; }
 

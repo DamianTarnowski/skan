@@ -55,6 +55,7 @@ public sealed partial class ProvisionTree
             _roots = roots;
             HasArticles = leads.Exists(l => l.Marks is [{ Word: ProvisionKind.Article, Quoted: false }, ..]);
             _all = [.. InOrder(roots)];
+            if (roots[0].Kind == ProvisionKind.Annex && IsOnTop(roots[0]) && Holds(roots[0]) && !roots.Skip(1).Any(Holds)) roots[0].IsWholeDocument = true;
             break;
         }
     }
@@ -78,6 +79,26 @@ public sealed partial class ProvisionTree
         }
         return leads;
     }
+
+    /// <summary>Whether nothing but a number of a case or the like stands before it.</summary>
+    private bool IsOnTop(Provision annex)
+    {
+        var before = 0;
+        for (var i = 0; i < annex.FirstBlock && before <= ShortestText; i++)
+            if (Document.Blocks[i].Role == BlockRole.Body) before += Document.Blocks[i] is TextBlock { Text.Length: var length } ? length : Document.Blocks[i] is Table ? ShortestText + 1 : 0;
+        return before <= ShortestText;
+    }
+
+    /// <summary>Whether it is a few articles, sections or clauses, or an annex that holds such.</summary>
+    private static bool Holds(Provision root)
+    {
+        var found = 0;
+        foreach (var unit in InOrder(root.Kind == ProvisionKind.Annex ? root.Inside : [root]))
+            if (unit is { IsQuoted: false, Kind: ProvisionKind.Article or ProvisionKind.Section or ProvisionKind.Clause } && (root.Kind != ProvisionKind.Annex || ++found >= 3)) return true;
+        return false;
+    }
+
+    private const int ShortestText = 120;
 
     /// <summary>Whether there is nothing in the articles and sections but their names, as in a list of what a book has.</summary>
     private static bool AreOnlyNames(List<Provision> roots) =>

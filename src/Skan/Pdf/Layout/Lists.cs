@@ -32,6 +32,20 @@ internal static class Lists
         return text[at + 1] == ' ' ? at + 1 : 0;
     }
 
+    /// <summary>Whether "10.The seller" goes on after "9. The buyer": a number that stuck to its text is one only right after the one before.</summary>
+    public static bool GoesOn(string before, string text)
+    {
+        var (was, at) = (Value(before, out _), Value(text, out var end));
+        return was > 0 && at == was + 1 && end + 2 < text.Length && text[end] == before[end - (at is 10 or 100 ? 1 : 0)] && char.IsUpper(text[end + 1]) && char.IsLower(text[end + 2]);
+
+        static int Value(string text, out int at)
+        {
+            var value = 0;
+            for (at = 0; at < 3 && at < text.Length && char.IsAsciiDigit(text[at]); at++) value = value * 10 + text[at] - '0';
+            return at > 0 && at < text.Length && text[at] is '.' or ')' ? value : 0;
+        }
+    }
+
     /// <summary>"Art. 12. ", "§ 3a. ", "Art. 126[2]. ": an article of an act or a contract starts here. A number put in later may be raised and have many digits: 300¹¹.</summary>
     public static bool IsArticle(string text)
     {
@@ -61,6 +75,36 @@ internal static class Lists
         if (end < text.Length && char.IsAsciiLetterLower(text[end])) end++; // Rozdział 2a
         if (end < text.Length && text[end] is '.' or ':') end++;
         return end == text.Length || text[end] == ' ' && end + 1 < text.Length && (char.IsUpper(text[end + 1]) || text[end + 1] is '\u2013' or '\u2014' or '-' or '"' or '\u201E' or '\u201C');
+    }
+
+    /// <summary>"§ 12", "Art. 5", "ARTICLE IV" that a line starts with, when nothing but a title follows; null for others, such as "§ 12 ust. 2", which is a part of a sentence.</summary>
+    /// <param name="text">The line.</param>
+    /// <param name="isAlone">Whether the line holds nothing else.</param>
+    public static string? SectionOf(string text, out bool isAlone)
+    {
+        isAlone = false;
+        if (text.Length < 2 || text[0] != '\u00A7' && !char.IsUpper(text[0])) return null;
+        var at = text[0] == '\u00A7' ? 1 : 0;
+        while (at < 10 && at < text.Length && text[0] != '\u00A7' && char.IsLetter(text[at])) at++;
+        if (at < text.Length && text[at] == '.') at++;
+        var word = text.AsSpan(0, at);
+        if (text[0] != '\u00A7' && !IsSectionWord(word)) return null;
+        while (at < text.Length && text[at] == ' ') at++;
+        var from = at;
+        while (at < text.Length && at - from < 8 && (char.IsAsciiDigit(text[at]) || "IVXLC".Contains(text[at]))) at++;
+        if (at == from) return null;
+        if (at < text.Length && char.IsAsciiLetterLower(text[at]) && char.IsAsciiDigit(text[at - 1])) at++;
+        var number = text[from..at];
+        if (at < text.Length && text[at] is '.' or ':') at++;
+        isAlone = at == text.Length;
+        return isAlone || text[at] == ' ' && at + 1 < text.Length && (char.IsUpper(text[at + 1]) || text[at + 1] == '[') ? $"{char.ToUpperInvariant(text[0])} {number}" : null;
+    }
+
+    private static bool IsSectionWord(ReadOnlySpan<char> word)
+    {
+        foreach (var known in (ReadOnlySpan<string>)["Art.", "Artykuł", "Article", "Artikel", "Section", "Clause"])
+            if (word.Equals(known, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     /// <summary>Whether words are the number of a clause or of an item and nothing else: "1.1", "(a)", "iv.", "[12]", "Section 2.1".</summary>
