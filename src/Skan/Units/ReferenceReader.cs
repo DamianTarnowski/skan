@@ -456,7 +456,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         // "Section 5, 30 days" has a comma too, and a list goes up.
         var last = upper ?? _steps[found].Number;
         if (tongue == Tongue.English && isComma && !_isMany && !number.Contains('.')) return false;
-        if (char.IsAsciiDigit(number[0]) != char.IsAsciiDigit(last[0]) || char.IsAsciiDigit(number[0]) && !IsAfter(number, last) || word.Form == Form.Letters && string.CompareOrdinal(number, last) <= 0) return false;
+        if (char.IsAsciiDigit(number[0]) != char.IsAsciiDigit(last[0]) || char.IsAsciiDigit(number[0]) && !IsAfter(number, last) && !(number == last && next < text.Length && text[next] == '(') || word.Form == Form.Letters && string.CompareOrdinal(number, last) <= 0) return false;
         if (word.Form == Form.Letters && next < text.Length && text[next - 1] != ')' && Before.Contains(number)) return false; // "lit. a, w przypadku"
         if (isRange && upper is not null) return false;
         if (isComma && !isClosed && text[next - 1] == ')') return false; // "§ 13 ust. 1, 5) for a delay": the next item of a list

@@ -141,6 +141,7 @@ public class ReferenceTests
     [InlineData("They are due under Sections 2.1(a) and (b), 2.2 and 4.", "Clause 2.1(a) | Clause 2.1(b) | Clause 2.2 | Clause 4")]
     [InlineData("They are due under clause (b) of Section 2.1.", "Clause 2.1(b) | Clause 2.1")]
     [InlineData("They are due under this Agreement and Section 2.2 (Glass) of this Agreement.", "Clause 2.2")]
+    [InlineData("They are due under Section 2.1(a) or 2.1(b) of the Indenture, as applicable.", "Section 2.1(a) @ the Indenture | Section 2.1(b) @ the Indenture")]
     [InlineData("They are due under Section 2.7.", "!Section 2.7")]
     [InlineData("They are due under Section 9.", "!Section 9")]
     [InlineData("They are due under Section 13(d) of the Securities Exchange Act of 1934.", "Section 13(d) @ the Securities Exchange Act of 1934")]
@@ -211,6 +212,13 @@ public class ReferenceTests
     public void What_was_left_out_is_not_missing()
     {
         var document = ProvisionTests.Lines(Act.Replace("Latem latarnik śpi.", "(pominięty)").Replace("HERE", "Stosuje się art. 2a ust. 4."));
+        Assert.Equal(ReferenceState.Unclear, Assert.Single(document.References()).State);
+    }
+
+    [Fact]
+    public void Dots_of_a_list_have_no_numbers_to_miss()
+    {
+        var document = ProvisionTests.Lines(Contract.Replace("2. Kary nie mogą przekroczyć 20% ceny.", "2. Kary nalicza się za:\n[•] ciemność,\n[•] brud.").Replace("HERE", "Kara z § 3 ust. 2 tiret 2 jest stała."));
         Assert.Equal(ReferenceState.Unclear, Assert.Single(document.References()).State);
     }
 

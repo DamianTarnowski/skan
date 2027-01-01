@@ -6,7 +6,7 @@ namespace Skan.Answering;
 /// <summary>Answers about the provisions of a law or a contract: what stands under an address, and which provisions there are.</summary>
 internal static class Law
 {
-    public const int MostListed = 200, MostFound = 5, BeginningLength = 80;
+    public const int MostListed = 200, MostFound = 5, BeginningLength = 80, MostReferences = 30;
 
     /// <summary>The provisions with an address, or what comes nearest to it.</summary>
     public static ToolResult Read(Document document, string address, int most, int first = 1)
@@ -39,6 +39,7 @@ internal static class Law
                     to.WriteString("text", shown);
                     if (shown != text) to.WriteString("cutOff", $"Only the first {shown.Length - 1} of {text.Length} characters are given. {(provision.Page is { } page ? $"read_document from page {page}" : "read_document")} returns all of it.");
                     room = Math.Max(0, room - shown.Length);
+                    References(to, document, provision);
                 }
                 to.WriteEndObject();
             }
@@ -114,6 +115,44 @@ internal static class Law
         to.WriteStartArray("introducedBy");
         foreach (var text in above) to.WriteStringValue(text);
         to.WriteEndArray();
+    }
+
+    /// <summary>What a provision refers to and what refers to it, in this document: to be read too, since a law says "subject to art. 9" and a contract "except as provided in Section 5".</summary>
+    private static void References(Utf8JsonWriter to, Document document, Provision provision)
+    {
+        List<string> refersTo = [], toNothing = [], referredToBy = [];
+        foreach (var reference in document.References())
+        {
+            if (reference.From is not { } from) continue;
+            var isInside = Holds(provision, from);
+            if (reference.State == ReferenceState.Missing && isInside) toNothing.Add(reference.Address);
+            if (reference.State != ReferenceState.Found) continue;
+            var isOfThis = reference.To.Any(u => Holds(provision, u));
+            if (isInside && !isOfThis) refersTo.Add(reference.To is [var one] ? Cited(one) : reference.Address);
+            else if (isOfThis && !isInside) referredToBy.Add(Cited(from));
+        }
+        Write("refersTo", refersTo);
+        Write("refersToWhatIsNotHere", toNothing);
+        Write("referredToBy", referredToBy);
+
+        // An annex may have a § 3 of its own.
+        string Cited(Provision unit) => unit.Path != unit.Address && document.Provisions().Find(unit.Address).Count > 1 ? unit.Path : unit.Address;
+
+        void Write(string name, List<string> addresses)
+        {
+            if (addresses.Count == 0) return;
+            string[] different = [.. addresses.Distinct()];
+            to.WriteStartArray(name);
+            foreach (var address in different.Take(MostReferences)) to.WriteStringValue(Json.Short(address, 2 * Answers.TitleLength));
+            to.WriteEndArray();
+            if (different.Length > MostReferences) to.WriteNumber(name + "LeftOut", different.Length - MostReferences);
+        }
+
+        static bool Holds(Provision outer, Provision? inner)
+        {
+            while (inner is not null && inner != outer) inner = inner.Parent;
+            return inner is not null;
+        }
     }
 
     /// <summary>The words of a provision before its first part, in one line.</summary>

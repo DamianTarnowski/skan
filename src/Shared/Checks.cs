@@ -213,6 +213,16 @@ internal static class Checks
             + (found.Count > MostDiffering ? string.Create(CultureInfo.InvariantCulture, $"; and {found.Count - MostDiffering} more") : "") + ". Tell the user about it instead of choosing one.";
     }
 
+    /// <summary>A sentence about references such as "§ 9" in a contract that ends with § 8. What it repeats from the file is made of numbers and our own words for them.</summary>
+    public static string? ReferencesToNothing(Document document, int first, int last)
+    {
+        var found = document.References().Where(r => r.State == ReferenceState.Missing && !(r.Place.Page is { } page && (page > last || page < first))).ToList();
+        if (found.Count == 0) return null;
+        return "References to provisions that this document does not have, often left behind by a later change of the text: " + string.Join("; ", found.Take(MostDiffering).Select(r => string.Create(CultureInfo.InvariantCulture,
+            $"{Json.Short(r.Address, 100)}{(r.From is { } from ? $" in {Json.Short(from.Address, 100)}" : "")}{(r.Place.Page is { } page ? $" (page {page})" : "")}")))
+            + (found.Count > MostDiffering ? string.Create(CultureInfo.InvariantCulture, $"; and {found.Count - MostDiffering} more") : "") + ". Look at the words around such a reference: it may be one to another paper.";
+    }
+
     /// <summary>A sentence about account, tax and other numbers whose check digits are wrong. What it repeats from the file is made of digits and capital letters only.</summary>
     public static string? NumbersThatAreWrong(Document document, int first, int last)
     {

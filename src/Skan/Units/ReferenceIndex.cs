@@ -27,6 +27,8 @@ internal sealed class ReferenceIndex
     /// <summary>What the introduction of a list refers to last, by the provision that has the list.</summary>
     private readonly Dictionary<Provision, Provision?> _opening = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Provision, string?> _changed = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<int, bool> _isOfAnother = [], _hasGroup = [];
+    private readonly Dictionary<int, List<Provision>> _tops = [];
     private readonly Paper _own;
     private bool _isAmending;
 
@@ -156,20 +158,24 @@ internal sealed class ReferenceIndex
     /// <summary>Whether a contract made of sections is asked for an article, or an act made of articles for a section. English contracts say both of the same thing.</summary>
     private bool IsOfAnother(PrintedStep step)
     {
-        if (_tree.Tongue == Tongue.English || step.Rank is not ((int)ProvisionKind.Article or (int)ProvisionKind.Section) || !Worked(_tree.Count)) return false;
+        if (_tree.Tongue == Tongue.English || step.Rank is not ((int)ProvisionKind.Article or (int)ProvisionKind.Section)) return false;
+        return _isOfAnother.TryGetValue(step.Rank, out var known) ? known : _isOfAnother[step.Rank] = IsOfAnother(step.Rank);
+    }
+
+    private bool IsOfAnother(int rank)
+    {
         var others = 0;
         foreach (var unit in _tree.All)
             if (unit is { IsQuoted: false, Kind: ProvisionKind.Article or ProvisionKind.Section, Mark.Word: not null })
-                if ((int)unit.Kind == step.Rank) return false; else others++;
+                if ((int)unit.Kind == rank) return false; else others++;
         return others >= FewestInRow;
     }
 
     /// <summary>Whether there is an annex here, or a chapter, when one is asked for.</summary>
     private bool HasGroup(PrintedStep step)
     {
-        foreach (var unit in _tree.All)
-            if (!Worked(1) || (step.Kinds & 1 << (int)unit.Kind) != 0 && unit is { IsQuoted: false, IsWholeDocument: false }) return true;
-        return false;
+        if (_hasGroup.TryGetValue(step.Kinds, out var known)) return known;
+        return _hasGroup[step.Kinds] = _tree.All.Any(u => (step.Kinds & 1 << (int)u.Kind) != 0 && u is { IsQuoted: false, IsWholeDocument: false });
     }
 
     private bool Worked(long work) => (_left -= work) >= 0;
@@ -314,6 +320,8 @@ internal sealed class ReferenceIndex
     {
         if (!Worked(parent.Inside.Count + 1) || IsLeftOut(parent)) return false;
         List<Provision> siblings = [.. parent.Inside.Where(u => u.Quote == parent.Quote)];
+        // "tiret 2" counts the dots of a list, and dots have no number that could be missing.
+        if (step.Rank == (int)ProvisionKind.Indent && siblings.Count == 0) return false;
         // English contracts speak of acts that they do not name: "as it is defined for purposes of Section 15(b)".
         if (siblings.Count == 0) return (_tree.Tongue != Tongue.English || whose == Whose.This) && ValueOf(step.Number, null) >= 2 && !Says(parent, step.Number);
         if (!siblings.TrueForAll(u => IsSameKind(u, step) && u.Mark.Digits == siblings[0].Mark.Digits && u.Mark.Upper is null)) return false;
@@ -371,7 +379,8 @@ internal sealed class ReferenceIndex
         // Sections of articles may start anew in each.
         var kinds = step.Kinds & (1 << (int)ProvisionKind.Article | 1 << (int)ProvisionKind.Section | 1 << (int)ProvisionKind.Clause);
         if (kinds == 1 << (int)ProvisionKind.Article && !_tree.HasArticles) return false;
-        List<Provision> tops = [.. _tree.All.Where(u => !u.IsQuoted && u.Mark.Digits is Digits.Number or Digits.UpperRoman && (kinds & 1 << (int)u.Kind) != 0 && u.Parent is null or { Kind: < ProvisionKind.Article } && AnnexOf(u) is null)];
+        if (!_tops.TryGetValue(kinds, out var tops))
+            _tops[kinds] = tops = [.. _tree.All.Where(u => !u.IsQuoted && u.Mark.Digits is Digits.Number or Digits.UpperRoman && (kinds & 1 << (int)u.Kind) != 0 && u.Parent is null or { Kind: < ProvisionKind.Article } && AnnexOf(u) is null)];
         if (tops.Count < FewestInRow || tops.Exists(u => u.Kind != tops[0].Kind || u.Mark.Upper is not null) || (tops.TrueForAll(u => u.Mark.Word is not null) ? NamedStarts : Starts).Contains(number)) return false;
         var value = ValueOf(number, tops[0].Mark.Digits);
         return IsBeyond(tops, number) && (whose == Whose.This || value <= 2 * tops.Count + 5);
@@ -448,12 +457,16 @@ internal sealed class ReferenceIndex
             if (isNamed && !ReferenceReader.IsUnitWord(text.AsSpan(0, from).Trim(" .\t\u00A0"), _tree.Tongue)) return;
             if (at > from) starts.Add(text[from..at]);
             if (isNamed) return;
-            // "… of the Company. 4.4 Non-Circumvention. …": two clauses that were read as one paragraph.
-            for (at = text.IndexOf(". ", StringComparison.Ordinal); at >= 0 && at + 5 < text.Length; at = text.IndexOf(". ", at + 1, StringComparison.Ordinal))
+            // "… of the Company 4.4 Non-Circumvention. …": two clauses that were read as one paragraph.
+            for (at = text.IndexOf(' '); at >= 0 && at + 5 < text.Length; at = text.IndexOf(' ', at + 1))
             {
-                var (start, end) = (at + 2, at + 2);
-                while (end < text.Length && end - start < 12 && (char.IsAsciiDigit(text[end]) || text[end] == '.' && end > start && end + 1 < text.Length && char.IsAsciiDigit(text[end + 1]))) end++;
-                if (end > start && text.AsSpan(start, end - start).Contains('.')) starts.Add(text[start..end]);
+                var (start, end) = (at + 1, at + 1);
+                if (!char.IsAsciiDigit(text[start])) continue;
+                while (end < text.Length && end - start < 12 && (char.IsAsciiDigit(text[end]) || text[end] == '.' && end + 1 < text.Length && char.IsAsciiDigit(text[end + 1]))) end++;
+                if (!text.AsSpan(start, end - start).Contains('.')) continue;
+                var (next, before) = (end < text.Length && text[end] == '.' ? end + 1 : end, at);
+                while (before > 0 && at - before < 16 && char.IsLetter(text[before - 1])) before--;
+                if (next + 1 < text.Length && text[next] == ' ' && char.IsUpper(text[next + 1]) && !ReferenceReader.IsUnitWord(text.AsSpan(before, at - before), _tree.Tongue) && !Links.ContainsKey(text[before..at])) starts.Add(text[start..end]);
             }
         }
     }
@@ -485,7 +498,7 @@ internal sealed class ReferenceIndex
                 if (paper == Paper.Amendment) return paper;
                 if (paper is Paper.None or Paper.Other) continue;
                 if (own == Paper.None) own = paper;
-                _title.Add(word.ToString());
+                if (_title.Count == 0 || isLoud) _title.Add(word.ToString());
             }
         }
         return own;

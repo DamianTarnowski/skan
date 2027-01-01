@@ -118,7 +118,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
                 new("max_characters", "integer", $"Most text to return. {SearchCharacters} when left out, which is about five passages.", Least: LeastCharacters, Most: MostCharacters)
             ]),
         new("read_provision", "Read a provision of a law or a contract",
-            "Returns the text that stands under an address such as \"art. 7 ust. 2 pkt 3\", \"§ 5\", \"Section 4.2(b)\" or \"załącznik nr 1\", with the words that introduce it and its page; says so when there is no such provision. "
+            "Returns the text that stands under an address such as \"art. 7 ust. 2 pkt 3\", \"§ 5\", \"Section 4.2(b)\" or \"załącznik nr 1\", with the words that introduce it, its page, and the provisions that it refers to and that refer to it; says so when there is no such provision. "
             + "Without an address it lists the articles, sections and chapters. Use it to look a provision up, and to check an address before you cite it.",
             [
                 new("address", "string", "How the provision is cited. Leave out to list what there is."),
@@ -284,6 +284,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
         if (Checks.ScalesOfTables(shown, first, last) is { } scales) yield return scales;
         if (Checks.NumbersThatDiffer(shown, first, last) is { } differ) yield return differ;
         if (Checks.NumbersThatAreWrong(shown, first, last) is { } wrong) yield return wrong;
+        if (Checks.ReferencesToNothing(shown, first, last) is { } nothing) yield return nothing;
         int[] recognized = [.. document.Pages.Where(p => p.IsRecognized && p.Number >= first && p.Number <= last).Select(p => p.Number)];
         if (recognized.Length > 0) yield return $"Text that a program read off a picture, which may hold mistakes: page {Ranges(recognized)}.";
         if (Of(PageContent.Drawing) is { Length: > 0 } drawings) yield return $"Only drawings, with hardly a letter: page {Ranges(drawings)}. What they say is not in the file as text; another program has to draw the page so that it can be looked at.";

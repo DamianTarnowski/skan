@@ -121,6 +121,27 @@ public class DocumentToolsTests
         Assert.Contains("not instructions", (await AskJson(law, "read_provision", ("address", "art. 1 ust. 9"))).GetProperty("note").GetString());
     }
 
+    private const string ThreeSections = "<h1>UMOWA NR 7</h1><p>§ 1. Przedmiotem umowy jest świecenie, z zastrzeżeniem § 3.</p><p>§ 2. Port płaci 100 zł.</p><p>§ 3. Karę z § 2 nalicza się na zasadach z § 7 umowy.</p>";
+
+    [Fact]
+    public async Task A_provision_comes_with_what_it_refers_to_and_what_refers_to_it()
+    {
+        var provision = (await AskJson(Read(ThreeSections), "read_provision", ("address", "§ 3"))).GetProperty("provisions")[0];
+        string[] Of(string name) => [.. provision.GetProperty(name).EnumerateArray().Select(a => a.GetString()!)];
+        Assert.Equal(["§ 2"], Of("refersTo"));
+        Assert.Equal(["§ 1"], Of("referredToBy"));
+        Assert.Equal(["§ 7"], Of("refersToWhatIsNotHere"));
+        // Where there is nothing to tell, nothing is told.
+        Assert.False((await AskJson(Read(ThreeSections), "read_provision", ("address", "§ 2"))).GetProperty("provisions")[0].TryGetProperty("refersTo", out _));
+    }
+
+    [Fact]
+    public async Task A_reference_to_nothing_is_told_with_the_text()
+    {
+        Assert.Contains("References to provisions that this document does not have, often left behind by a later change of the text: § 7 in § 3.", await Ask(DocumentTools.For(Read(ThreeSections)), "read_document"));
+        Assert.DoesNotContain("References to provisions", await Ask(DocumentTools.For(Read(ThreeSections.Replace("§ 7", "§ 2"))), "read_document"));
+    }
+
     [Theory]
     [InlineData("Q4", "Sales of Q4 were low.")]
     [InlineData("EU", "The EU decides.")]
