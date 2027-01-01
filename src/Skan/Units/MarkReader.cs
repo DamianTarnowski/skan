@@ -456,6 +456,9 @@ internal sealed class MarkReader(Tongue tongue)
         if (Number(ref at, dotted: !open, any: false) is { } number)
         {
             if (!open && Range(ref at, number) is { } range) number = range;
+            // "7.0 PRICE" is the seventh, and 7.1 comes after it.
+            var isWhole = number is { Digits: Digits.Dotted, Upper: null, Order: { Main: 0, Raised: 0, Letters: "" } } && !number.Order.Before.Contains('.');
+            if (isWhole) number = new(Digits.Number, Around.Dot, number.Order.Before, new(number.Order.At(0)));
             var next = At(at);
             if (open)
             {
@@ -463,7 +466,7 @@ internal sealed class MarkReader(Tongue tongue)
                 at++;
                 return Free(at) ? number with { Around = Around.Brackets } : null;
             }
-            var around = Around.None;
+            var around = isWhole ? Around.Dot : Around.None;
             if (next == '.') { at++; around = Around.Dot; next = At(at); if (next == ')') at++; }
             else if (next == ')') { at++; around = Around.Bracket; }
             // The number of a footnote that touches the mark: "1a.2)", "14)4)".
@@ -474,7 +477,7 @@ internal sealed class MarkReader(Tongue tongue)
             // "2.TERM AND RENEWAL": some programs lose the space.
             var isStuck = around == Around.Dot && from == 0 && number is { Digits: Digits.Number, Number.Length: <= 2 } && char.IsUpper(At(at)) && char.IsLetter(At(at + 1));
             if (!Free(at) && !isStuck) return null;
-            if (around == Around.None)
+            if (around == Around.None || isWhole)
             {
                 // "2.5 million" is no clause, "2.5 Payment" may be; a number alone is one only in front of a title.
                 var text = at;

@@ -171,4 +171,99 @@ public class ContractTests
         _ = Document.Read(file);
         Assert.True(watch.Elapsed < Patience.Seconds(20), $"{watch.Elapsed}");
     }
+
+    [Fact]
+    public void A_clause_that_was_not_read_does_not_take_the_next_ones_with_it()
+    {
+        // 2.1 stands in a picture, and 2.1.1 and all that comes after it have to be found still.
+        var document = Lines(Preamble + """
+            1. THE LAMP
+            1.1 Light. The Keeper shall light the lamp.
+            2. MONEY
+            2.1.1 The Harbour shall pay the wage.
+            2.1.2 No interest is due.
+            2.2 Oil. The oil is free.
+            3. THE END
+            3.1 Term. It ends after two years.
+            """);
+        Assert.Equal(["Clause 1", "Clause 1.1", "Clause 2", "Clause 2.1.1", "Clause 2.1.2", "Clause 2.2", "Clause 3", "Clause 3.1"], Addresses(document));
+    }
+
+    [Fact]
+    public void Seven_point_nought_is_the_seventh()
+    {
+        var document = Lines(Preamble + """
+            1.0 THE LAMP
+            1.1 Light. The Keeper shall light the lamp.
+            2.0 MONEY
+            2.1 Wage. The Harbour shall pay the wage.
+            3.0 THE END
+            3.1 Term. It ends after two years, as Section 2.0 says.
+            """);
+        Assert.Equal(["Clause 1", "Clause 1.1", "Clause 2", "Clause 2.1", "Clause 3", "Clause 3.1"], Addresses(document));
+        Assert.Equal("Clause 2", Assert.Single(document.Provisions().Find("Section 2.0")).Address);
+    }
+
+    [Fact]
+    public void A_contract_that_is_an_exhibit_has_its_clauses_in_it()
+    {
+        var document = Lines("""
+            EXHIBIT 10.4
+
+            """ + Preamble + """
+            1. Term. This Agreement shall begin on the first of May and run for two years.
+            2. Duties. The Keeper shall light the lamp at dusk.
+            3. Notices. Notices under Section 2 shall be in writing.
+            """);
+        Assert.EndsWith("Clause 2", Assert.Single(document.Provisions().Find("Section 2")).Address);
+    }
+
+    [Fact]
+    public void Clauses_may_be_cited_as_articles()
+    {
+        var text = Preamble + """
+            1. THE LAMP
+            1.1 Light. The Keeper shall light the lamp.
+            2. MONEY
+            2.1 Wage. The Harbour shall pay the wage.
+            3. THE END
+            3.1 Term. It ends after two years, as Article 2 says.
+            """;
+        Assert.Equal("Clause 2", Assert.Single(Lines(text).Provisions().Find("Article 2")).Address);
+        // Not where there are articles: then the clause is not what is meant.
+        Assert.DoesNotContain(Lines(Preamble + """
+            ARTICLE I
+            THE LAMP
+            1. Light. The Keeper shall light the lamp.
+            2. Oil. The Harbour shall deliver the oil.
+            3. Glass. The glass is cleaned at noon.
+            ARTICLE II
+            MONEY
+            1. Wage. The Harbour shall pay the wage.
+            """).Provisions().Find("Article 3"), _ => true);
+    }
+
+    [Fact]
+    public void Contents_of_which_a_part_was_read_as_text_are_contents_still()
+    {
+        // The first number after the title comes again only once more, in the middle of the contract.
+        var document = Lines(Preamble + """
+            TABLE OF CONTENTS
+            2.2 Interest
+            3. The end
+            3.1 Term
+            3.2 Notices
+            This Agreement, dated the first of May, is made between the Harbour, which owns the lighthouse and the land around it, and the Keeper, who has kept the lamp since the storm of the year before.
+            1. THE LAMP
+            1.1 Light. The Keeper shall light the lamp at dusk on every day of the year, whatever the weather is, and shall put it out at dawn, when the sun stands over the sea and no ship needs it any more.
+            1.2 Oil. The Harbour shall deliver the oil before the first day of each month, in cans of brass, and shall take the empty ones back on the same day, without asking the Keeper for any money.
+            2. MONEY
+            2.1 Wage. The Harbour shall pay the wage on the last day of each month, in coins or by a bill that the bank in the town accepts, and shall write down the sum in the book on the table.
+            2.2 Interest. No interest is due.
+            3. THE END
+            3.1 Term. It ends after two years.
+            3.2 Notices. They shall be in writing.
+            """);
+        Assert.Equal(["Clause 1", "Clause 1.1", "Clause 1.2", "Clause 2", "Clause 2.1", "Clause 2.2", "Clause 3", "Clause 3.1", "Clause 3.2"], Addresses(document));
+    }
 }

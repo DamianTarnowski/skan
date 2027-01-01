@@ -35,6 +35,9 @@ public sealed partial class ProvisionTree
     /// <summary>Those that stand for more than one number, "art. 41–43".</summary>
     internal Provision[] Ranges => field ??= [.. _all.Where(u => u.Mark.Upper is not null)];
 
+    internal bool HasArticles => _hasArticles ??= Array.Exists(_all, u => u is { Kind: ProvisionKind.Article, IsQuoted: false });
+    private bool? _hasArticles;
+
     internal Document Document { get; }
     internal Tongue Tongue { get; }
 
@@ -82,8 +85,10 @@ public sealed partial class ProvisionTree
     private static bool MayBeByNumbers(List<Lead> leads, bool isContract) => leads.Count(l => l.Marks is [{ Digits: Digits.Dotted }, ..] || isContract && l.Marks is [{ Digits: Digits.Number, Word: null }, ..]) >= 3;
 
     /// <summary>Whether the numbers of a contract are those of its clauses: a few at least, and nearly each of them right after the one before.</summary>
-    private static bool AreClauses(List<Provision> roots)
+    private static bool AreClauses(IReadOnlyList<Provision> roots)
     {
+        // A contract that was filed as a paper of another one has its clauses in that: "Exhibit A", and the contract after it.
+        foreach (var annex in roots) if (annex.Kind == ProvisionKind.Annex && AreClauses(annex.Inside)) return true;
         var (all, inOrder) = (0, 0);
         Provision? last = null;
         foreach (var clause in roots)

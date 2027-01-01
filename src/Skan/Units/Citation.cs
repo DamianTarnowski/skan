@@ -36,6 +36,8 @@ internal static class Citation
         var found = Search(tree, steps);
         if (found.Count == 0) found = Search(tree, Split(steps));
         if (found.Count == 0) found = Search(tree, Raised(steps));
+        // "Article 9" is what some contracts call their clause 9, which is printed as a number alone.
+        if (found.Count == 0 && steps.Exists(s => (s.Kinds & Article) != 0) && !tree.HasArticles) found = Search(tree, [.. steps.Select(s => (s.Kinds & Article) != 0 ? s with { Kinds = s.Kinds | Clause } : s)]);
         return found;
     }
 
@@ -212,7 +214,8 @@ internal static class Citation
             at++;
         }
         else if (at < text.Length && text[at] == ')') at++;
-        if (letters > from) return number;
+        // "Section 7.0" is the seventh.
+        if (letters > from) return number.EndsWith(".0", StringComparison.Ordinal) && number.IndexOf('.') == number.Length - 2 ? number[..^2] : number;
         var upper = number.ToUpperInvariant();
         return number.Length <= 6 || UnitWords.Ordinals.ContainsKey(upper) || UnitWords.Names.Contains(upper) || MarkReader.Roman(number) > 0 ? number : null;
     }

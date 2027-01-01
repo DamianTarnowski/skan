@@ -147,6 +147,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
             if (isRepeated || isNumber || line.Size <= 1.15 * _body && IsArtifact(line, page)) line.Role = line.Top < page.Height / 2 ? BlockRole.PageHeader : BlockRole.PageFooter;
         }
         Watermarks(pages);
+        new PageNumbers(context).Mark(pages);
     }
 
     /// <summary>Lines that begin with the raised number of a note, and those that go on right under them.</summary>
@@ -269,7 +270,7 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
 
     private void Paragraphs(Region region, PageParts page, List<object> output)
     {
-        var lines = region.Lines;
+        var (lines, start) = (region.Lines, output.Count);
         if (lines.Count == 0) return;
         context.Work(lines.Count * 8L);
         var right = lines.Max(l => l.Right);
@@ -299,6 +300,13 @@ internal sealed class Structure(ReadContext context, Dictionary<string, int> tit
         }
         Flush();
         if (output.Count > 0 && output[^1] is Draft end) end.EndsColumn = true;
+        // The number of a page may stand right under its last line, and the text goes on behind it.
+        Draft? text = null;
+        for (var i = start; i < output.Count; i++)
+        {
+            if (output[i] is not Draft draft) continue;
+            if (draft.Role == BlockRole.Body) text = draft; else if (text is not null && draft.Role is BlockRole.PageHeader or BlockRole.PageFooter) text.EndsColumn = true;
+        }
     }
 
     private bool Breaks(List<LayoutLine> part, double first, LayoutLine line, PageParts page, double step, double right)

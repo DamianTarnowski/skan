@@ -68,13 +68,13 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         _annexes = [.. annexes];
         _lastMainInScope = LastMain(0);
         // In acts of the European Union a section holds articles, in most contracts an article holds sections.
-        var (articles, sections) = (0, 0);
+        var (articles, sections, dotted) = (0, 0, 0);
         foreach (var i in _mains)
         {
             if (leads[i].Marks[0].Word == ProvisionKind.Article) articles++;
-            else if (leads[i].Marks[0] is { Label: "Section", Digits: not Digits.Dotted }) sections++;
+            else if (leads[i].Marks[0] is { Label: "Section" } section) if (section.Digits == Digits.Dotted) dotted++; else sections++;
         }
-        _sectionsHoldArticles = articles > sections && sections > 0;
+        _sectionsHoldArticles = articles > sections && sections > dotted;
         foreach (var lead in leads.Take(60))
         {
             if (lead.Marks.Length > 0) break;
@@ -120,14 +120,31 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             if (mark.Quoted || mark.Word is null && (mark.Around is Around.Bracket or Around.Brackets || mark.Digits is not (Digits.Number or Digits.Dotted))) continue;
             var again = first + 1;
             while (again < leads.Count && !(leads[again].Marks is [var other, ..] && other.Word == mark.Word && other.Order == mark.Order && other.Digits == mark.Digits && other.Around == mark.Around)) again++;
-            if (again == leads.Count) continue;
             // Where the contents are a table, the first number is that of the text itself, and the same number comes again only in an annex.
             var sentences = 0;
             for (var k = first; k < again; k++) if (leads[k] is { EndsSentence: true, Length: > 150 }) sentences++;
-            if (sentences > 1 + (again - first) / 20) continue;
+            // Or only a part of them is a table: then they end before the first sentence, and most of their numbers come again.
+            if (again == leads.Count || sentences > 1 + (again - first) / 20) again = EndOfContents(first);
+            if (again == first) continue;
             for (var k = first; k < again; k++) leads[k].Marks = [];
             i = again;
         }
+    }
+
+    private int EndOfContents(int first)
+    {
+        var end = first;
+        while (end < leads.Count && leads[end] is not { EndsSentence: true, Length: > 150 }) end++;
+        var later = new HashSet<(ProvisionKind?, Digits, Order)>();
+        for (var k = end; k < leads.Count; k++) if (leads[k].Marks is [var mark, ..]) later.Add((mark.Word, mark.Digits, mark.Order));
+        var (all, again) = (0, 0);
+        for (var k = first; k < end; k++)
+        {
+            if (leads[k].Marks is not [var mark, ..]) continue;
+            all++;
+            if (later.Contains((mark.Word, mark.Digits, mark.Order))) again++;
+        }
+        return all >= 4 && again * 2 > all ? end : first;
     }
 
     /// <summary>The last article or section before the next annex, seen from a place.</summary>
@@ -521,7 +538,10 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         for (var level = to; level >= from; level--)
         {
-            if (LastPart(_open[level], _number) is not { Mark.Word: null } last || !last.Mark.SameForm(mark)) continue;
+            if (LastPart(_open[level], _number) is not { Mark.Word: null } last) continue;
+            // 5 comes after 4.7.3, when 4 itself was not read.
+            if (!exact && byNumbers && _open[level].Kind < ProvisionKind.Article && mark is { Digits: Digits.Number, Around: Around.Dot or Around.None } && last.Mark.Digits == Digits.Dotted && mark.Order.GoesOnAfter(last.Mark.Order, MostMissing)) return level;
+            if (!last.Mark.SameForm(mark)) continue;
             if (exact ? mark.Order.Follows(last.Mark.Last) || mark.Noted && mark.Order == last.Mark.Order : mark.Order.ComesAfter(last.Mark.Last, MostMissing)) return level;
         }
         return -1;
@@ -537,14 +557,20 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         while (level >= floor && !Holds(_open[level])) level--;
         if (level < floor)
         {
+            // 4.2.1 lies in 4 when 4.2 was not read.
+            level = _open.Count - 1;
+            while (level >= floor && !(_open[level].Mark is { Digits: Digits.Number or Digits.Dotted, Order.Letters: "" } && mark.Order.Before.StartsWith(_open[level].Number + ".", StringComparison.Ordinal))) level--;
+        }
+        if (level < floor)
+        {
             // The number above it was not read, or there is none.
             if (!byNumbers && _open.Count == 1) return false;
             level = floor - 1;
             while (level + 1 < _open.Count && _open[level + 1].Mark.Digits != Digits.Dotted && _open[level + 1].Mark.Word is not null) level++;
             if (_quote > 0 && _quoteFirst is null) { }
-            else if (LastPart(_open[level], _number) is { Mark.Digits: Digits.Dotted } other ? !(mark.Order.IsFirst || mark.Order.ComesAfter(other.Mark.Order, MostMissing)) : !mark.Order.IsFirst) return false;
+            else if (LastPart(_open[level], _number) is { Mark.Digits: Digits.Dotted } other ? !(mark.Order.IsFirst || mark.Order.GoesOnAfter(other.Mark.Order, MostMissing)) : !mark.Order.IsFirst) return false;
         }
-        else if (_open[level].LastDotted is { } last ? !mark.Order.ComesAfter(last.Mark.Order, MostMissing) : mark.Order.Main > 1 + MostMissing) return false;
+        else if (_open[level].LastDotted is { } last ? !mark.Order.GoesOnAfter(last.Mark.Order, MostMissing) : mark.Order.Main > 1 + MostMissing) return false;
         PopTo(level + 1);
         return Push(ProvisionKind.Clause, mark, lead);
 

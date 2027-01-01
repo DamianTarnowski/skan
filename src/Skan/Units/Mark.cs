@@ -23,6 +23,31 @@ internal readonly record struct Order(int Main, int Raised = 0, string Letters =
 
     /// <summary>Whether a few may be missing between them.</summary>
     public bool ComesAfter(Order other, int gap) => Before == other.Before && CompareTo(other) > 0 && Main - other.Main <= gap;
+
+    /// <summary>The same for dotted numbers of any depth: 4.3 comes after 4.2.3, and 5 after 4.7.3. The first number in which they differ decides.</summary>
+    public bool GoesOnAfter(Order other, int gap)
+    {
+        if (Before == other.Before) return ComesAfter(other, gap);
+        for (var depth = 0; ; depth++)
+        {
+            var (own, its) = (At(depth), other.At(depth));
+            if (own < 0 || its < 0) return own >= 0;
+            if (own != its) return own > its && own - its <= gap;
+        }
+    }
+
+    /// <summary>The number at a depth: 7 is the second of 4.7.3; -1 below the last one.</summary>
+    public int At(int depth)
+    {
+        var from = 0;
+        while (from < Before.Length)
+        {
+            var dot = Before.IndexOf('.', from) is >= 0 and var at ? at : Before.Length;
+            if (depth-- == 0) return int.TryParse(Before.AsSpan(from, dot - from), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : -1;
+            from = dot + 1;
+        }
+        return depth == 0 ? Main : -1;
+    }
 }
 
 /// <summary>What a text starts with that may be the start of a unit: "Art. 7a.", "§ 5", "2)", "(b)", "–".</summary>
