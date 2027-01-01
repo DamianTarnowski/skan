@@ -10,7 +10,7 @@ namespace Skan.Values;
 internal sealed class TableSums
 {
     private const int MostParts = 400, MostPartsUnnamed = 60, MostNames = 200;
-    private const long MostWork = 10_000_000, MostPlaces = 2_000_000;
+    private const long MostWork = 10_000_000, ForNamed = MostWork / 4, MostPlaces = 2_000_000;
     private const int FewPlaces = 10_000, MostPlacesForOne = 40; // a table that is nearly empty is not worth its room
     private const decimal Largest = 1_000_000_000_000_000_000m;
     private const int MostOthers = 3; // somebody adds up wrongly once or twice; a line that differs in ten columns is no sum
@@ -33,28 +33,32 @@ internal sealed class TableSums
 
         /// <summary>The line after its last part, when it is known to be a total: a total of totals does not count their parts again.</summary>
         public int? Behind { get; set; }
+
+        /// <summary>The total that it is a part of. One that comes from below meets the parts of "A. Aktywa trwałe" before it gets to their total.</summary>
+        public int? Owner { get; set; }
     }
 
     private readonly Table _table;
     private readonly decimal?[] _values;
     private readonly sbyte[] _places; // decimals that are printed
     private readonly double[] _rooms; // how far rounding may have moved each
-    private readonly bool _isSheet;
     private readonly Dictionary<(int Cell, bool IsAcross), TableSum> _found = [];
     private long _left = MostWork;
 
     private TableSums(Table table, DecimalMark mark)
     {
         (_table, _values) = (table, TableNumbers.Of(table, mark));
-        _isSheet = table.Cells.Any(c => c.Number is not null);
         (_places, _rooms) = (new sbyte[_values.Length], new double[_values.Length]);
         for (var i = 0; i < _places.Length; i++)
         {
             if (_values[i] is not { } value) continue;
-            _places[i] = table.Cells[i].Number is not null && value.Scale > 0 ? PlacesShown(value, table.Cells[i].Text) : (sbyte)Math.Min(value.Scale, (byte)MostPlacesShown);
-            _rooms[i] = _isSheet && value.Scale <= _places[i] ? 0 : Units[_places[i]] / 2;
+            _places[i] = IsExact(i) ? PlacesShown(value, table.Cells[i].Text) : (sbyte)Math.Min(value.Scale, (byte)MostPlacesShown);
+            _rooms[i] = IsExact(i) && value.Scale <= _places[i] ? 0 : Units[_places[i]] / 2;
         }
     }
+
+    /// <summary>Whether the number behind what is shown is known, as in a sheet. One that was typed there as text is as good as printed.</summary>
+    private bool IsExact(int cell) => _table.Cells[cell].Number is not null;
 
     /// <summary>How many decimals a cell of a sheet shows of a number that has more.</summary>
     private static sbyte PlacesShown(decimal value, string text)
@@ -68,6 +72,7 @@ internal sealed class TableSums
             if (count == MostDigits) return MostPlacesShown;
             digits[count++] = letter;
         }
+        if (count == 0) return PlacesOfNought(text);
         Span<char> written = stackalloc char[2 * MostDigits];
         for (sbyte places = 0; places <= MostPlacesShown; places++)
         {
@@ -78,6 +83,18 @@ internal sealed class TableSums
             if (rounded[..same].SequenceEqual(digits[..count])) return places;
         }
         return MostPlacesShown;
+    }
+
+    /// <summary>"0.00" has two.</summary>
+    private static sbyte PlacesOfNought(string text)
+    {
+        var digits = 0;
+        for (var i = text.Length - 1; i >= 0; i--)
+        {
+            if (text[i] == '0') digits++;
+            else if (text[i] is '.' or ',' && digits > 0) return (sbyte)Math.Min(digits, MostPlacesShown);
+        }
+        return 0;
     }
 
     private const int MostDigits = 32, MostPlacesShown = 6;
@@ -99,11 +116,20 @@ internal sealed class TableSums
 
     private void Look(bool isAcross)
     {
-        if (Lines(isAcross) is not { } lines) return;
-        var places = lines.Count > 0 ? lines[0].Cells.Length : 0;
-        (_sums, _counts, _room, _columns, _explained) = (new double[places], new int[places], new double[places], new Column[places], new double[places]);
-        for (var t = 0; t < lines.Count && _left > 0; t++) Try(lines, t, -1, places, isAcross);
-        for (var t = lines.Count - 1; t >= 0 && _left > 0; t--) if (lines[t].Behind is null) Try(lines, t, 1, places, isAcross);
+        if (Lines(isAcross) is not { Count: > 2 } lines) return;
+        _left = MostWork;
+        var places = lines[0].Cells.Length;
+        (_sums, _sizes, _counts, _room, _columns, _explained) = (new double[places], new double[places], new int[places], new double[places], new Column[places], new double[places]);
+        for (var t = 0; t < lines.Count; t++) Try(lines, t, -1, isAcross);
+        var isOver = false;
+        for (var t = lines.Count - 1; t >= 0; t--)
+        {
+            if (lines[t].Behind is not null) continue;
+            Try(lines, t, 1, isAcross);
+            isOver |= lines[t].Behind is not null;
+        }
+        // "AKTYWA RAZEM" at the end of a balance whose other totals stand over their parts.
+        for (var t = 0; t < lines.Count && isOver; t++) if (lines[t].Behind is null) Try(lines, t, -1, isAcross);
     }
 
     // ---- The lines of a table
@@ -111,17 +137,23 @@ internal sealed class TableSums
     private List<Line>? Lines(bool isAcross)
     {
         var cells = _table.Cells;
+        // Shares are no amounts: "Udział %" over a column or "Marża (%)" before a row. "VAT 23%" is the name of an amount.
+        var (ratioRows, ratioColumns) = (new HashSet<int>(), new HashSet<int>());
+        for (var i = 0; i < cells.Count; i++)
+            if (_values[i] is null && IsShare(cells[i].Text)) (cells[i].Column == 0 && cells[i].Row > 0 ? ratioRows : ratioColumns).Add(cells[i].Column == 0 && cells[i].Row > 0 ? cells[i].Row : cells[i].Column);
         // Only rows and columns that hold a number count, and a sheet with a few numbers far from each other has none of ours.
-        var (rows, columns, ratios, numbers) = (new SortedSet<int>(), new SortedSet<int>(), new HashSet<int>(), 0L);
+        var (rows, columns, numbers) = (new SortedSet<int>(), new SortedSet<int>(), 0L);
         for (var i = 0; i < cells.Count; i++)
         {
-            if (_values[i] is not null) { rows.Add(cells[i].Row); columns.Add(cells[i].Column); numbers++; }
-            if (cells[i].Text.Length < MostNames && cells[i].Text.Contains('%')) ratios.Add(cells[i].Column);
+            if (!IsAmount(i)) continue;
+            rows.Add(cells[i].Row);
+            columns.Add(cells[i].Column);
+            numbers++;
         }
-        columns.ExceptWith(ratios);
-        if (rows.Count == 0 || columns.Count == 0 || (long)rows.Count * columns.Count > Math.Min(MostPlaces, FewPlaces + MostPlacesForOne * numbers)) return null;
+        if ((long)rows.Count * columns.Count > Math.Min(MostPlaces, FewPlaces + MostPlacesForOne * numbers)) return null;
         var (rowAt, columnAt) = (Numbered(rows), Numbered(columns));
         var (lineAt, placeAt) = isAcross ? (columnAt, rowAt) : (rowAt, columnAt);
+        if (lineAt.Count < 3) return null;
         var lines = new List<Line>(lineAt.Count);
         for (var i = 0; i < lineAt.Count; i++)
         {
@@ -135,11 +167,25 @@ internal sealed class TableSums
             var (own, other) = isAcross ? (cell.Column, cell.Row) : (cell.Row, cell.Column);
             if (!lineAt.TryGetValue(own, out var at)) continue;
             if (_values[i] is null && !lines[at].IsNamed && cell.Text.Length is > 0 and < MostNames) lines[at].IsNamed = IsTotal(cell.Text);
-            if (!placeAt.TryGetValue(other, out var place)) continue;
+            if (!placeAt.TryGetValue(other, out var place) || _values[i] is not null && !IsAmount(i)) continue;
             lines[at].Cells[place] = i;
             if (ValueAt(lines[at], place) is { } value) lines[at].Near[place] = (double)value;
         }
         return lines;
+
+        bool IsAmount(int cell) => _values[cell] is not null && !ratioRows.Contains(cells[cell].Row) && !ratioColumns.Contains(cells[cell].Column) && !(cells[cell].Text.Length < MostNames && cells[cell].Text.Contains('%'));
+    }
+
+    private static bool IsShare(string text)
+    {
+        if (text.Length >= MostNames) return false;
+        for (var at = text.IndexOf('%'); at >= 0; at = text.IndexOf('%', at + 1))
+        {
+            var before = at - 1;
+            while (before >= 0 && char.IsWhiteSpace(text[before])) before--;
+            if (before < 0 || !char.IsAsciiDigit(text[before])) return true;
+        }
+        return false;
     }
 
     private decimal? ValueAt(Line line, int place) => line.Cells[place] is >= 0 and var cell && _values[cell] is { } value && Math.Abs(value) < Largest ? value : null;
@@ -174,17 +220,20 @@ internal sealed class TableSums
         public decimal Sum, Least, Most;
         public int Count;
         private sbyte _places;
-        private decimal _hidden;
+        private int _printed;
+        private decimal _hidden, _wide;
         private bool _hasFraction;
 
-        public void Add(decimal value, sbyte places)
+        public void Add(decimal value, sbyte places, bool isExact)
         {
+            var hidden = isExact && value.Scale <= places ? 0 : UnitOf(places) / 2;
+            _wide += hidden;
             if (value == 0) return;
             (Least, Most) = Count == 0 ? (value, value) : (Math.Min(Least, value), Math.Max(Most, value));
             Sum += value;
             Count++;
             _places = Math.Max(_places, places);
-            _hidden += Hidden(value, places);
+            if (isExact) _hidden += hidden; else _printed++;
             _hasFraction |= value.Scale > 0;
         }
 
@@ -195,12 +244,15 @@ internal sealed class TableSums
         /// How far a sum of rounded numbers may be from the rounded sum. A sheet holds the numbers behind what it shows, and one that it shows in full was not rounded. Elsewhere all that is known is how many
         /// decimals are printed: 120.4 and 30.4 may well give 151.
         /// </summary>
-        public readonly decimal Room(decimal printed, sbyte places, bool isSheet) => isSheet
-            ? _hidden + Hidden(printed, places) + (_hasFraction || printed.Scale > 0 ? Math.Abs(printed) / Exactness : 0) : (Unit(places) * Count + UnitOf(places)) / 2;
+        public readonly decimal Room(decimal printed, sbyte places, bool isExact) => _hidden + Unit(places) * _printed / 2 + OfTotal(printed, places, isExact);
+
+        /// <summary>The same when nothing is taken for granted: 2 000 beside 150.5 may be 2 000.4, and a nought 0.4. What is farther away than this was not rounded.</summary>
+        public readonly decimal Wide(decimal printed, sbyte places, bool isExact) => _wide + OfTotal(printed, places, isExact);
+
+        private readonly decimal OfTotal(decimal printed, sbyte places, bool isExact) =>
+            (isExact && printed.Scale <= places ? 0 : UnitOf(places) / 2) + (_hasFraction || printed.Scale > 0 ? Math.Abs(printed) / Exactness : 0);
 
         private const decimal Exactness = 10_000_000_000_000m; // of a double with a fraction, after a few hundred have been added
-
-        private static decimal Hidden(decimal value, sbyte places) => value.Scale <= places ? 0 : UnitOf(places) / 2;
 
         private static decimal UnitOf(sbyte places) => new(1, 0, 0, false, (byte)places);
 
@@ -211,29 +263,33 @@ internal sealed class TableSums
         public readonly bool IsLong(decimal printed, sbyte places) => Math.Abs(printed) >= 100 * Unit(places);
     }
 
-    private sbyte PlacesOf(Line line, int place) => _places[line.Cells[place]];
-
     // For each column: what the parts give so far, and how good the best group of parts is that explains its number.
-    private double[] _sums = [], _room = [], _explained = [];
+    private double[] _sums = [], _sizes = [], _room = [], _explained = [];
     private int[] _counts = [];
     private Column[] _columns = [];
 
-    private void Try(List<Line> lines, int at, int step, int places, bool isAcross)
+    private void Try(List<Line> lines, int at, int step, bool isAcross)
     {
-        var total = lines[at];
-        if ((_left -= places) < 0) return;
-        var (sums, counts, rooms) = (_sums, _counts, _room);
+        var (total, places) = (lines[at], _columns.Length);
+        // What is called a total is looked at in the largest table.
+        if (_left < (total.IsNamed ? 0 : ForNamed)) return;
+        _left -= places;
+        var (sums, sizes, counts, rooms) = (_sums, _sizes, _counts, _room);
         Array.Clear(sums);
+        Array.Clear(sizes);
         Array.Clear(counts);
         Array.Clear(rooms);
         Array.Clear(_explained);
+        Array.Clear(_columns);
         _parts.Clear();
         _best.Clear();
-        var bestEvidence = 0d;
+        var (bestEvidence, added, populated) = (0d, 0, 0);
+        foreach (var number in total.Near) if (number != 0) populated++;
         var limit = total.IsNamed ? MostParts : MostPartsUnnamed;
         for (var i = at + step; i >= 0 && i < lines.Count && _parts.Count < limit;)
         {
-            if ((_left -= places) < 0) return;
+            if ((_left -= places) < 0) break;
+            while (lines[i].Owner is { } owner && (owner - i) * step > 0 && owner != total.Owner) i = owner;
             var part = lines[i];
             _parts.Add(i);
             var mayBe = false;
@@ -242,115 +298,133 @@ internal sealed class TableSums
                 if (part.Near[p] != 0)
                 {
                     sums[p] += part.Near[p];
+                    sizes[p] += Math.Abs(part.Near[p]);
                     rooms[p] += _rooms[part.Cells[p]];
                     counts[p]++;
                 }
-                // At least as much as rounding can do. The few that pass are added up exactly.
-                if (counts[p] > 1 && total.Near[p] != 0) mayBe |= Math.Abs(total.Near[p] - sums[p]) <= rooms[p] + _rooms[total.Cells[p]] + Math.Abs(total.Near[p]) * 1e-8;
+                // At least as much as rounding can do, also that of a double. The few that pass are added up exactly.
+                if (counts[p] > 1 && total.Near[p] != 0) mayBe |= Math.Abs(total.Near[p] - sums[p]) <= rooms[p] + _rooms[total.Cells[p]] + Math.Abs(total.Near[p]) * 1e-8 + sizes[p] * 1e-12;
             }
             // A total whose parts stand on the same side stands for them.
             i = part.Behind is { } behind && (behind - i) * step > 0 ? behind : i + step;
             if (!mayBe) continue;
-            if ((_left -= 8L * _parts.Count * places) < 0) return; // decimals take longer
-            Exact(lines, _parts);
-            var (matches, others, evidence) = Weigh(total);
-            evidence -= Math.Log10(_parts.Count);
-            if (matches == 0 || evidence <= bestEvidence || others > Math.Clamp(matches / 4, 1, MostOthers) || isAcross && matches < 3 && others > 0) { Explain(total, evidence); continue; }
+            if ((_left -= 4L * (_parts.Count - added + 1) * places) < 0) break; // decimals take longer
+            for (; added < _parts.Count; added++) Add(lines[_parts[added]]);
+            var found = Weigh(total);
+            var evidence = found.Evidence - Math.Log10(_parts.Count);
             Explain(total, evidence);
+            if (evidence <= bestEvidence || !IsTotal(found, total.IsNamed, isAcross)) continue;
             bestEvidence = evidence;
             _best.Clear();
             _best.AddRange(_parts);
-            if (others == 0 && evidence >= (total.IsNamed ? EnoughNamed : Enough)) break;
+            if (found.Matches == populated) break;
         }
         if (_best.Count == 0 || bestEvidence < (total.IsNamed ? EnoughNamed : Enough)) return;
-        Exact(lines, _best);
+        Array.Clear(_columns);
+        foreach (var i in _best) Add(lines[i]);
         // When other parts give the number of a column that these do not, one of the two columns is wrong, and nobody knows which.
-        for (var p = 0; p < places; p++) if (_explained[p] >= bestEvidence - Comparable && Gap(total, p) is { } gap && !gap.Fits && gap.IsNear) return;
-        total.Behind = Next(lines, _best[^1], step);
-        Keep(lines, total, bestEvidence >= (total.IsNamed ? ForDoubtNamed : ForDoubt), isAcross);
+        for (var p = 0; p < places; p++) if (_explained[p] >= bestEvidence - Comparable && Gap(total, p).Differs) return;
+        total.Behind = lines[_best[^1]].Behind is { } end && (end - _best[^1]) * step > 0 ? end : _best[^1] + step;
+        foreach (var i in _best) lines[i].Owner ??= at;
+        Keep(lines, total, bestEvidence, isAcross);
     }
 
     private const double Comparable = 1;
 
-    private (bool Fits, bool IsNear)? Gap(Line total, int place)
+    private static readonly double[] Units = [1, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001];
+
+    private void Add(Line part)
+    {
+        for (var p = 0; p < _columns.Length; p++) if (ValueAt(part, p) is { } value) _columns[p].Add(value, _places[part.Cells[p]], IsExact(part.Cells[p]));
+    }
+
+    /// <summary>Whether the number of a column is the sum, or is meant to be and differs. Neither, when it is another thing or nobody can tell.</summary>
+    private (bool Fits, bool Differs) Gap(Line total, int place)
     {
         ref readonly var column = ref _columns[place];
-        if (column.Count < 2 || ValueAt(total, place) is not { } printed) return null;
-        return (Math.Abs(printed - column.Sum) <= column.Room(printed, PlacesOf(total, place), _isSheet), column.IsNear(printed));
+        if (column.Count < 2 || ValueAt(total, place) is not { } printed) return default;
+        var (cell, gap) = (total.Cells[place], Math.Abs(printed - column.Sum));
+        if (gap <= column.Room(printed, _places[cell], IsExact(cell))) return (true, false);
+        return (false, gap > column.Wide(printed, _places[cell], IsExact(cell)) && column.IsNear(printed));
     }
 
     private void Explain(Line total, double evidence)
     {
         for (var p = 0; p < _explained.Length; p++)
-            if (evidence > _explained[p] && Gap(total, p) is { Fits: true }) _explained[p] = evidence;
+            if (evidence > _explained[p] && Gap(total, p).Fits) _explained[p] = evidence;
     }
 
-    private static readonly double[] Units = [1, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001];
+    /// <param name="Matches">Columns in which the number is the sum.</param>
+    /// <param name="Differing">Those in which it is not, but near.</param>
+    /// <param name="Mistakes">How many mistakes that takes. A wrong number is wrong by the same in the column that adds up the others.</param>
+    /// <param name="All">All columns with a number here and two in the parts.</param>
+    /// <param name="Evidence">How many digits agree.</param>
+    private readonly record struct Found(int Matches, int Differing, int Mistakes, int All, double Evidence);
 
-    private void Exact(List<Line> lines, List<int> parts)
+    /// <summary>Whether so many columns agree, and so few do not, that the line is a total.</summary>
+    private static bool IsTotal(Found found, bool isNamed, bool isAcross)
     {
-        Array.Clear(_columns);
-        foreach (var i in parts)
-            for (var p = 0; p < _columns.Length; p++) if (ValueAt(lines[i], p) is { } value) _columns[p].Add(value, PlacesOf(lines[i], p));
+        if (found.Matches == 0 || found.Mistakes > Math.Clamp(found.Matches / 4, 1, MostOthers) || found.Differing > Math.Max(1, found.Matches)) return false;
+        if (isAcross && found.Matches < 3 && found.Mistakes > 0) return false;
+        // Without a name most columns have to be sums: a year in which one number is that of the two before is no total of them.
+        return isNamed || found.Matches * 2 >= found.All && (found.Mistakes == 0 || found.Matches > 1);
     }
 
-    private static int Next(List<Line> lines, int last, int step) => lines[last].Behind is { } behind && (behind - last) * step > 0 ? behind : last + step;
-
-    private (int Matches, int Others, double Evidence) Weigh(Line total)
+    private Found Weigh(Line total)
     {
-        var (matches, others, evidence) = (0, 0, 0d);
-        // A wrong number is wrong by the same in the column that adds up the others, so one mistake is counted once.
+        var (matches, differing, mistakes, all, evidence) = (0, 0, 0, 0, 0d);
         Span<decimal> gaps = stackalloc decimal[MostOthers + 1];
         for (var p = 0; p < _columns.Length; p++)
         {
             ref readonly var column = ref _columns[p];
             if (column.Count < 2 || ValueAt(total, p) is not { } printed || printed == 0) continue;
-            var places = PlacesOf(total, p);
-            var (room, unit, gap) = (column.Room(printed, places, _isSheet), column.Unit(places), Math.Abs(printed - column.Sum));
-            if (gap <= room)
+            all++;
+            var (cell, gap, kind) = (total.Cells[p], printed - column.Sum, Gap(total, p));
+            var (room, unit) = (column.Room(printed, _places[cell], IsExact(cell)), column.Unit(_places[cell]));
+            if (kind.Fits)
             {
                 matches++;
-                // How many digits agree; those that rounding may change say nothing.
-                evidence += Math.Max(0, Math.Log10((double)(Math.Abs(printed) / Math.Max(unit, gap < unit ? 0 : 2 * room))));
+                // Digits that rounding may change say nothing.
+                evidence += Math.Max(0, Math.Log10((double)(Math.Abs(printed) / Math.Max(unit, Math.Abs(gap) < unit ? 0 : 2 * room))));
             }
-            else if (column.IsNear(printed) && others <= MostOthers)
+            else if (kind.Differs)
             {
-                var isNew = true;
-                foreach (var other in gaps[..others]) isNew &= Math.Abs(other - (printed - column.Sum)) > room;
-                if (isNew) gaps[others++] = printed - column.Sum;
+                differing++;
+                var isNew = mistakes <= MostOthers;
+                foreach (var other in gaps[..Math.Min(mistakes, gaps.Length)]) isNew &= Math.Abs(other - gap) > room;
+                if (isNew) gaps[mistakes++] = gap;
             }
         }
-        return (matches, others, evidence);
+        return new(matches, differing, mistakes, all, evidence);
     }
 
-    private void Keep(List<Line> lines, Line total, bool mayDoubt, bool isAcross)
+    private void Keep(List<Line> lines, Line total, double evidence, bool isAcross)
     {
         // Parts that are empty or nought in every column that adds up are not proven to be parts: a line of details under one of the others looks the same.
         _left -= (long)_best.Count * _columns.Length;
         var proven = new bool[_best.Count];
         for (var p = 0; p < _columns.Length; p++)
         {
-            if (total.Near[p] == 0 || Gap(total, p) is not { Fits: true }) continue;
+            if (total.Near[p] == 0 || !Gap(total, p).Fits) continue;
             for (var k = 0; k < proven.Length; k++) proven[k] |= lines[_best[k]].Near[p] != 0;
         }
+        var mayDoubt = evidence >= (total.IsNamed ? ForDoubtNamed : ForDoubt);
         for (var p = 0; p < _columns.Length; p++)
         {
             ref readonly var column = ref _columns[p];
             if (column.Count < 2 || ValueAt(total, p) is not { } printed) continue;
+            var cell = total.Cells[p];
             var (parts, isWhole) = (new List<int>(column.Count), true);
             for (var k = 0; k < _best.Count; k++)
             {
-                var i = _best[k];
-                var cell = lines[i].Cells[p];
-                if (ValueAt(lines[i], p) is not { } value) { isWhole &= cell < 0 || IsEmpty(_table.Cells[cell].Text); continue; }
+                var (i, part) = (_best[k], lines[_best[k]].Cells[p]);
+                if (ValueAt(lines[i], p) is not { } value) { isWhole &= part < 0 || IsEmpty(_table.Cells[part].Text); continue; }
                 if (value == 0) continue;
-                parts.Add(cell);
+                parts.Add(part);
                 isWhole &= proven[k];
             }
-            // What a sheet works out itself is no mistake of addition, whatever the formula adds up.
-            if (_table.Cells[total.Cells[p]].Formula is not null) isWhole = false;
-            var sum = column.Sum;
-            var addsUp = Math.Abs(printed - sum) <= column.Room(printed, PlacesOf(total, p), _isSheet);
+            var (sum, kind) = (column.Sum, Gap(total, p));
+            var addsUp = kind.Fits;
             if (!addsUp && Array.IndexOf(proven, false) >= 0)
             {
                 // "of which in the tower", empty in the other years: without such lines it may add up.
@@ -358,15 +432,17 @@ internal sealed class TableSums
                 for (var k = 0; k < _best.Count; k++)
                 {
                     if (!proven[k] || ValueAt(lines[_best[k]], p) is not { } value || value == 0) continue;
-                    rest.Add(value, PlacesOf(lines[_best[k]], p));
-                    surely.Add(lines[_best[k]].Cells[p]);
+                    var part = lines[_best[k]].Cells[p];
+                    rest.Add(value, _places[part], IsExact(part));
+                    surely.Add(part);
                 }
-                if (rest.Count > 1 && Math.Abs(printed - rest.Sum) <= rest.Room(printed, PlacesOf(total, p), _isSheet)) (addsUp, sum, parts) = (true, rest.Sum, surely);
+                if (rest.Count > 1 && Math.Abs(printed - rest.Sum) <= rest.Room(printed, _places[cell], IsExact(cell))) (addsUp, sum, parts) = (true, rest.Sum, surely);
             }
-            if (!addsUp && !(mayDoubt && isWhole && _explained[p] == 0 && column.IsLong(printed, PlacesOf(total, p)) && column.IsNear(printed))) continue;
-            var found = new TableSum(total.Cells[p], printed, _isSheet ? Math.Round(sum, MostPlacesShown) : sum) { Parts = parts, AddsUp = addsUp, IsAcross = isAcross };
+            // What a sheet works out itself is no mistake of addition, whatever the formula adds up; nor is what other parts explain nearly as well.
+            if (!addsUp && !(mayDoubt && kind.Differs && isWhole && _table.Cells[cell].Formula is null && _explained[p] * 2 < evidence && column.IsLong(printed, _places[cell]))) continue;
+            var found = new TableSum(cell, printed, IsExact(cell) ? Math.Round(sum, MostPlacesShown) : sum) { Parts = parts, AddsUp = addsUp, IsAcross = isAcross };
             // With the parts over it, or with those under it: one is enough.
-            if (!_found.TryGetValue((found.Cell, isAcross), out var known) || !known.AddsUp && addsUp) _found[(found.Cell, isAcross)] = found;
+            if (!_found.TryGetValue((cell, isAcross), out var known) || !known.AddsUp && addsUp) _found[(cell, isAcross)] = found;
         }
     }
 

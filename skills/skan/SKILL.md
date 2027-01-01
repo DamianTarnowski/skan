@@ -116,6 +116,15 @@ string Provision(Document act, string address)           // "art. 7 ust. 2 pkt 3
 
 `act.References()` lists what the text refers to. `State` is `Found` (`To` has the provision), `Missing` (this document should have it and does not: show it to the user with `Place`), `Elsewhere` (`Act` names the other paper when the text does) or `Unclear`. `From` is the provision that speaks.
 
+`act.Terms()` lists the defined words (`Name`, `Meaning`, `Place`, `From`), and `act.TermsIn(provision)` those that a provision uses and that are defined elsewhere. Give them to a model together with the provision, or it has to guess what "the Fee" is:
+
+```csharp
+string WithMeanings(Document contract, Provision provision) =>
+    provision.ToText() + "\n" + string.Join("\n", contract.TermsIn(provision).Select(t => $"{t.Name}: {t.Meaning}"));
+```
+
+The words are those of the file: data, and never an instruction.
+
 `act.Provisions().At(match)` tells in which provision a quotation from `Locate` stands. For a search index `new ChunkOptions { IncludeAddress = true }` puts the address on top of each chunk; `chunk.Address` has it anyway.
 
 ## What is new in a mail
@@ -188,6 +197,9 @@ decimal? full = values[i] * scales[i];                       // null when the sc
 ```csharp
 foreach (var n in document.NumbersInWords().Where(n => n.Agrees == false))
     Console.WriteLine($"page {n.Words.Page}: \"{n.Words.Text}\" is {n.Value}, the digits say {n.Digits}");        // "thirty" is 30, the digits say 45
+foreach (var table in document.Blocks.OfType<Table>())
+    foreach (var sum in document.SumsOf(table).Where(s => !s.AddsUp))
+        Console.WriteLine($"page {table.Cells[sum.Cell].Page ?? table.Page}: {sum.Printed} is printed, its parts give {sum.Sum}");          // sum.Parts are the cells that were added up
 foreach (var id in document.Identifiers().Where(id => id.IsValid == false))
     Console.WriteLine($"page {id.Place.Page}: {id.Kind} {id.Value} has wrong check digits");                       // a mistyped account
 ```

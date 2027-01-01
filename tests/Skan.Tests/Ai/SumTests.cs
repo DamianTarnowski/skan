@@ -115,6 +115,42 @@ public class SumTests
     }
 
     [Theory]
+    // "VAT 23%" is the name of an amount.
+    [InlineData("Usługi | Netto | VAT 23% | Brutto\nA | 1 000,00 | 230,00 | 1 230,00\nB | 2 000,00 | 460,00 | 2 460,00\nRazem | 3 000,00 | 690,00 | 3 690,00", "1:3a 2:3a 3:1 3:2 3:3 3:3a")]
+    // One row of shares under the amounts.
+    [InlineData("Wyszczególnienie | 2024 | 2025\nPrzychody A | 120 000,00 | 145 000,00\nPrzychody B | 5 000,00 | 6 000,00\nPrzychody razem | 125 000,00 | 151 000,00\nMarża brutto (%) | 36,0 | 37,1\nMarża netto | 6,0% | 7,1%", "3:1 3:2")]
+    // The balance of Polish law: the totals of the parts stand over them, and the last one under all.
+    [InlineData("Bilans | 2024 | 2025\nA. Aktywa trwałe | 500 000 | 600 000\nI. Wartości niematerialne | 100 000 | 120 000\nII. Rzeczowe aktywa | 400 000 | 480 000\nB. Aktywa obrotowe | 300 000 | 350 000\nI. Zapasy | 120 000 | 140 000\nII. Należności | 180 000 | 210 000\nAKTYWA RAZEM | 800 000 | 950 000", "1:1 1:2 4:1 4:2 7:1 7:2")]
+    [InlineData("Bilans | 2024 | 2025\nAKTYWA RAZEM | 800 000 | 950 000\nWartości niematerialne | 100 000 | 120 000\nRzeczowe aktywa | 400 000 | 480 000\nAktywa trwałe | 500 000 | 600 000\nZapasy | 120 000 | 140 000\nNależności | 180 000 | 210 000\nAktywa obrotowe | 300 000 | 350 000", "1:1 1:2 4:1 4:2 7:1 7:2")]
+    // What was there only in the first year stands at the top.
+    [InlineData("Pozycja | 2023 | 2024 | 2025\nZaniechana | 120 000,00 | - | -\nA | - | 110 000,00 | 120 000,00\nB | 50 000,00 | 55 000,00 | 60 000,00\nRazem | 170 000,00 | 165 000,00 | 180 000,00", "4:1 4:2 4:3")]
+    // One year that left out the first row.
+    [InlineData("Item | 2022 | 2023 | 2024 | 2025\n1 | 10 000,00 | 12 000,00 | 14 000,00 | 10 000,00\n2 | 80 000,00 | 90 000,00 | 100 000,00 | 110 000,00\n3 | 30 000,00 | 40 000,00 | 50 000,00 | 55 000,00\nTotal | 120 000,00 | 142 000,00 | 164 000,00 | 165 000,00", "4:1 4:2 4:3 4:4!175000.00")]
+    public void Tables_of_invoices_and_reports(string rows, string expected) => Assert.Equal(expected, Of(Rows(rows)));
+
+    [Fact]
+    public void Exact_numbers_of_a_sheet()
+    {
+        static TableCell Cell(int row, int column, double value, string text) => new(row, column, text) { Number = value };
+        // Large ones that cancel out.
+        var large = new Table(4, 2, [.. new[] { 100.00, 200.00 }.SelectMany((fee, c) => new[] { Cell(0, c, 100_000_000_000.01, "100,000,000,000.01"), Cell(1, c, -100_000_000_000, "-100,000,000,000.00"), Cell(2, c, fee, fee.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)), Cell(3, c, fee + 0.01, (fee + 0.01).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)) }).OrderBy(c => c.Row).ThenBy(c => c.Column)]);
+        Assert.Equal("3:0 3:1", Of(large));
+        // "0.00" is a number with two decimals, and ten of them do not make up for 4.96.
+        var small = new Table(13, 2, [new(0, 0, "a"), Cell(0, 1, 100_000, "100 000.00"), new(1, 0, "b"), Cell(1, 1, 200_000, "200 000.00"), .. Enumerable.Range(2, 10).Select(r => Cell(r, 1, 0.004, "0.00")), new(12, 0, "Total"), Cell(12, 1, 300_005, "300 005.00")]);
+        Assert.Equal("", Of(small));
+        // Numbers that were typed as text are rounded as in print, whatever the years over them are.
+        var typed = new Table(4, 3, [new(0, 0, "Year"), Cell(0, 1, 2024, "2024"), Cell(0, 2, 2025, "2025"), new(1, 0, "a"), Cell(1, 1, 1000, "1000"), new(1, 2, "1200.4"), new(2, 0, "b"), Cell(2, 1, 1000, "1000"), new(2, 2, "300.4"), new(3, 0, "Total"), Cell(3, 1, 2000, "2000"), new(3, 2, "1501")]);
+        Assert.DoesNotContain("!", Of(typed));
+    }
+
+    [Theory]
+    // A year in which one number is that of the two before, and the real total after it.
+    [InlineData("Year | Revenue | Costs | CapEx | Cash | Heads\nI | 1 000 000 | 800 000 | 100 000 | 200 000 | 100\nII | 1 200 000 | 820 000 | 110 000 | 210 000 | 105\nIII | 2 200 000 | 1 500 000 | 115 000 | 220 000 | 110\nTotal | 4 400 000 | 3 120 000 | 325 000 | 630 000 | 315", "4:1 4:2 4:3 4:4 4:5")]
+    // Four of five columns differ, all by the same.
+    [InlineData("Item | 1 | 2 | 3 | 4 | 5\nBase | 100 000,00 | 100 000,00 | 100 000,00 | 100 000,00 | 100 000,00\nUsage | 50 000,00 | 50 000,00 | 50 000,00 | 50 000,00 | 50 000,00\nBudget | 150 000,00 | 180 000,00 | 180 000,00 | 180 000,00 | 180 000,00", "")]
+    // 2 000.4 + 1 000.4 + 150.5, and noughts that were 0.4 each: nobody can tell, so nothing is said.
+    [InlineData("Item | 2024 | 2025\nA | 1 000.0 | 2 000\nB | 1 000.0 | 1 000\nC | 500.0 | 150.5\nTotal | 2 500.0 | 3 151.3", "4:1")]
+    [InlineData("Item | 2024 | 2025\nA | 10 000 | 12 000\nB | 5 000 | 6 000\nC | 0 | 0\nD | 0 | 0\nE | 0 | 0\nF | 0 | 0\nTotal | 15 000 | 18 002", "7:1")]
     // Shares, averages and prices are no sums.
     [InlineData("Goods | Pieces | Share\nOil | 1 200 | 60%\nGlass | 800 | 40%\nRazem | 2 000 | 100%", "3:1")]
     [InlineData("Goods | Sold | Average price\nOil | 12 200 | 105,20\nGlass | 8 810 | 311,80\nRazem | 21 010 | 191,90", "3:1")]

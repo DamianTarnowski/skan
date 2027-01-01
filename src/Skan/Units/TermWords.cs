@@ -21,8 +21,8 @@ internal static class TermWords
     /// <summary>A name with one of these is for several that stand before it.</summary>
     public static readonly HashSet<string> Together = new(StringComparer.OrdinalIgnoreCase) { "collectively", "together", "jointly", "łącznie", "razem", "wspólnie", "gemeinsam", "zusammen" };
 
-    /// <summary>"zwany", "zwana", "zwanymi" …</summary>
-    public static bool IsNamed(ReadOnlySpan<char> word) => word.Length is >= 5 and <= 7 && word.StartsWith("zwan", StringComparison.OrdinalIgnoreCase);
+    /// <summary>"zwany", "zwana", "zwanymi", "nazwane" …</summary>
+    public static bool IsNamed(ReadOnlySpan<char> word) => word.Length is >= 5 and <= 9 && (word.Length <= 7 && word.StartsWith("zwan", StringComparison.OrdinalIgnoreCase) || word.StartsWith("nazwan", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>What follows a term and says what it means.</summary>
     public static readonly string[] Means =

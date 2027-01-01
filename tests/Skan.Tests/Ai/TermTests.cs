@@ -40,6 +40,11 @@ public class TermTests
     [InlineData("Wykonawca poda numer identyfikacji podatkowej (NIP) i adres (Hel).", "NIP: numer identyfikacji podatkowej")]
     [InlineData("Za dzień zapłaty uznaje się dzień obciążenia rachunku.", "dzień zapłaty: uznaje się dzień obciążenia rachunku.")]
     [InlineData("z Janem Latarnikiem, zwanym w treści umowy „Wykonawcą”.", "Wykonawcą: z Janem Latarnikiem")]
+    [InlineData("z Janem Latarnikiem, zwanym w treści umowy Wykonawcą;", "Wykonawcą: z Janem Latarnikiem")]
+    [InlineData("Roboty takie w dalszej części umowy nazwane są „robotami zaniechanymi”.", "robotami zaniechanymi: Roboty takie")]
+    [InlineData("4. Za datę zapłaty strony uważać będą datę obciążenia rachunku.", "datę zapłaty: uważać będą datę obciążenia rachunku.")]
+    [InlineData("Za chwilę doręczenia faktury uznawać się będzie chwilę jej wpływu.", "chwilę doręczenia faktury: uznawać się będzie chwilę jej wpływu.")]
+    [InlineData("14. Datą odbioru lampy jest dzień podpisania protokołu.", "Datą odbioru lampy: jest dzień podpisania protokołu.")]
     [InlineData("Siłą wyższą w rozumieniu niniejszej umowy jest sztorm.", "Siłą wyższą: w rozumieniu niniejszej umowy jest sztorm.")]
     [InlineData("Wykonanie zadania pod nazwą „Budowa nowej latarni morskiej wraz z drogą i z domem latarnika na wyspie, a także z przystanią, z magazynem oleju i z ogrodem” (zwanego dalej „Przedmiotem”).", "Przedmiotem: Wykonanie zadania pod nazwą „Budowa nowej latarni morskiej wraz z drogą i z domem latarnika na wyspie, a także z przystanią, z magazynem oleju i z ogrodem”")]
     [InlineData("[3)] „Robotach” – należy przez to rozumieć roboty opisane w ofercie;", "Robotach: należy przez to rozumieć roboty opisane w ofercie")]
@@ -69,6 +74,8 @@ public class TermTests
     [InlineData("Latarnik spełnia wymogi, przez które rozumie się czystość.")]
     [InlineData("Wykonawca „Latarnia” sp. z o.o. złożył ofertę.")]
     [InlineData("Dalej Wykonawca zapala światło.")]
+    [InlineData("Dniem jest dzień, a nocą noc.")]
+    [InlineData("Latarnia zwana w okolicy światłem stoi na skale.")]
     public void What_is_no_definition(string text) => Assert.Equal("", Of(text));
 
     [Fact]

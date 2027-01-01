@@ -10,7 +10,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Word, Excel, PowerPoint, also the files of Word and Excel 97–2003; OpenDocument texts, spreadsheets and presentations; RTF and EPUB | done |
 | Mail, HTML, XML, CSV, Markdown, text | done |
 | Tracked changes and comments; numbers and dates with their place; tables as records | done |
-| Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits | done, not released yet |
+| Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits; references to provisions; defined terms; totals of tables that do not add up | done, not released yet |
 | Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English measured on real contracts since 1.0, German only on texts we made up |
 | Text of a program for OCR put back into its pages | done |
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
@@ -283,8 +283,8 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 
 | | Here | Another paper | Unclear | To nothing |
 |---|---|---|---|---|
-| 255 English contracts, used while the rules were made | 7,605 | 1,375 | 1,600 | 23 |
-| 255 English contracts, kept aside | 7,465 | 1,186 | 1,247 | 35 |
+| 255 English contracts, used while the rules were made | 7,603 | 1,380 | 1,609 | 23 |
+| 255 English contracts, kept aside | 7,448 | 1,188 | 1,267 | 34 |
 | 9 Polish contracts, used | 547 | 545 | 105 | 2 |
 | 9 Polish contracts, kept aside at first | 540 | 166 | 67 | 14 |
 | 72 Polish acts | 5,252 | 4,935 | 298 | 0 |
@@ -292,7 +292,56 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 - Is it right? A language model of another company (Codex) got 220 of them with the words around, 150 from contracts kept aside, and did not see our answers. We call 18 unclear. Of the other 202 we agree on 189, and 3 more differ only in how they are written. In 7 it says "this paper" of an annex that is not in the file, where we say another. In 2 it had seen too little of the act. The last one was a mistake of the contract: point 1 that speaks of "point 1" and means paragraph 1. Such a reference is unclear since then.
 - "To nothing" is meant to be read by people, so it must be right. On the first look at the Polish contracts kept aside it said so 17 times, in 4 of 9 contracts, and we read each: 13 are mistakes of the papers, such as a § 7 ust. 12 with points that it does not have, 1 is a remark in a template, and 3 were wrong and are repaired. So this half is not aside any more. In the English ones kept aside, 15 of 30 name a number that can be searched for: in 13 no line starts with it. In the acts it was said 4 times, each time wrongly: three times of "in art. 26a:" in an act that changes another, and once of a part of a treaty. Both are repaired.
 - Does it see mistakes? We raised the number of one reference at a time by one to three past the last provision. It was said to lead to nothing in 208 of 233 in the Polish contracts kept aside, 1,618 of 2,676 in the English ones and 576 of 789 in the acts. Nearly all of the others are unclear; 14 of the English ones and 46 in the acts were wrongly found.
+- Codex also read the code and gave 18 cases in which it was wrong, such as "this Agreement" in an annex that is a contract of its own. All are repaired, and the numbers above are from after that.
 - The longest act, with 3,173 references, takes 0.2 s, half of all documents 2 ms. Texts of 2 MB made to be slow take up to 6.4 s.
+
+### Defined terms
+
+`Document.Terms()` finds the words that a contract or an act gives a meaning of its own, and `Document.TermsIn(provision)` those that a provision uses.
+
+| | Terms | Used in provisions |
+|---|---|---|
+| 255 English contracts, used while the rules were made | 9,261 | 103,596 |
+| 255 English contracts, kept aside | 8,804 | 99,691 |
+| 9 Polish contracts, used | 120 | 2,897 |
+| 9 Polish contracts, kept aside at first | 110 | 3,019 |
+| 72 Polish acts | 464 | 12,751 |
+
+- In CUAD lawyers marked the names that the parties get. Of 259 such names in the contracts we used, 253 are found.
+- Codex marked the definitions in parts of some of these documents and did not see our answers:
+
+| | Both | Only Codex | Only Skan |
+|---|---|---|---|
+| English contracts, used | 227 | 29 | 16 |
+| English contracts, more of the same half, looked at after the rules were made | 229 | 48 | 0 |
+| English contracts, kept aside | 212 | 58 | 6 |
+| Polish contracts, used | 57 | 17 | 0 |
+| Polish contracts, kept aside at first and read since | 48 | 33 | 0 |
+| Acts | 17 | 0 | 0 |
+| German contracts | 14 | 23 | 0 |
+
+- Of the 16 that only Skan has, 11 stand in one paragraph that is a list of definitions. Many of those that only Codex has are words defined in another paper ("as defined in the 1940 Act"), letters of a formula or fields of a form; others are explained with words that we do not look for, such as "force majeure, understood as".
+- German is weak: only four contracts, and in them less than half.
+- A whole contract takes up to 0.3 s, the longest act 0.7 s, with the terms of every provision.
+
+### Totals of tables
+
+`Document.SumsOf(table)` looks for numbers that are the sum of others, over, under or beside them, and doubts one only where others in its line add up.
+
+| | Tables | With totals | Totals that add up | That do not |
+|---|---|---|---|---|
+| Annual reports, used while the rules were made | 279 | 160 | 1,440 | 1 |
+| Annual reports, kept aside at first | 467 | 250 | 2,598 | 11 |
+| Scientific papers | 325 | 142 | 981 | 0 |
+| English contracts | 878 | 5 | 7 | 0 |
+| Polish acts | 83 | 1 | 50 | 0 |
+| Workbooks that Apache POI tests with | 2,472 | 121 | 6,898 | 7 |
+
+- We looked up all 12 in the annual reports. None of them adds up as it is printed: one repeats the number of the row above, in one a part has the wrong sign, in one an amount is missing in the table, in one it stands in the row above, in one a part is itself added up wrongly, and in the other seven nothing in the table explains the gap. On the way there were two more, and those were our mistakes. Of the 7 in workbooks, 5 are in one sheet of whole numbers that are off by one to four, and 2 in a sheet that works out prices and keeps no formulas, where we cannot tell.
+- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 916 of 1,236 are seen, and 53 more in another total that holds the changed one; in the others 1,828 and 124 of 2,475. The rest stand in tables where too little else adds up to be sure.
+- A table with one column of numbers gives no doubt, for nobody knows whether its last number was meant to be a total. Revenue less costs, and quantity times price, are not looked for.
+- Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 26 so far, among them a balance of Polish law whose last total was missed, and "VAT 23%" taken for a column of shares. They are repaired and are tests now.
+- A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s.
 
 ### Two versions of a document
 

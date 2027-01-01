@@ -278,6 +278,7 @@ internal sealed class TermReader
             to.Add(new(start, start + 7, true, who) { IsFirst = true });
             return title;
         }
+        if (Day(text, start) is { } day) { to.Add(day); return title; }
         var (at, end, isCapital) = (start, start, char.IsUpper(text[start]));
         for (var words = 0; words < MostWords && at < text.Length && at - start <= LongestName; words++)
         {
@@ -325,6 +326,26 @@ internal sealed class TermReader
     }
 
     private const int MostInTitle = 8;
+
+    /// <summary>"Dniem zapłaty jest dzień obciążenia rachunku", "Datą odbioru będzie data podpisania protokołu".</summary>
+    private static PrintedTerm? Day(string text, int start)
+    {
+        if (Word(text, start) is not ("Datą" or "Dniem" or "Terminem" or "Momentem" or "Chwilą")) return null;
+        for (int at = start, words = 0; words < MostWords && at < text.Length && at - start <= LongestName; words++)
+        {
+            var word = Word(text, at);
+            if (word.Length == 0) return null;
+            var behind = Spaces(text, at + word.Length);
+            if (words > 1 && word is "jest" or "będzie" && Word(text, behind) is "dzień" or "data" or "moment" or "chwila" or "termin")
+            {
+                var end = at;
+                while (char.IsWhiteSpace(text[end - 1])) end--;
+                return new(start, end, true, at) { IsFirst = true };
+            }
+            at = behind;
+        }
+        return null;
+    }
 
     /// <summary>"Siłą wyższą w rozumieniu niniejszej umowy jest …", "Vertrauliche Informationen im Sinne dieses Vertrages sind …".</summary>
     private static bool InSense(string text, int at)
@@ -425,7 +446,7 @@ internal sealed class TermReader
             else if (word.Equals("hereinafter", StringComparison.OrdinalIgnoreCase) || word.Equals("hereafter", StringComparison.OrdinalIgnoreCase) || word is "referred") Passing(text, start, at, Tongue.English, to);
             else if (word.Equals("nachfolgend", StringComparison.OrdinalIgnoreCase) || word.Equals("nachstehend", StringComparison.OrdinalIgnoreCase) || word is "Folgenden" or "folgenden" or "künftig") Passing(text, start, at, Tongue.German, to);
             else if (word is "rozumieć" or "rozumie" or "rozumieją") Understood(text, start, at, to);
-            else if (word is "uznaje" or "uważa" or "przyjmuje" or "uważać" or "przyjmują" or "uznają") Taken(text, start, at, to);
+            else if (word is "uznaje" or "uważa" or "przyjmuje" or "uważać" or "przyjmują" or "uznają" or "uznawać" or "uważają") Taken(text, start, at, to);
             else if (word is "łącznie" or "wspólnie" or "razem" or "zusammen" or "gemeinsam") OfBoth(text, start, at, to);
         }
     }
@@ -434,7 +455,9 @@ internal sealed class TermReader
     {
         // What is named ends before the words that lead to the name.
         var edge = start;
-        var isNamed = false;
+        // "zwanym w treści umowy Wykonawcą", but not "zwana w okolicy światłem": without "dalej" the capital letter has to tell.
+        var isBare = TermWords.IsNamed(Word(text, start));
+        var isNamed = isBare;
         for (var i = 0; i < 6; i++)
         {
             var from = WordBefore(text, edge, out var word);
@@ -460,7 +483,7 @@ internal sealed class TermReader
         }
         if (at >= text.Length || !char.IsLetterOrDigit(text[at])) return;
         var isCapital = char.IsUpper(text[at]);
-        if (tongue == Tongue.Polish ? !(isNamed || isCapital && (isAside || isAs || isColon)) : !isCapital || tongue == Tongue.English && !isAs) return;
+        if (tongue == Tongue.Polish ? !(isNamed && (isCapital || !isBare) || isCapital && (isAside || isAs || isColon)) : !isCapital || tongue == Tongue.English && !isAs) return;
         var end = NameEnd(text, at, tongue, out _);
         if (end == at || tongue == Tongue.German && !isAside && !IsCalled(text, end)) return;
         var until = before > 0 && isAside ? before - 1 : edge;
@@ -504,7 +527,7 @@ internal sealed class TermReader
     private static void Taken(string text, int start, int at, List<PrintedTerm> to)
     {
         var end = start;
-        if (WordBefore(text, start, out var who) is var from && who is "Strony") end = from;
+        if (WordBefore(text, start, out var who) is var from && who is "Strony" or "strony") end = from;
         else if (Word(text, Spaces(text, at)) is not "się") return;
         while (end > 0 && (char.IsWhiteSpace(text[end - 1]) || text[end - 1] is ',' or '–' or '-' or '—')) end--;
         var least = Math.Max(0, end - LongestName);
