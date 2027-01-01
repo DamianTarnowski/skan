@@ -1,0 +1,103 @@
+using System.Diagnostics;
+using static Skan.Tests.Pdf.PdfBuilder;
+
+namespace Skan.Tests.Pdf;
+
+/// <summary>Invoices, statements and lists of creditors without lines between the columns: rows are known by their amounts.</summary>
+public class LedgerTests
+{
+    private static string Right(double x, double y, string text, double size = 10, string font = "F1") => At(x - Width(text, size), y, text, size, font);
+
+    private static string[] Row(Table table, int row) => [.. Enumerable.Range(0, table.ColumnCount).Select(c => table[row, c]?.Text ?? "")];
+
+    /// <summary>The columns of an invoice: number, name, quantity, price, net, tax, gross. The quantity stands close to the price.</summary>
+    private static string Item(double y, params string[] cells) =>
+        At(60, y, cells[0]) + At(76, y, cells[1]) + Right(300, y, cells[2]) + Right(300 + 5 + Width(cells[3], 10), y, cells[3]) + Right(430, y, cells[4]) + Right(465, y, cells[5]) + Right(540, y, cells[6]);
+
+    private static readonly string Parties = Lines(60, 720, 12, "Seller", "Alpha Building Ltd", "1 Field Street", "00-001 Example") + Lines(320, 720, 12, "Buyer", "Beta Transport", "2 Forest Street", "00-002 Testing");
+
+    private static readonly string Headings = At(60, 656, "No", 10, "F2") + At(76, 656, "Goods or service", 10, "F2") + Right(300, 656, "Qty", 10, "F2") + Right(360, 656, "Price", 10, "F2") + Right(430, 656, "Net", 10, "F2") + Right(465, 656, "Tax", 10, "F2") + Right(540, 656, "Gross", 10, "F2");
+
+    [Fact]
+    public void Seller_and_buyer_side_by_side_do_not_cut_the_table_under_them()
+    {
+        var document = Strict.Read(OnePage(Parties + Headings
+            + Item(636, "1", "Accounting, November", "1", "149.99", "149.99", "23%", "184.49")
+            + Item(618, "2", "Copy paper A4, 500 sheets", "24", "28.50", "684.00", "23%", "841.32")
+            + Item(600, "3", "Service of the air conditioning", "1", "89.00", "89.00", "8%", "96.12") + At(76, 588, "with new filters")
+            + At(60, 556, "To be paid: 1,121.93 within fourteen days of the date of this invoice, by transfer.")));
+        var table = Assert.Single(document.Blocks.OfType<Table>(), t => t.ColumnCount > 2);
+        Assert.Equal((4, 7, 1), (table.RowCount, table.ColumnCount, table.HeaderRows));
+        Assert.Equal(["No", "Goods or service", "Qty", "Price", "Net", "Tax", "Gross"], Row(table, 0));
+        Assert.Equal(["1", "Accounting, November", "1", "149.99", "149.99", "23%", "184.49"], Row(table, 1));
+        Assert.Equal(["2", "Copy paper A4, 500 sheets", "24", "28.50", "684.00", "23%", "841.32"], Row(table, 2));
+        Assert.Equal(["3", "Service of the air conditioning with new filters", "1", "89.00", "89.00", "8%", "96.12"], Row(table, 3));
+        var text = document.ToText();
+        Assert.Contains("Alpha Building Ltd", text);
+        Assert.Contains("To be paid: 1,121.93", text);
+    }
+
+    [Fact]
+    public void One_row_under_its_headings_is_a_table()
+    {
+        var table = Assert.Single(Strict.Read(OnePage(Parties + Headings + Item(638, "1", "Accounting", "2", "150.00", "300.00", "23%", "369.00") + At(60, 590, "Thank you for your order."))).Blocks.OfType<Table>(), t => t.ColumnCount > 2);
+        Assert.Equal(["1", "Accounting", "2", "150.00", "300.00", "23%", "369.00"], Row(table, 1));
+    }
+
+    [Fact]
+    public void Rows_that_were_each_set_for_themselves_keep_their_columns()
+    {
+        // As programs print that make a table of its own of every row: the columns wander, and no white lane goes down the page.
+        static string Set(double y, double name, double price, double quantity, double tax, params string[] c) => At(62, y, c[0]) + At(name, y, c[1]) + At(price, y, c[2]) + At(quantity, y, c[3]) + At(tax, y, c[4]) + Right(540, y, c[5]);
+        string Rule(double y) => FormattableString.Invariant($"0.6 w 60 {y} m 540 {y} l S ");
+        var table = Assert.Single(Strict.Read(OnePage(
+            At(60, 700, "Item", 10, "F2") + At(150, 700, "Description", 10, "F2") + At(260, 700, "Price", 10, "F2") + At(360, 700, "Quantity", 10, "F2") + At(440, 700, "Tax", 10, "F2") + Right(540, 700, "Amount", 10, "F2") + Rule(694)
+            + Set(680, 160, 225, 340, 436, "1", "Rent", "86.5500", "2 pcs", "19 %", "173.10") + Rule(664)
+            + Set(650, 130, 262, 368, 448, "2", "Navigation, insured", "5.0400", "2 pcs", "19 %", "10.08") + Rule(634)
+            + Set(620, 156, 228, 344, 438, "3", "Insurance", "23.1000", "2 pcs", "19 %", "46.20") + Rule(604)
+            + Set(590, 132, 254, 366, 447, "4", "Smallest own share", "15.5500", "2 pcs", "19 %", "31.10") + Rule(574))).Blocks.OfType<Table>());
+        Assert.Equal((5, 6), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["Item", "Description", "Price", "Quantity", "Tax", "Amount"], Row(table, 0));
+        Assert.Equal(["2", "Navigation, insured", "5.0400", "2 pcs", "19 %", "10.08"], Row(table, 2));
+        Assert.Equal(["4", "Smallest own share", "15.5500", "2 pcs", "19 %", "31.10"], Row(table, 4));
+    }
+
+    [Fact]
+    public void Two_such_tables_close_to_each_other_stay_two()
+    {
+        static string Tax(double y, params string[] c) => At(60, y, c[0]) + Right(300, y, c[1]) + Right(400, y, c[2]) + Right(540, y, c[3]);
+        var document = Strict.Read(OnePage(Headings + Item(636, "1", "Accounting", "1", "149.99", "149.99", "23%", "184.49") + Item(618, "2", "Paper", "24", "28.50", "684.00", "23%", "841.32")
+            + At(60, 580, "Tax by rate", 12, "F2") + Tax(556, "Rate", "Net", "Tax", "Gross") + Tax(540, "Standard rate", "833.99", "191.82", "1,025.81") + Tax(524, "Lower rate", "89.00", "7.12", "96.12")));
+        var tables = document.Blocks.OfType<Table>().ToList();
+        Assert.Equal([(3, 7), (3, 4)], tables.Select(t => (t.RowCount, t.ColumnCount)));
+        Assert.Equal(["Lower rate", "89.00", "7.12", "96.12"], Row(tables[1], 2));
+        Assert.Contains(document.Blocks.OfType<TextBlock>(), b => b.Text == "Tax by rate");
+    }
+
+    [Fact]
+    public void A_column_of_text_beside_the_rows_is_not_taken_into_them()
+    {
+        string[] prose = ["The committee met twice and went", "through the reports that had been", "sent to it in the spring. Most of", "them were whole, and those that", "were not went back to the people", "who wrote them, with a list of the", "things that were missing in them.", "The second meeting was held in", "October and dealt with the plan"];
+        static string Entry(double y, params string[] c) => At(330, y, c[0]) + Right(430, y, c[1]) + Right(485, y, c[2]) + Right(540, y, c[3]);
+        var column = Enumerable.Range(0, 4).SelectMany(_ => prose).ToArray();
+        // The rows stand at the height of lines in the other column, as they often do.
+        var document = Strict.Read(OnePage(Lines(60, 700, 12, column) + Lines(330, 700, 12, prose[..7])
+            + Entry(592, "Model", "First", "Second", "Third") + Entry(580, "Rules", "12.50", "13.75", "14.25") + Entry(568, "Words", "22.50", "23.75", "24.25") + Entry(556, "Both", "32.50", "33.75", "34.25") + Lines(330, 532, 12, prose)));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal((4, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["Words", "22.50", "23.75", "24.25"], Row(table, 2));
+        // Four times in the left column, once over the table and once under it.
+        Assert.Equal(6, document.ToText().ReplaceLineEndings(" ").Split("sent to it in the spring. Most of them were whole").Length - 1);
+    }
+
+    [Fact]
+    public void Pages_full_of_rows_that_make_no_table_take_no_longer_than_others()
+    {
+        // Every row could begin a table, and none follows the one before.
+        var rows = new System.Text.StringBuilder();
+        for (var i = 0; i < 12_000; i++) rows.Append(At(60 + i * 37 % 200, 800 - i * 0.06, $"{i % 90 + 10}.25  {i % 80 + 10}.50  {i % 70 + 10}.75", 1 + i % 3));
+        var watch = Stopwatch.StartNew();
+        Document.Read(OnePage(rows.ToString()));
+        Assert.True(watch.Elapsed < Patience.Seconds(15), $"{watch.Elapsed}");
+    }
+}

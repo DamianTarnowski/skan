@@ -43,8 +43,10 @@ internal sealed class PageLayout(ReadContext context)
             items.Add(new(box, null, null, inside));
             last.AddRange(rest);
         }
-        foreach (var table in _tables.Ruled(page, frame, words)) items.Add(new(table.Bounds, null, table));
-        foreach (var table in _tables.Barred(words)) items.Add(new(table.Bounds, null, table));
+        var ledgers = _tables.Ledgers(page, frame, words);
+        List<PlacedTable> ruled = [.. _tables.Ruled(page, frame, words), .. _tables.Barred(words)];
+        if (ledgers.Count > 0) _tables.Settle(ledgers, ruled, words);
+        foreach (var table in ruled) items.Add(new(table.Bounds, null, table));
         var lines = LineBuilder.Lines(words, context);
         _body = Body(lines);
         _tables.Text = lines.Count > 0 ? (lines.Min(l => l.Top), lines.Max(l => l.Bottom)) : (0, 1);

@@ -13,7 +13,7 @@ internal sealed record PlacedTable(Bounds Bounds, int Rows, int Columns, List<Ta
 }
 
 /// <summary>Finds tables: first those with lines around their cells, then those with lines only between rows, then those with no lines, whose words stand in columns.</summary>
-internal sealed class TableFinder(ReadContext context)
+internal sealed partial class TableFinder(ReadContext context)
 {
     private const double Near = 3;
     private const int MostRules = 6_000, MostCells = 40_000, MostLanes = 200;
