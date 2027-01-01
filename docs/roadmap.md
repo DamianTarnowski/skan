@@ -284,7 +284,7 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 | | Here | Another paper | Unclear | To nothing |
 |---|---|---|---|---|
 | 255 English contracts, used while the rules were made | 7,603 | 1,380 | 1,609 | 23 |
-| 255 English contracts, kept aside | 7,448 | 1,188 | 1,267 | 34 |
+| 255 English contracts, kept aside | 7,448 | 1,196 | 1,266 | 27 |
 | 9 Polish contracts, used | 547 | 545 | 105 | 2 |
 | 9 Polish contracts, kept aside at first | 540 | 166 | 67 | 14 |
 | 72 Polish acts | 5,252 | 4,935 | 298 | 0 |
@@ -292,6 +292,7 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 - Is it right? A language model of another company (Codex) got 220 of them with the words around, 150 from contracts kept aside, and did not see our answers. We call 18 unclear. Of the other 202 we agree on 189, and 3 more differ only in how they are written. In 7 it says "this paper" of an annex that is not in the file, where we say another. In 2 it had seen too little of the act. The last one was a mistake of the contract: point 1 that speaks of "point 1" and means paragraph 1. Such a reference is unclear since then.
 - "To nothing" is meant to be read by people, so it must be right. On the first look at the Polish contracts kept aside it said so 17 times, in 4 of 9 contracts, and we read each: 13 are mistakes of the papers, such as a § 7 ust. 12 with points that it does not have, 1 is a remark in a template, and 3 were wrong and are repaired. So this half is not aside any more. In the English ones kept aside, 15 of 30 name a number that can be searched for: in 13 no line starts with it. In the acts it was said 4 times, each time wrongly: three times of "in art. 26a:" in an act that changes another, and once of a part of a treaty. Both are repaired.
 - Does it see mistakes? We raised the number of one reference at a time by one to three past the last provision. It was said to lead to nothing in 208 of 233 in the Polish contracts kept aside, 1,618 of 2,676 in the English ones and 576 of 789 in the acts. Nearly all of the others are unclear; 14 of the English ones and 46 in the acts were wrongly found.
+- Until lately 7 more in one of those English contracts were said to lead to nothing. It lists "Section 6.4 (Record Retention), Section 6.5 (Limitation of Liability)" and so on, and only the end says that they are of another agreement. That is repaired, and we have read those sentences.
 - Codex also read the code and gave 18 cases in which it was wrong, such as "this Agreement" in an annex that is a contract of its own. All are repaired, and the numbers above are from after that.
 - The longest act, with 3,173 references, takes 0.2 s, half of all documents 2 ms. Texts of 2 MB made to be slow take up to 6.4 s.
 
@@ -333,15 +334,30 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 | Annual reports, used while the rules were made | 279 | 160 | 1,440 | 1 |
 | Annual reports, kept aside at first | 467 | 250 | 2,594 | 11 |
 | Scientific papers | 325 | 142 | 981 | 0 |
-| English contracts | 878 | 5 | 7 | 0 |
+| English contracts | 878 | 6 | 8 | 1 |
+| PDFs of electronic invoices | 530 | 42 | 98 | 0 |
 | Polish acts | 83 | 1 | 50 | 0 |
 | Workbooks that Apache POI tests with | 2,472 | 121 | 6,686 | 7 |
 
 - We looked up all 12 in the annual reports. None of them adds up as it is printed: one repeats the number of the row above, in one a part has the wrong sign, in one an amount is missing in the table, in one it stands in the row above, in one a part is itself added up wrongly, and in the other seven nothing in the table explains the gap. On the way there were two more, and those were our mistakes. Of the 7 in workbooks, 5 are in one sheet of whole numbers that are off by one to four, and 2 in a sheet that works out prices and keeps no formulas, where we cannot tell.
-- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 916 of 1,236 are seen, and 53 more in another total that holds the changed one; in the others 1,824 and 122 of 2,471. The rest stand in tables where too little else adds up to be sure.
+- The one in a contract is a real mistake too: 566, 1,195 and 935 are said to be 2,700.
+- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 942 of 1,236 are seen, and 51 more in another total that holds the changed one; in the others 1,875 and 122 of 2,471. The rest stand in tables where too little else adds up to be sure.
 - A table with one column of numbers gives no doubt, for nobody knows whether its last number was meant to be a total. Revenue less costs, and quantity times price, are not looked for.
 - Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 38 in all, nearly all of them right. Among them were a balance of Polish law whose last total was missed, "VAT 23%" taken for a column of shares, and a crash when two threads asked one document for its terms. They are repaired and most are tests now.
-- A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s. Files made to be slow, with a thousand tables of ones and minus ones, took 94 s before we put a bound on the groups that are tried for one total, and take up to 16 s now. That bound costs 212 of the sums found in workbooks.
+- A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s. Files made to be slow, with a thousand tables of ones and minus ones, took 94 s before we put a bound on the groups that are tried for one total, and take up to 13 s now. That bound costs 212 of the sums found in workbooks.
+
+### The same work done by a language model
+
+Would a model not find such mistakes by itself? We took 24 tables out of annual reports and 4 contracts, all kept aside, changed one digit in a total of every second table, and made 19 references lead to sections that are not there. The places were drawn without asking what Skan can see. Codex (`gpt-6.3-astra`, high effort) got the papers as Markdown files, was told what to look for, and was free to run programs.
+
+| | Totals | References | Others told | Time | Tokens |
+|---|---|---|---|---|---|
+| Codex | 12 of 12 | 17 of 19 | 2 | 108 s | 63,533 |
+| Skan | 8 of 12 | 5 of 19 | 7, and 0 since the repair | 0.4 s | 0 |
+
+- A strong model that is told to look for just this finds more. What Skan does costs nothing and comes with every `read_document`, also when nobody thought of asking.
+- This was the first of three draws, and the worst for us. In all three Skan finds 24 of 36 totals and 30 of 56 references, and doubts one total too many. Most of the other references it calls unclear, and a few it takes for those of another paper.
+- An earlier trial on the papers that we use ourselves showed that totals with only two years beside each other were passed over. The rules for them were made then: in that trial 6 of 12 were found before and 10 after.
 
 ### Two versions of a document
 

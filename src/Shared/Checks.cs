@@ -231,9 +231,9 @@ internal static class Checks
         {
             number++;
             if (only is not null ? !ReferenceEquals(table, only) : table.Page is { } from && (from > last || (table.LastPage ?? from) < first)) continue;
-            foreach (var sum in document.SumsOf(table))
+            foreach (var sum in document.SumsOf(table).Where(s => !s.AddsUp).DistinctBy(s => s.Cell))
             {
-                if (sum.AddsUp || ++count > MostDiffering) continue;
+                if (++count > MostDiffering) continue;
                 var page = table.Cells[sum.Cell].Page ?? table.Page;
                 found.Add(string.Create(CultureInfo.InvariantCulture, $"{sum.Printed} where the parts give {sum.Sum} (table {number}, row {table.Cells[sum.Cell].Row + 1}{(page is null ? "" : $", page {page}")})"));
             }

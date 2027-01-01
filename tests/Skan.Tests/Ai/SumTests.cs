@@ -126,6 +126,14 @@ public class SumTests
     [InlineData("Pozycja | 2023 | 2024 | 2025\nZaniechana | 120 000,00 | - | -\nA | - | 110 000,00 | 120 000,00\nB | 50 000,00 | 55 000,00 | 60 000,00\nRazem | 170 000,00 | 165 000,00 | 180 000,00", "4:1 4:2 4:3")]
     // One year that left out the first row.
     [InlineData("Item | 2022 | 2023 | 2024 | 2025\n1 | 10 000,00 | 12 000,00 | 14 000,00 | 10 000,00\n2 | 80 000,00 | 90 000,00 | 100 000,00 | 110 000,00\n3 | 30 000,00 | 40 000,00 | 50 000,00 | 55 000,00\nTotal | 120 000,00 | 142 000,00 | 164 000,00 | 165 000,00", "4:1 4:2 4:3 4:4!175000.00")]
+    // Two years, and one of them is right: a part that was nought in that year, a wrong number that is near to the largest part, and one with few digits after many parts.
+    [InlineData("Costs | 2029 | 2030\nOil | 5 210 | 6 100\nRates | - | 380\nGlass | 1 874 | 2 231\nTotal | 7 084 | 8 911", "4:1 4:2!8711")]
+    [InlineData("Należności | 2029 | 2030\nDługoterminowe | 1,2 | 0,2\nKrótkoterminowe | 668,3 | 558,3\nRazem | 669,5 | 555,5", "3:1 3:2!558.5")]
+    [InlineData("Koszty | 2029 | 2030\nA | 21,1 | 30,2\nB | 9,4 | 8,8\nC | 7,3 | 6,1\nD | 52,6 | 49,9\nE | 3,3 | 1,7\nF | 11,8 | 12,4\nG | 65,2 | 60,3\nH | 38,0 | 13,6\nRazem | 208,7 | 181,0", "9:1 9:2!183.0")]
+    // One part in a column, and a total that is another number.
+    [InlineData("Assets | At cost | At value | Hedges | In the books\nShares | | 207.1 | | 207.1\nLoans | 12.3 | | | 12.3\nLamps | 704.1 | | | 704.1\nOil | 20.0 | | | 20.0\nSwaps | | | 11.1 | 11.1\nTotal | 736.4 | 201.1 | 11.1 | 954.6", "6:1 6:2!207.1 6:4")]
+    // The gap is the line in between: it may be "of which", whatever its name says.
+    [InlineData("Costs | 2029 | 2030\nOil | 5 210 | 6 100\nRates | - | 380\nGlass | 1 874 | 2 231\nTotal | 7 084 | 8 331", "4:1 4:2")]
     public void Tables_of_invoices_and_reports(string rows, string expected) => Assert.Equal(expected, Of(Rows(rows)));
 
     [Fact]
@@ -171,6 +179,11 @@ public class SumTests
         const string Told = "not the sum of their parts, although others in the same line are: 8313 where the parts give 8331 (table 1, row 4).";
         Assert.Contains(Told, (await tools.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString());
         Assert.Contains(Told, (await tools.Single(t => t.Name == "read_tables").InvokeAsync(new() { ["table"] = 1 }, token))!.ToString());
+        // A number that is wrong down and across is told once.
+        var both = DocumentTools.For(With(Rows("Costs | 2029 | 2030 | 2031 | Total\nOil | 5 210 | 6 100 | 7 205 | 18 515\nGlass | 1 874 | 2 231 | 1 102 | 5 207\nLamps | 3 300 | 3 100 | 3 010 | 9 410\nTotal | 10 384 | 11 431 | 11 317 | 33 192")));
+        var text = (await both.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString()!;
+        Assert.Equal(text.IndexOf("33192 where", StringComparison.Ordinal), text.LastIndexOf("33192 where", StringComparison.Ordinal));
+        Assert.Contains("33192 where the parts give 33132", text);
         var right = DocumentTools.For(With(Rows("Costs | 2029 | 2030\nOil | 5 210 | 6 100\nGlass | 1 874 | 2 231\nTotal | 7 084 | 8 331")));
         Assert.DoesNotContain("not the sum", (await right.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString());
     }

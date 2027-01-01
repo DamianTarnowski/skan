@@ -159,6 +159,11 @@ public class ReferenceTests
     [InlineData("They are free under 11 U.S.C. § 365(n).", "Section 365(n) @ 11 U.S.C.")]
     [InlineData("The sums are set forth in Exhibit B.", "Exhibit B @")]
     [InlineData("The Keeper cleans each section 30 times.", "")]
+    // A list whose end tells which agreement it is about, and one whose end tells nothing of the kind.
+    [InlineData("They are due under Section 6.4 (Record Retention), Section 6.5 (Liability; Costs) and Section 6.10 (Orders) of the Separation Agreement apply.", "Section 6.4 @ the Separation Agreement | Section 6.5 @ the Separation Agreement | Section 6.10 @ the Separation Agreement")]
+    [InlineData("They are due under Section 6.4 (Costs Net of Taxes) through Section 6.10 (Survival) of the Separation Agreement apply.", "Section 6.4 @ the Separation Agreement | Section 6.10 @ the Separation Agreement")]
+    [InlineData("They are due under Section 2.2 (Glass) and Section 6.10 of the Separation Agreement apply.", "?Section 2.2 | Section 6.10 @ the Separation Agreement")]
+    [InlineData("They are due under Section 2.2 (Glass) and Section 6.10 (Orders).", "Clause 2.2 | !Section 6.10")]
     public void In_an_English_contract(string sentence, string expected) => Assert.Equal(expected, Of(English, sentence));
 
     [Theory]
@@ -283,7 +288,7 @@ public class ReferenceTests
 
     public static TheoryData<string> Hostile =>
     [
-        "art. 1, 2, 3, 4, 5, 6, 7, 8, ", "art. 1 ust. 1 pkt 1 ", "art. 1 i ", "ust. 9 ", "§ § § ", "Section 5 of ", "clause (a) of ", "Section 1(a)(b)(c)(d)(e)(f)(g)(h)", "(((((", "Section 1 and (a) or (b) ", "pkt pkt pkt ", "art. 1 ustawy ustawy o ", "art. 1 Aa Ab Ac ",
+        "art. 1, 2, 3, 4, 5, 6, 7, 8, ", "art. 1 ust. 1 pkt 1 ", "art. 1 i ", "ust. 9 ", "§ § § ", "Section 5 of ", "clause (a) of ", "Section 1(a)(b)(c)(d)(e)(f)(g)(h)", "Section 1 (Aa), ", "Section 1 (Aa) and 11 U.S.C. § 5 (Bb), ", "Section 1 (Aa Aa Aa Aa Aa Aa ", "(((((", "Section 1 and (a) or (b) ", "pkt pkt pkt ", "art. 1 ustawy ustawy o ", "art. 1 Aa Ab Ac ",
         "art. 1 w ust. 2 w art. 3 w ", "the Act the Act Section 1 ", "art. 1 – 2 – 3 – ", "zał. nr nr nr ", "art. 99999 ", "art. 1 – 99999 ", "pkt 7–9 ",
     ];
 

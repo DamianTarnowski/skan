@@ -63,12 +63,49 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
 
     public void Read(string text, List<PrintedReference> to)
     {
+        var (run, last) = (to.Count, -1); // the first reference of a list that goes on, and the end of its last one so far
         for (var at = 0; at < text.Length;)
         {
             if (!char.IsLetter(text[at]) && text[at] != '§') { at++; continue; }
             if (at > 0 && text[at] != '§' && char.IsLetterOrDigit(text[at - 1])) { at = WordEnd(text, at); continue; }
+            var count = to.Count;
             var next = Group(text, at, to, 0);
-            at = next > at ? next : WordEnd(text, at);
+            if (next <= at) { at = WordEnd(text, at); continue; }
+            if (last < 0 || !GoesOn(text, last, at)) run = count;
+            else if (to.Count > count && to[count].Whose == Whose.Other)
+            {
+                Share(text, to, run, count);
+                run = count; // those before are settled
+            }
+            (last, at) = (to[^1].End, next);
+        }
+    }
+
+    /// <summary>Whether only a title and a word such as "and" stand between two references: "Section 6.4 (Record Retention), Section 6.5".</summary>
+    private bool GoesOn(string text, int from, int to)
+    {
+        from = TitleEnd(text, from);
+        if (from > 0) from = Spaces(text, from);
+        return from > 0 && Link(text, ref from) is not null && Spaces(text, from) == to;
+    }
+
+    /// <summary>The place after a title in brackets; 0 when there is none.</summary>
+    private static int TitleEnd(string text, int at)
+    {
+        at = Spaces(text, at);
+        if (at + 1 >= text.Length || text[at] != '(' || !char.IsUpper(text[at + 1])) return 0;
+        var end = text.AsSpan(at, Math.Min(LongestName, text.Length - at)).IndexOf(')');
+        return end < 0 ? 0 : at + end + 1;
+    }
+
+    /// <summary>"Section 6.4 (Record Retention) and Section 6.5 (Liability) of the Separation Agreement" are both of that one. Where the last has no title, nobody can tell.</summary>
+    private static void Share(string text, List<PrintedReference> to, int first, int count)
+    {
+        var isSure = TitleEnd(text, to[^1].End) > 0;
+        for (var i = first; i < count; i++)
+        {
+            if (to[i].Whose != Whose.Unsaid) continue;
+            if (isSure) (to[i].Whose, to[i].Act) = (Whose.Other, to[count].Act); else to[i].IsVague = true;
         }
     }
 
