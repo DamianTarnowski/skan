@@ -15,7 +15,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
 | Command line tool and MCP server, tools for `Microsoft.Extensions.AI`, reader for `Microsoft.Extensions.DataIngestion` | done |
-| Package on NuGet | 1.0 |
+| Packages | 1.0 |
 | Use in real programs | under way |
 
 ## Order
