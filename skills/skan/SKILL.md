@@ -114,6 +114,8 @@ string Provision(Document act, string address)           // "art. 7 ust. 2 pkt 3
 }
 ```
 
+`act.References()` lists what the text refers to. `State` is `Found` (`To` has the provision), `Missing` (this document should have it and does not: show it to the user with `Place`), `Elsewhere` (`Act` names the other paper when the text does) or `Unclear`. `From` is the provision that speaks.
+
 `act.Provisions().At(match)` tells in which provision a quotation from `Locate` stands. For a search index `new ChunkOptions { IncludeAddress = true }` puts the address on top of each chunk; `chunk.Address` has it anyway.
 
 ## What is new in a mail

@@ -84,8 +84,13 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         else if (Spaces(text, end) is var after && after < text.Length) (whose, act, next) = Tail(text, after, end, to, first, depth);
         to[first].IsSelf = IsAfterThis(text, at);
         var opensList = text.Length - end < LongestName && text.AsSpan().TrimEnd() is [.., ':'];
-        var isChanged = tongue == Tongue.Polish && (IsChange(text.AsSpan(end, Math.Min(LongestChange, text.Length - end))) || IsChange(text.AsSpan(Math.Max(0, at - 14), Math.Min(14, at))));
+        var isChanged = tongue == Tongue.Polish && (IsChange(text.AsSpan(end, Math.Min(LongestChange, text.Length - end))) || IsChange(text.AsSpan(Math.Max(0, at - 14), Math.Min(14, at)))
+            || opensList && text.AsSpan(0, at).Trim() is ("w" or "W") && text.AsSpan(end).Trim() is ":"); // "9) w art. 26a:" and below it what becomes of it
         for (var i = first; i < to.Count; i++) (to[i].OpensList, to[i].IsChanged, to[i].First) = (opensList, isChanged, at);
+        // "pkt 19 części I": a part is hardly ever named in this way but of a treaty.
+        const string part = "części ";
+        var isOfPart = Spaces(text, end) is var behind && text.AsSpan(behind).StartsWith(part, StringComparison.Ordinal) && behind + part.Length < text.Length && text[behind + part.Length] is ('I' or 'V' or 'X');
+        if (isOfPart) to[^1].IsVague = true;
         for (var i = first; i < to.Count; i++)
             if (to[i].Whose == Whose.Unsaid) (to[i].Whose, to[i].Act) = (whose, act);
         return Math.Max(next, end);

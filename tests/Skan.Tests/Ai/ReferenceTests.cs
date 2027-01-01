@@ -136,6 +136,8 @@ public class ReferenceTests
     [InlineData("Latarnik, o którym mowa w art. 2, czyści latarnie określone w art. 1 ust. 2 pkt 2.", "art. 2 | art. 1 ust. 2 pkt 2")]
     [InlineData("Przepisy art. 1–2a stosuje się zimą.", "art. 1–2a")]
     [InlineData("Przepisu ust. 2 nie stosuje się zimą.", "art. 3 ust. 2")]
+    [InlineData("w art. 26a:", "?art. 26a")] // and below it what becomes of it in another act
+    [InlineData("Latarnik, o którym mowa w ust. 19 części I Karty Morskiej, pływa.", "?ust. 19")]
     [InlineData("Stosuje się art. 2 niniejszej ustawy i art. 4 ustawy.", "art. 2 | art. 4")]
     [InlineData("Stosuje się art. 9.", "!art. 9")]
     [InlineData("Stosuje się art. 2 ustawy – Prawo oświatowe.", "art. 2 @ ustawy – Prawo oświatowe")]

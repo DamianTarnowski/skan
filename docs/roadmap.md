@@ -263,17 +263,36 @@ The first count of the acts kept aside said 473 where it says 17 now. Half of it
 
 ### Provisions of contracts
 
-The rules for English contracts in 1.0.0 were made with texts that we wrote ourselves, and that was not good enough: in more than half of the real ones they found nothing. The 510 contracts of CUAD show it. Nobody has marked the clauses in them, so we took what the contracts say about themselves: every "Section 5.2(b)" in the text that does not name another paper has to lead to a clause, and to only one. An expression finds these references, not Skan. Half of the contracts were used while the rules were made; the other half was looked at once, when they were ready.
+The rules for English contracts in 1.0.0 were made with texts that we wrote ourselves, and that was not good enough: in more than half of the real ones they found nothing. The 510 contracts of CUAD show it. Nobody has marked the clauses in them, so we took what the contracts say about themselves: every "Section 5.2(b)" in the text that does not name another paper has to lead to a clause, and to only one. An expression finds these references, not Skan. Half of the contracts were used while the rules were made; the other half was looked at twice, when they seemed ready, and only at its totals.
 
 | | Used, 1.0.0 | Used, now | Kept aside, 1.0.0 | Kept aside, now |
 |---|---|---|---|---|
-| Contracts in which provisions are found, of 255 | 111 | 233 | 107 | 223 |
-| References in the text | 4,740 | 4,772 | 4,861 | 4,913 |
-| lead to one provision | 2,313 | 4,095 | 2,569 | 4,180 |
-| to more than one | 101 | 228 | 54 | 303 |
-| to none | 2,326 | 449 | 2,238 | 430 |
+| Contracts in which provisions are found, of 255 | 111 | 233 | 107 | 224 |
+| References in the text | 4,740 | 4,768 | 4,861 | 4,903 |
+| lead to one provision | 2,313 | 4,141 | 2,569 | 4,206 |
+| to more than one | 101 | 230 | 54 | 309 |
+| to none | 2,326 | 397 | 2,238 | 388 |
 
-Leading to one provision does not prove that it is the right one. More than one comes mostly from an exhibit that has its own clause 5. Of the references that still lead nowhere, a third name a letter that stands inside a paragraph, "(a) …; and (b) …", and about half a number that is not in the text of the file, or belongs to another paper after all. In 1,875 PDFs that are no contracts, 4 get provisions, as before, and nothing changed in the 72 Polish acts.
+Leading to one provision does not prove that it is the right one. More than one comes mostly from an exhibit that has its own clause 5. Of the references that still lead nowhere, about half name a number that is not in the text of the file, or belong to another paper after all. Letters inside a paragraph, "(a) …; and (b) …", are provisions of their own; of 45 drawn at random all were right. In 2,107 PDFs that are no contracts, 4 get provisions, and nothing changed in the 72 Polish acts.
+
+Polish and German contracts were only tried on few: 18 public Polish ones and 4 German. Their sections, paragraphs and points come out where the text says so, also when a section starts at the top of a page or the whole file is an annex.
+
+### References to provisions
+
+`Document.References()` finds "art. 7 ust. 2 pkt 3", "§ 3 Abs. 1" and "Section 5.2(b) of the Lease", and tells where each leads: to a provision of this document, to another paper, or to nothing although it should be here. What is not certain is called unclear.
+
+| | Here | Another paper | Unclear | To nothing |
+|---|---|---|---|---|
+| 255 English contracts, used while the rules were made | 7,605 | 1,375 | 1,600 | 23 |
+| 255 English contracts, kept aside | 7,465 | 1,186 | 1,247 | 35 |
+| 9 Polish contracts, used | 547 | 545 | 105 | 2 |
+| 9 Polish contracts, kept aside at first | 540 | 166 | 67 | 14 |
+| 72 Polish acts | 5,252 | 4,935 | 298 | 0 |
+
+- Is it right? A language model of another company (Codex) got 220 of them with the words around, 150 from contracts kept aside, and did not see our answers. We call 18 unclear. Of the other 202 we agree on 189, and 3 more differ only in how they are written. In 7 it says "this paper" of an annex that is not in the file, where we say another. In 2 it had seen too little of the act. The last one was a mistake of the contract: point 1 that speaks of "point 1" and means paragraph 1. Such a reference is unclear since then.
+- "To nothing" is meant to be read by people, so it must be right. On the first look at the Polish contracts kept aside it said so 17 times, in 4 of 9 contracts, and we read each: 13 are mistakes of the papers, such as a § 7 ust. 12 with points that it does not have, 1 is a remark in a template, and 3 were wrong and are repaired. So this half is not aside any more. In the English ones kept aside, 15 of 30 name a number that can be searched for: in 13 no line starts with it. In the acts it was said 4 times, each time wrongly: three times of "in art. 26a:" in an act that changes another, and once of a part of a treaty. Both are repaired.
+- Does it see mistakes? We raised the number of one reference at a time by one to three past the last provision. It was said to lead to nothing in 208 of 233 in the Polish contracts kept aside, 1,618 of 2,676 in the English ones and 576 of 789 in the acts. Nearly all of the others are unclear; 14 of the English ones and 46 in the acts were wrongly found.
+- The longest act, with 3,173 references, takes 0.2 s, half of all documents 2 ms. Texts of 2 MB made to be slow take up to 6.4 s.
 
 ### Two versions of a document
 
@@ -384,7 +403,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Letters in pictures are not recognised, and tables that are pictures are not found.
 - Text from a program for OCR has no bold, so headings that differ only by weight become paragraphs, and tables without drawn lines come out clearly worse unless `RecognizedPage.Lines` is given. A grey or colour scan on only a part of a page, or under a form filled in all over, is not noticed; a full-page photo with a small caption may be taken for one. With `RecognizedPage.Text` alone, a stamp that the file has as text may come twice, and the text replaces all that was recognised on the page before.
 - A page with text that is read again: one cell of a table that was read badly keeps the whole old table, and a digit that is missing keeps the old paragraph, with a warning. Up to one letter in ten may be missing without one. A single stamp that stands is read upwards, and a short word at its end may fall out of its line. In a document whose words were not kept (`Words = false`), what was written into "Name: ......" inside a paragraph is lost, and so is a small stamp over close text.
-- Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. UK Acts with bare numbers give no tree, and neither do lists numbered "1.", "2." unless their words are those of a contract; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
+- Provisions inside tables are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. UK Acts with bare numbers give no tree, and neither do lists numbered "1.", "2." unless their words are those of a contract; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
 - Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
 - Signatures are never checked. For a plain XML file the reach is always unknown. An XML signature that comes only with the certificate of an office, or with several possible ones, names nobody. Signatures inside Office, OpenDocument and EPUB files and PGP are not reported; a signed `.msg` keeps its content as an attachment. Data for checking a signature that was added to a PDF later counts as something added.

@@ -86,6 +86,7 @@ foreach (var change in draft.Changes)
 
 - `DocumentComparison.Compare` tells two versions apart, also a Word file and the PDF that came back: what was added, removed, changed and moved, where on both sides, and in which of them a number or a date is another. Line ends, hyphens and quotation marks do not count. [docs/compare.md](https://github.com/DamianTarnowski/skan/blob/main/docs/compare.md)
 - `Provisions` finds the articles, sections, paragraphs and points of acts and contracts in Polish, English and German with the address each is cited by. `Find("art. 7 ust. 2 pkt 3")` looks one up, `At` tells where a quotation stands, and a chunk of a search index carries its address.
+- `References` finds "art. 7 ust. 2" and "Section 5.2(b) of the Lease" in the text and tells where each leads: to a provision of this document, to another paper, or to nothing, as in a contract that ends with § 8 and speaks of its § 9.
 - `NumbersInWords` compares what is written in words with the digits beside it, in Polish, English and German, and finds "thirty (45) days". `Identifiers` finds bank accounts, tax numbers, company registers and the like, and works out their check digits, so a mistyped account is seen before money goes there.
 - `Changes` and `Comments` hold what was tracked in Word, OpenDocument and RTF: who, when, what and where.
 - Any XML, such as an electronic invoice or a tax ledger, is read as lines and tables with the names of its elements, and the files written into it are attachments.
