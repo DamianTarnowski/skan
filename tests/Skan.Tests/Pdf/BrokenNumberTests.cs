@@ -21,6 +21,8 @@ public sealed class BrokenNumberTests
     [InlineData("(Total 1) Tj 5 Ts (2) Tj 0 Ts (34 and 1516.) Tj", "Total 1234 and 1516.")]
     [InlineData("5 Ts (12) Tj 0 Ts (34 is the total of 1516.) Tj", "1234 is the total of 1516.")]
     [InlineData("(Total 12) Tj /F1 7 Tf (34) Tj /F1 12 Tf ( and 15) Tj 5 Ts (16) Tj 0 Ts (.) Tj", "Total 1234 and 1516.")]
+    [InlineData("/F1 11 Tf (19.) Tj /F1 7 Tf (99) Tj /F1 12 Tf -3 Ts ( USD) Tj", "19.99 USD")]
+    [InlineData("(Total 1) Tj /F1 7 Tf (.234.567) Tj", "Total 1.234.567")]
     public void One_number_stays_one(string content, string expected) => Assert.Equal(expected, Read(content));
 
     [Theory]
@@ -34,6 +36,8 @@ public sealed class BrokenNumberTests
     [InlineData("(Year 2026) Tj /F1 7 Tf 1 Ts (1) Tj", "Year 2026 1")]
     [InlineData("[(Price 19.99 ) 278] TJ /F1 7 Tf (2026-01-03) Tj", "Price 19.99 2026-01-03")]
     [InlineData("(Price 19.99) Tj /F1 7 Tf (2026-01-03) Tj", "Price 19.99 2026-01-03")]
+    [InlineData("(Price 19.99) Tj /F1 7 Tf (03.01.2026) Tj", "Price 19.99 03.01.2026")]
+    [InlineData("(On 03.01.2026) Tj /F1 7 Tf (19.99) Tj", "On 03.01.2026 19.99")]
     [InlineData("(Price 19.99) Tj [-75] TJ /F1 9 Tf (2026-01-03) Tj /F1 12 Tf -3 Ts ( payment received) Tj", "Price 19.99 2026-01-03 payment received")]
     [InlineData("[(Income ) 260] TJ 3 Ts (Tax) Tj", "Income Tax")]
     // What is small and raised against most of the line is joined, also when the line begins higher.

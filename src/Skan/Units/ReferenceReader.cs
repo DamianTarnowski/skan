@@ -106,7 +106,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         for (var i = count - 1; i >= first; i--)
         {
             if (!to[i].IsSelf) continue;
-            for (first = i + 1; first < count && to[first].First == to[i].First;) first++;
+            for (first = i + 1; first < count && to[first].First == to[i].First && char.IsAsciiDigit(text[to[first].Start]);) first++; // "this Section 3 or 4"
             break;
         }
         for (var i = first; i < count; i++)

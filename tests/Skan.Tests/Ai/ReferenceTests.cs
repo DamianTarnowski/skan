@@ -165,6 +165,7 @@ public class ReferenceTests
     [InlineData("They are due under Section 2.2 (Glass) and Section 6.10 of the Separation Agreement apply.", "?Section 2.2 | Section 6.10 @ the Separation Agreement")]
     [InlineData("They are due under Section 2.2 (Glass) and Section 6.10 (Orders).", "Clause 2.2 | !Section 6.10")]
     // What is "this" stays of this one, and so does what stands before it.
+    [InlineData("They are due under this Section 2.1, Section 6.4 (Record Retention) through Section 6.10 (Orders) of the Separation Agreement.", "Clause 2.1 | Section 6.4 @ the Separation Agreement | Section 6.10 @ the Separation Agreement")]
     [InlineData("They are due under Section 2.2 (Glass), this Section 2.1 (Oil) and Section 6.10 (Orders) of the Separation Agreement apply.", "Clause 2.2 | Clause 2.1 | Section 6.10 @ the Separation Agreement")]
     [InlineData("They are due under this Section 2.1 (Oil) and Section 6.10 of the Separation Agreement apply.", "Clause 2.1 | Section 6.10 @ the Separation Agreement")]
     public void In_an_English_contract(string sentence, string expected) => Assert.Equal(expected, Of(English, sentence));

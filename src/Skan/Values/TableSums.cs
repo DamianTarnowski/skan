@@ -34,6 +34,9 @@ internal sealed class TableSums
         public required double[] Near { get; init; }
         public bool IsNamed { get; set; }
 
+        /// <summary>Whether its name says that it is taken away: "Less: refunds".</summary>
+        public bool IsTakenAway { get; set; }
+
         /// <summary>The line after its last part, when it is known to be a total: a total of totals does not count their parts again.</summary>
         public int? Behind { get; set; }
 
@@ -176,7 +179,11 @@ internal sealed class TableSums
                 if (!isAcross && !string.IsNullOrWhiteSpace(cell.Text)) (IsEmpty(cell.Text) ? _dashes : _texts).Add(own);
                 continue;
             }
-            if (_values[i] is null && !lines[at].IsNamed && cell.Text.Length is > 0 and < MostNames) lines[at].IsNamed = IsTotal(cell.Text);
+            if (_values[i] is null && cell.Text.Length is > 0 and < MostNames)
+            {
+                if (!lines[at].IsNamed) lines[at].IsNamed = IsTotal(cell.Text);
+                if (!lines[at].IsTakenAway) lines[at].IsTakenAway = IsTakenAway(cell.Text);
+            }
             if (!placeAt.TryGetValue(other, out var place) || _values[i] is not null && !IsAmount(i)) continue;
             lines[at].Cells[place] = i;
             if (ValueAt(lines[at], place) is { } value) lines[at].Near[place] = (double)value;
@@ -217,6 +224,14 @@ internal sealed class TableSums
                 foreach (var name in Names) if (text.AsSpan(from, at - from).Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
             if (at == from) at++;
         }
+        return false;
+    }
+
+    private static bool IsTakenAway(string text)
+    {
+        var name = text.AsSpan().TrimStart(" \t\u00A0-\u2013(");
+        foreach (var word in (ReadOnlySpan<string>)["less", "minus", "deduct", "pomniejsz", "abzüglich", "abzgl", "./."])
+            if (name.StartsWith(word, StringComparison.OrdinalIgnoreCase) && (word.Length > 5 || name.Length == word.Length || !char.IsLetter(name[word.Length]))) return true;
         return false;
     }
 
@@ -271,6 +286,9 @@ internal sealed class TableSums
 
         /// <summary>Whether all parts have one sign and a number is not beyond the largest of them.</summary>
         public readonly bool IsBetween(decimal printed) => Least > 0 && printed <= Most || Most < 0 && printed >= Least;
+
+        /// <summary>Whether a number lies among the parts and nought.</summary>
+        public readonly bool MayBeAverage(decimal printed) => printed <= Math.Max(0, Most) && printed >= Math.Min(0, Least);
 
         /// <summary>Whether a number has digits enough that it is worth a doubt: 5 under 4 and 4 may be anything.</summary>
         public readonly bool IsLong(decimal printed, sbyte places) => Math.Abs(printed) >= 100 * Unit(places);
@@ -332,6 +350,8 @@ internal sealed class TableSums
             var evidence = found.Evidence - Math.Min(Math.Log10(_parts.Count), total.IsNamed && IsWhole(lines, at, last, i, isAcross) ? Whole : double.MaxValue);
             Explain(total, evidence);
             if (evidence <= bestEvidence || !IsTotal(found, total.IsNamed, isAcross)) continue;
+            // Lines beyond a heading are parts when all of it adds up, and no reason for a doubt.
+            if (found.Differing > 0 && !isAcross && IsParted(total.Place, lines[_parts[0]].Place)) continue;
             bestEvidence = evidence;
             isWhole = !isAcross && total.IsNamed && IsWhole(lines, at, last, i, isAcross);
             matches = found.Matches;
@@ -410,6 +430,14 @@ internal sealed class TableSums
     }
 
     private const int MostForRatio = 64;
+
+    /// <summary>Whether the gap is gone when the lines that say so are taken away.</summary>
+    private bool IsLessSome(List<Line> lines, int place, decimal gap, decimal room)
+    {
+        var less = 0m;
+        foreach (var i in _best) if (lines[i].IsTakenAway && ValueAt(lines[i], place) is { } value and > 0) less += value;
+        return less > 0 && Math.Abs(gap + 2 * less) <= room;
+    }
 
     /// <summary>Whether the gap is that of one line, or of two or three that are not proven to be parts, left out or taken away. With more of them nobody can tell.</summary>
     private bool MayBeWithout(List<Line> lines, bool[] proven, int place, decimal gap, decimal room)
@@ -535,7 +563,8 @@ internal sealed class TableSums
             // A line with a dash where the others add up may be a part or "of which": the number is wrong when it is neither the sum with it nor that without it.
             if (!addsUp && isWhole && isDashed) isWhole = !MayBeWithout(lines, proven, p, printed - sum, column.Wide(printed, _places[cell], IsExact(cell)));
             // An average counts the noughts too, and stands between the least and the most.
-            if (!addsUp && column.IsBetween(printed) && (column.Count == 1 && hasNought || IsRatio(total, p))) continue;
+            if (!addsUp && column.MayBeAverage(printed) && (column.Count == 1 && hasNought || IsRatio(total, p))) continue;
+            if (!addsUp && IsLessSome(lines, p, printed - sum, column.Wide(printed, _places[cell], IsExact(cell)))) continue;
             // What a sheet works out itself is no mistake of addition, whatever the formula adds up; nor is what other parts explain nearly as well.
             if (!addsUp && !(mayDoubt && kind.Differs && isWhole && _table.Cells[cell].Formula is null && _explained[p] * 2 < evidence && column.IsLong(printed, _places[cell]))) continue;
             var found = new TableSum(cell, printed, IsExact(cell) ? Math.Round(sum, MostPlacesShown) : sum) { Parts = parts, AddsUp = addsUp, IsAcross = isAcross };

@@ -168,11 +168,14 @@ public class SumTests
     [InlineData("Team | Won | Lost\nNorth | 2 | 1\nSouth | 3 | 4\nEast | 5 | 7", "")]
     // The parts stand under a heading, and what is over it is of another total.
     [InlineData("Item | Budget | Actual\nRent | 1000 | 800\nPay | 900 | 400\nTax | 600 | 300\nRevenue | |\nTotal revenue | 2500 | 1200\nSales | 1200 | 700\nFees | 1300 | 500", "5:1 5:2")]
+    [InlineData("Item | Budget | Actual\nRent | 10000 | 8000\nPay | 9000 | 4000\nTax | 6000 | 3000\nRevenue | |\nTotal revenue | 25000 | 12000\nSales | 12000 | 7000\nFees | 13000 | 5000", "5:1 5:2")]
     // An average near to the sum, because one part is much the largest or the other is nought.
     [InlineData("Item | Units | Net | Average price\nA | 99 | 99000 | 1000\nB | 1 | 20 | 20\nTotal | 100 | 99020 | 990.20", "3:1 3:2")]
     [InlineData("Item | Units | Net | Average price\nA | 999 | 999000 | 1000\nB | 1 | 5 | 5\nTotal | 1000 | 999005 | 999.005", "3:1 3:2")]
     [InlineData("Item | Units | Weight | Net | Average price\nSold | 900 | 4500 | 900000 | 1000\nFree | 100 | 500 | 0 | 0\nTotal | 1000 | 5000 | 900000 | 900", "3:1 3:2")]
+    [InlineData("Item | Units | Net | Average price\nA | 900 | 900000 | 1000\nB | 100 | -10000 | -100\nTotal | 1000 | 890000 | 890", "3:1 3:2")]
     // A line that is taken away, and one that has words where the others have numbers.
+    [InlineData("Transaction | Count | Net amount\nOnline sales | 3000 | 100000\nStore sales | 4000 | 50000\nLess: refunds | 100 | 10000\nTotal | 7100 | 140000", "4:1")]
     [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | n/a | 100\nTotal | 7000 | 1400", "4:1")]
     [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | - | 100\nTotal | 7000 | 1400", "4:1")]
     [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | n/a | 100\nTotal | 7000 | 1450", "4:1")]

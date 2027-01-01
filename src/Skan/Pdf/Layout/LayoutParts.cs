@@ -120,13 +120,22 @@ internal sealed class LayoutLine
         if (word.Left - before.Right is var gap && !(gap > -0.1 * size && gap < 0.05 * size)) return false;
         var isMoved = size >= 0.8 * largest && moved > 0.2 * size;
         if (!IsOfNumber(before.Text[^1]) || !IsOfNumber(word.Text[0])) return isMoved && char.IsLetter(before.Text[^1]) && char.IsLetter(word.Text[0]);
-        if (isFirst && before.Text[^1] == '.' || before.Text.AsSpan(1).ContainsAny(OfDates) || word.Text.AsSpan().ContainsAny(OfDates)) return false;
-        return isMoved || size < 0.8 * largest && moved < 0.04 * largest;
+        if (before.Text.AsSpan(1).ContainsAny(OfDates) || word.Text.AsSpan().ContainsAny(OfDates) || IsDate(before.Text) || IsDate(word.Text)) return false;
+        return isMoved ? !(isFirst && before.Text[^1] == '.') : size < 0.8 * largest && moved < 0.04 * largest;
 
         static bool IsOfNumber(char sign) => char.IsAsciiDigit(sign) || sign is ',' or '.';
     }
 
     private const string OfDates = "-/:\u2013";
+
+    /// <summary>"03.01.2026", and no number with dots between its thousands.</summary>
+    private static bool IsDate(ReadOnlySpan<char> text)
+    {
+        text = text.TrimEnd(".,");
+        var first = text.IndexOf('.');
+        var last = text.LastIndexOf('.');
+        return first is 1 or 2 && last - first is 2 or 3 && text.Length - last is 3 or 5 && !text[(last + 1)..].ContainsAnyExceptInRange('0', '9');
+    }
 
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()
