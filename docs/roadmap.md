@@ -10,13 +10,13 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Word, Excel, PowerPoint, also the files of Word and Excel 97–2003; OpenDocument texts, spreadsheets and presentations; RTF and EPUB | done |
 | Mail, HTML, XML, CSV, Markdown, text | done |
 | Tracked changes and comments; numbers and dates with their place; tables as records | done |
-| Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits; references to provisions; defined terms; totals of tables that do not add up | done, not released yet |
+| Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits; references to provisions; defined terms; totals of tables that do not add up | done |
 | Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English measured on real contracts since 1.0, German only on texts we made up |
 | Text of a program for OCR put back into its pages | done |
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
 | Command line tool and MCP server, tools for `Microsoft.Extensions.AI`, reader for `Microsoft.Extensions.DataIngestion` | done |
-| Packages | 1.0 |
+| Packages | 1.1 |
 | Use in real programs | under way |
 
 ## Order

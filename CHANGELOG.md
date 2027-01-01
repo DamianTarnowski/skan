@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2027-01-01)
+
+For contracts, acts, reports and invoices: what refers to what, what a word means, and which numbers do not agree with each other. It also repairs how 1.0.0 reads some numbers in PDF files, so programs that check amounts should move to it. Nothing that compiles against 1.0.0 has to be changed.
 
 - Tables "in thousands": `Document.ScalesOf(table)` tells for every cell what its number is to be multiplied by, from the heading of its column, the name of its row, the corner, a line right over the table or the top of the page ("w tys. zł", "in millions of euros", "TEUR", "$'000"). `LocateNumber(1_234_000)` now finds the "1 234" of such a table, and `QuoteMatch.Scale` and `Chunk.Scale` say so. Where it is only likely, the scale is null and the match `Uncertain`.
 - `Document.NumbersInWords()` gives the numbers written in words, in Polish, English and German, with the digits beside them, and tells where the two differ: "thirty (45) days". `LocateNumber(30)` finds "thirty days" too.
