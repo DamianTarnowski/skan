@@ -172,6 +172,7 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<DocumentPage> Pages { get; init; }
     IReadOnlyList<HiddenText> Hidden { get; init; }
     IReadOnlyList<NumberInWords> NumbersInWords()
+    IReadOnlyList<ProvisionReference> References()
     IReadOnlyList<SignatureClaim> Signatures { get; init; }
     IReadOnlyList<Warning> Warnings { get; init; }
     IReadOnlyList<decimal?> ScalesOf(Table table, bool asPrinted = false)
@@ -423,6 +424,16 @@ enum Skan.ProvisionKind
     Subchapter = 6
     Title = 3
 
+sealed record Skan.ProvisionReference : IEquatable<ProvisionReference>
+    IReadOnlyList<Provision> To { get; init; }
+    Provision? From { get; init; }
+    ProvisionReference(string Address, QuoteMatch Place)
+    QuoteMatch Place { get; init; }
+    ReferenceState State { get; init; }
+    string Address { get; init; }
+    string? Act { get; init; }
+    void Deconstruct(out string Address, out QuoteMatch Place)
+
 sealed class Skan.ProvisionTree
     IReadOnlyList<Provision> All { get; }
     IReadOnlyList<Provision> Find(string address)
@@ -519,6 +530,12 @@ sealed record Skan.RecognizedPage : IEquatable<RecognizedPage>
     int Number { get; init; }
     string? Text { get; init; }
     void Deconstruct(out int Number)
+
+enum Skan.ReferenceState
+    Elsewhere = 3
+    Found = 0
+    Missing = 1
+    Unclear = 2
 
 sealed record Skan.SignatureClaim : IEquatable<SignatureClaim>
     DateTimeOffset? ClaimedDate { get; init; }

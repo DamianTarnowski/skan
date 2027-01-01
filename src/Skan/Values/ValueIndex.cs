@@ -145,7 +145,7 @@ internal sealed class ValueIndex
     /// <summary>The numbers in words that have digits beside them, a currency, or "in words" before them.</summary>
     public IReadOnlyList<NumberInWords> InWords()
     {
-        var (all, found) = (new List<NumberInWords>(), new Found(this, 0));
+        var (all, found) = (new List<NumberInWords>(), new PlaceMaker(_document));
         foreach (var pair in SpelledIndex.Of(_document).Pairs)
         {
             var words = found.At(QuoteMatchKind.Exact, pair.Place, pair.Words.Start, pair.Words.End);
@@ -162,7 +162,7 @@ internal sealed class ValueIndex
     /// <summary>Account, tax, register and other numbers, in their order.</summary>
     public IReadOnlyList<DocumentIdentifier> Identifiers()
     {
-        var (reader, places, found, all) = (new IdentifierReader(), new Found(this, 0), new List<PrintedIdentifier>(), new List<DocumentIdentifier>());
+        var (reader, places, found, all) = (new IdentifierReader(), new PlaceMaker(_document), new List<PrintedIdentifier>(), new List<DocumentIdentifier>());
         var before = "";
         for (var i = 0; i < _document.Blocks.Count; i++)
         {
@@ -229,14 +229,11 @@ internal sealed class ValueIndex
     private sealed class Found(ValueIndex index, int most)
     {
         private readonly List<QuoteMatch> _sure = [], _behind = [], _unsure = [];
-        private readonly AreaFinder _finder = new(index._document, wholeNumbers: true);
+        private readonly PlaceMaker _places = new(index._document);
 
         private bool _isComplete = true;
 
         public QuoteMatches Matches => new([.. _sure.Concat(_behind).Concat(_unsure).Take(most)], _isComplete && _sure.Count + _behind.Count + _unsure.Count <= most);
-
-        /// <summary>A text with formats is put together anew each time it is asked for, and a long one may hold many numbers.</summary>
-        private readonly Dictionary<Place, string> _texts = [];
 
         public void Add(QuoteMatchKind kind, Place place, in PrintedNumber number) => Add(kind, place, number.Start, number.End + number.Word, number.Under);
 
@@ -248,26 +245,7 @@ internal sealed class ValueIndex
                 _isComplete = false;
                 return;
             }
-            list.Add(At(kind, place, start, end, under));
-        }
-
-        public QuoteMatch At(QuoteMatchKind kind, Place place, int start, int end, CellScale? under = null)
-        {
-            var block = index._document.Blocks[place.Block];
-            var cell = place.Cell >= 0 ? ((Table)block).Cells[place.Cell] : null;
-            if (!_texts.TryGetValue(place, out var text)) _texts[place] = text = cell is not null ? QuoteIndex.Shown(cell.Text, cell.Spans) : place.Cell == Name ? ((Table)block).Name! : QuoteIndex.TextOf(block);
-            var areas = new List<PageArea>();
-            if (place.Cell != Name) _finder.Find(areas, place.Block, cell is null ? null : place.Cell, text, start, end);
-            var here = cell?.Page ?? block.Page;
-            return new(kind, text[start..end])
-            {
-                Ranges = [place.Cell == Name ? new(place.Block, 0, 0) : new(place.Block, start, end - start) { Cell = cell is null ? null : place.Cell }],
-                Areas = areas,
-                IsRecognized = block.IsRecognized,
-                Page = areas.Count > 0 ? areas[0].Page : here,
-                LastPage = areas.Count > 0 ? areas[^1].Page : here,
-                Scale = under is not { Noughts: > 0 } scale ? 1 : scale.IsSure ? scale.Times : null,
-            };
+            list.Add(_places.At(kind, place, start, end, under));
         }
     }
 }

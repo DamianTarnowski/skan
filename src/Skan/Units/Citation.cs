@@ -28,11 +28,20 @@ internal static class Citation
     ];
 
     /// <summary>One step of an address: "ust. 2" may be of these kinds and has this number. "Article IV" is worth 4, but Exhibit C is C and not a hundred, so both are looked for.</summary>
-    private readonly record struct Step(int Kinds, string Number, bool InBrackets = false, string? Worth = null);
+    internal readonly record struct Step(int Kinds, string Number, bool InBrackets = false, string? Worth = null);
 
     public static IReadOnlyList<Provision> Find(ProvisionTree tree, string address)
     {
         if (tree.Count == 0 || address.Length > Longest || Read(address) is not { Count: > 0 } steps) return [];
+        return Find(tree, steps);
+    }
+
+    /// <summary>The step as it is compared with the provisions.</summary>
+    public static Step StepOf(int kinds, string number, bool inBrackets) =>
+        Plain(number) is var plain && inBrackets ? new(kinds, plain, true) : new(kinds, plain, Worth: (kinds & Named) != 0 || kinds == Indent ? Worth(plain, kinds != Indent) : null);
+
+    public static IReadOnlyList<Provision> Find(ProvisionTree tree, List<Step> steps)
+    {
         var found = Search(tree, steps);
         if (found.Count == 0) found = Search(tree, Split(steps));
         if (found.Count == 0) found = Search(tree, Raised(steps));
@@ -102,10 +111,10 @@ internal static class Citation
     private static bool IsImplied(Provision unit, Provision above) =>
         unit.Mark.Digits == Digits.Dotted && above.Quote == unit.Quote && (unit.Mark.Word is not null || unit.Number.StartsWith(KeyOf(above) + ".", StringComparison.Ordinal));
 
-    private static bool Agrees(Provision unit, Step step) => ((step.Kinds & 1 << (int)unit.Kind) != 0 || (step.Kinds & Article) != 0 && unit.Mark.Digits == Digits.Dotted) && (KeyOf(unit) is var key && (key == step.Number || key == step.Worth) || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
+    public static bool Agrees(Provision unit, Step step) => ((step.Kinds & 1 << (int)unit.Kind) != 0 || (step.Kinds & Article) != 0 && unit.Mark.Digits == Digits.Dotted) && (KeyOf(unit) is var key && (key == step.Number || key == step.Worth) || unit.Mark.Upper is { } upper && OrderOf(step.Number) is { } order && order.CompareTo(unit.Mark.Order) >= 0 && order.CompareTo(upper) <= 0);
 
     /// <summary>The value of "7a" or "109^2"; null for anything else.</summary>
-    private static Order? OrderOf(string number)
+    public static Order? OrderOf(string number)
     {
         var end = number.AsSpan().IndexOfAnyExceptInRange('0', '9') is >= 0 and var letters ? letters : number.Length;
         if (!int.TryParse(number.AsSpan(0, end), NumberStyles.None, CultureInfo.InvariantCulture, out var main)) return null;

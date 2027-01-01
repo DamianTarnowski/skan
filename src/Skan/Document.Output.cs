@@ -147,6 +147,14 @@ public sealed partial record Document
     public IReadOnlyList<DocumentIdentifier> Identifiers() => ValueIndex.Of(this).Identifiers();
 
     /// <summary>
+    /// Gives the places where the document refers to a provision, of its own or of another act, and where each of them leads: "art. 5 ust. 2 pkt 3", "ust. 1 i 2", "§ 7 umowy", "art. 415 k.c.", "Section 5.2(b) hereof",
+    /// "§ 5 Abs. 2 BGB". What a reference leaves out is filled in from where it stands, so "ust. 2" in art. 5 is "art. 5 ust. 2". One that leads to nothing (<see cref="ReferenceState.Missing"/>) is often a mistake that came
+    /// with a later change of a contract. Read in Polish, English and German. Empty when there are none; in a document without provisions of its own, such as a judgment, those to named acts are of use. The first call does the
+    /// work, and the answer is kept together with the document.
+    /// </summary>
+    public IReadOnlyList<ProvisionReference> References() => Units.ReferenceIndex.Of(this).All;
+
+    /// <summary>
     /// What the numbers of a table are to be multiplied by, one for each of its <see cref="Table.Cells"/>: 1000 under "w tys. zł", "in thousands of euros", "TEUR" or "$'000", 1000000 under "in millions". It may be
     /// said in the heading of the column, in the corner or the name of the table, in the name of the row, in a line right over the table or at the top of the page. <see cref="Table.Values"/> gives the
     /// numbers as they are printed, so the full amount is one times the other. 1 where nothing says so, where there is no number, and where a sheet holds the full amount and only shows it in thousands; null where it is likely but not sure, as when only a sentence somewhere
