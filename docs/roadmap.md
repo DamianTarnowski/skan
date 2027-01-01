@@ -11,7 +11,7 @@ Goal: a document from a stranger becomes text that a program or a language model
 | Mail, HTML, XML, CSV, Markdown, text | done |
 | Tracked changes and comments; numbers and dates with their place; tables as records | done |
 | Tables in thousands; numbers in words against their digits; accounts and tax numbers with their check digits | done, not released yet |
-| Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English and German only on texts we made up |
+| Provisions of acts and contracts with the address they are cited by; comparison of two versions | done, Polish best, English measured on real contracts since 1.0, German only on texts we made up |
 | Text of a program for OCR put back into its pages | done |
 | Files that hold others with their signatures (`.p7m`, ASiC); who and when is said to have signed | done; signatures are not checked, and will not be |
 | Markdown, text, JSON there and back, chunks, places of quotations | done |
@@ -54,6 +54,8 @@ Tests compare Skan with what we think is right. What follows compares it with pr
 - Lines of dots in lists of contents are left out by Skan and kept by the benchmark, which costs a little.
 - **On the files kept aside Skan is worse than on those it was tuned on**, mostly in tables, and there Docling, Nutrient and the hybrids of OpenDataLoader are ahead of it. Trust those columns more than the others.
 - Docling, Marker, MinerU and the hybrids look at the page with neural networks. Skan sees only the letters and lines that the file names: a table that is a picture is not read at all.
+
+Files printed from a web page have the number of each page right under its last line, at another height every time, and it used to stay in the text and tear the sentence that goes over the page. In 510 contracts 4,334 such numbers stood at the end of a page, and now 146 do. They are told by counting on from page to page; a number that may belong to the text stays there. In the other test folders this changed 2 files, both rightly. A page that holds nothing but a number keeps it.
 
 ### PDF: tables
 
@@ -257,7 +259,21 @@ The official web pages of Polish acts mark every article, section, paragraph, po
 | Acts used: provisions quoted in acts that change others | 1,131 | 1,018 | 86 | 1,008 |
 | Acts kept aside: the same | 159 | 110 | 40 | 109 |
 
-The first count of the acts kept aside said 473 where it says 17 now. Half of it was a fault of the program that counted, which did not see the parts "I." and "A." of annexes; the rest were two real mistakes in two long acts, which had to be looked into and so belong to the first half since then. In texts that are no acts a tree that is none came up in 1 of 100 publications and in none of 575 mails. Rules for English and German contracts were checked on texts we made up, not on real contracts.
+The first count of the acts kept aside said 473 where it says 17 now. Half of it was a fault of the program that counted, which did not see the parts "I." and "A." of annexes; the rest were two real mistakes in two long acts, which had to be looked into and so belong to the first half since then. In texts that are no acts a tree that is none came up in 1 of 100 publications and in none of 575 mails.
+
+### Provisions of contracts
+
+The rules for English contracts in 1.0.0 were made with texts that we wrote ourselves, and that was not good enough: in more than half of the real ones they found nothing. The 510 contracts of CUAD show it. Nobody has marked the clauses in them, so we took what the contracts say about themselves: every "Section 5.2(b)" in the text that does not name another paper has to lead to a clause, and to only one. An expression finds these references, not Skan. Half of the contracts were used while the rules were made; the other half was looked at once, when they were ready.
+
+| | Used, 1.0.0 | Used, now | Kept aside, 1.0.0 | Kept aside, now |
+|---|---|---|---|---|
+| Contracts in which provisions are found, of 255 | 111 | 233 | 107 | 223 |
+| References in the text | 4,740 | 4,772 | 4,861 | 4,913 |
+| lead to one provision | 2,313 | 4,095 | 2,569 | 4,180 |
+| to more than one | 101 | 228 | 54 | 303 |
+| to none | 2,326 | 449 | 2,238 | 430 |
+
+Leading to one provision does not prove that it is the right one. More than one comes mostly from an exhibit that has its own clause 5. Of the references that still lead nowhere, a third name a letter that stands inside a paragraph, "(a) …; and (b) …", and about half a number that is not in the text of the file, or belongs to another paper after all. In 1,875 PDFs that are no contracts, 4 get provisions, as before, and nothing changed in the 72 Polish acts.
 
 ### Two versions of a document
 
@@ -368,7 +384,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Letters in pictures are not recognised, and tables that are pictures are not found.
 - Text from a program for OCR has no bold, so headings that differ only by weight become paragraphs, and tables without drawn lines come out clearly worse unless `RecognizedPage.Lines` is given. A grey or colour scan on only a part of a page, or under a form filled in all over, is not noticed; a full-page photo with a small caption may be taken for one. With `RecognizedPage.Text` alone, a stamp that the file has as text may come twice, and the text replaces all that was recognised on the page before.
 - A page with text that is read again: one cell of a table that was read badly keeps the whole old table, and a digit that is missing keeps the old paragraph, with a warning. Up to one letter in ten may be missing without one. A single stamp that stands is read upwards, and a short word at its end may fall out of its line. In a document whose words were not kept (`Words = false`), what was written into "Name: ......" inside a paragraph is lost, and so is a small stamp over close text.
-- Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. Contracts numbered only "1.", "2." without sections or 1.1, and UK Acts with bare numbers, give no tree; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
+- Provisions inside tables, and lists that run on inside one paragraph, are not told apart. Quotations nested in quotations of acts that change others are often read wrongly, and so is a quotation whose closing mark is missing. UK Acts with bare numbers give no tree, and neither do lists numbered "1.", "2." unless their words are those of a contract; a contents list read as one paragraph may give a false one. Ranges of letters ("a–c) repealed") are not one provision. The parts "I." and "A." of an annex are none either, so "ust. 1" may come several times there with the same address.
 - Comparison does not look at pictures, formatting, formulas, hidden text or tracked changes. Numbers written as words, and words such as "not", are given without a mark of their own. A new number in front of a paragraph is only counted. Text that was moved and also split is given as removed and added.
 - Tracked changes: spreadsheets and RTF inside mails only warn; changes of formatting are not listed; a `.doc` does not tell moves from insertions and deletions; chunks do not show changes. Reading them from `.odt` was only tested on files built in the tests.
 - Signatures are never checked. For a plain XML file the reach is always unknown. An XML signature that comes only with the certificate of an office, or with several possible ones, names nobody. Signatures inside Office, OpenDocument and EPUB files and PGP are not reported; a signed `.msg` keeps its content as an attachment. Data for checking a signature that was added to a PDF later counts as something added.
