@@ -29,9 +29,36 @@ internal sealed class MarkReader(Tongue tongue)
             to.Add(new Lead { Block = index, Left = block.Bounds?.Left, Page = block.Page });
             return;
         }
+        var above = to.Count > 0 ? to[^1] : null;
         var from = FirstAnnex(text.Text);
         if (from > 0) to.Add(Part(index, text, 0, from));
         else from = FirstClauses(to, index, text);
+        var start = to.Count;
+        Parts(to, index, text, from);
+        if (tongue == Tongue.English && to.Count == start + 1) Items(to, text, above);
+    }
+
+    /// <summary>Parts the last lead where the items of a list start that runs on inside the paragraph, "the Supplier shall (a) …; and (b) …".</summary>
+    private void Items(List<Lead> to, TextBlock block, Lead? above)
+    {
+        var lead = to[^1];
+        // Without a number over them the marks would say nothing: each definition of a clause may have its own (a) and (b).
+        if (lead.Marks.Length == 0 && (lead.StartsWithMark || above is not { Marks.Length: > 0, Length: <= LongestTitle, Rest: { } title } || title.Contains(". ", StringComparison.Ordinal))) return;
+        var items = InlineLists.In(lead.From == 0 ? (block as ListItem)?.Marker : null, lead.From == 0 ? block.Text : block.Text[lead.From..]);
+        if (items.Count == 0 || items.Count > _looks) return;
+        _looks -= items.Count;
+        to.RemoveAt(to.Count - 1);
+        to.Add(Part(lead.Block, block, lead.From, lead.From + items[0].At));
+        for (var i = 0; i < items.Count; i++)
+        {
+            var part = Part(lead.Block, block, lead.From + items[i].At, i + 1 < items.Count ? lead.From + items[i + 1].At : block.Text.Length);
+            part.Inline = items[i];
+            to.Add(part);
+        }
+    }
+
+    private void Parts(List<Lead> to, int index, TextBlock text, int from)
+    {
         for (var at = from + 1; at < text.Text.Length && _looks > 0; at++)
         {
             var next = Cut(text.Text, at);

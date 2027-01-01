@@ -110,6 +110,9 @@ internal sealed class Lead
     public bool StartsWithMark;
     public int Open;
 
+    /// <summary>An item of a list that runs on inside a paragraph.</summary>
+    public InlineLists.Item? Inline;
+
     public int Length => To - From;
     public double? Left;
     public int? Page;

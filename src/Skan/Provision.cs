@@ -61,6 +61,9 @@ public sealed class Provision
 
     /// <summary>The last part that is quoted no deeper than this one.</summary>
     internal Provision? LastOwn { get; private set; }
+
+    /// <summary>The last item of a list inside its paragraph: another paragraph may go on with it, or with what stood before that list.</summary>
+    internal Provision? LastInline { get; private set; }
     private long _forms;
 
     internal bool HasForm(Mark mark) => (_forms & Form(mark)) != 0;
@@ -71,9 +74,25 @@ public sealed class Provision
         Inside.Add(part);
         // What is quoted here has numbers of its own, which do not count among those of the provision.
         if (part.Quote != Quote) return;
+        if (part.IsInline)
+        {
+            LastInline = part;
+            return;
+        }
         LastOwn = part;
         _forms |= Form(part.Mark);
         if (part.Mark.Digits == Digits.Dotted) LastDotted = part;
+    }
+
+    /// <summary>Whether it is an item of a list that runs on inside a paragraph.</summary>
+    internal bool IsInline { get; init; }
+
+    /// <summary>Forgets such items when the same numbers have paragraphs of their own after them: those are the ones that are cited.</summary>
+    internal void DropInline(Mark mark)
+    {
+        if (LastInline is null || !mark.Order.IsFirst) return;
+        while (Inside is [.., { IsInline: true } last] && last.Mark.SameForm(mark)) Inside.RemoveAt(Inside.Count - 1);
+        LastInline = null;
     }
 
     /// <summary>What it is.</summary>

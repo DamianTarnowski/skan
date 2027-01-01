@@ -25,6 +25,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     private readonly Stack<(int Quote, int Marks, int Number, bool IsLoose, Provision? First, Order? Article, Order? Section)> _outside = [];
 
     private bool _isNewPart; // whether a heading, or a text that ends with a colon, stands between the last number and this one
+    private int _depth; // how many units were open after the start of this paragraph; 0 where a list inside it cannot be placed
+    private bool _wasPlaced; // whether the last paragraph started a unit
     private bool _isGlued; // "Section 7(b)" says itself where (b) lies
     private bool _isAnnouncement, _wasAnnouncement, _sectionsHoldArticles;
     private int[] _mains = [];
@@ -173,6 +175,14 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         var lead = leads[i];
         while (_nextMain < _mains.Length && _mains[_nextMain] <= i) _nextMain++;
         if (lead.IsHeader && Array.BinarySearch(_annexes, i) < 0) return;
+        if (lead.Inline is { } item)
+        {
+            if (_depth > 0) PlaceInline(item, lead);
+            (_end, _last) = ((lead.Block, lead.To), lead);
+            return;
+        }
+        // The list inside the last paragraph ends with it, unless this one goes on with its numbers.
+        if (_depth > 0 && _open.Count > _depth && !(lead.Marks is [{ Word: null } next, ..] && Sibling(next, _depth - 1, _open.Count - 1, true) >= 0)) PopTo(_depth);
         _isGlued = false;
         while (_quote > 0 && Ended(lead, i)) CloseQuote();
         var placed = false;
@@ -217,6 +227,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         _isNewPart = !placed && (_isNewPart || lead.IsHeading || lead.EndsWithColon || IsPart(lead) || lead is { IsItem: false, StartsLower: false, StartsWithDash: false, EndsSentence: false, EndsWithComma: false, Rest: { Length: > 0 and < 80 } });
         _end = (lead.Block, lead.To);
         _last = lead;
+        _depth = _quote > 0 || _open.Count < 2 || !(placed || _wasPlaced && lead.Marks.Length == 0) ? 0 : _open.Count;
+        _wasPlaced = placed;
         while (_quote > 0 && _marks <= 0)
         {
             // The last word of an inner quotation may be that of the outer one too: "…””.
@@ -225,6 +237,16 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
             if (more == 0) break;
             _marks += more;
         }
+    }
+
+    /// <summary>An item of a list inside a paragraph lies where the paragraph says.</summary>
+    private void PlaceInline(InlineLists.Item item, Lead lead)
+    {
+        if (lead.Marks is not [var mark, ..] || _depth + item.Level - 1 is var level && (level < 1 || level > _open.Count)) return;
+        _end = (lead.Block, lead.From);
+        PopTo(level);
+        if (item.IsRoman && mark.Roman > 0) mark = mark with { Digits = mark.Digits == Digits.UpperLetter ? Digits.UpperRoman : Digits.Roman, Order = new(mark.Roman) };
+        Push(KindOf(mark, _open[^1]), mark, lead);
     }
 
     private void Titled(Lead lead)
@@ -547,6 +569,7 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         for (var level = to; level >= from; level--)
         {
+            if (_open[level].LastInline is { } inline && inline.Mark.SameForm(mark) && mark.Order.Follows(inline.Mark.Order)) return level;
             if (LastPart(_open[level], _number) is not { Mark.Word: null } last) continue;
             // 5 comes after 4.7.3, when 4 itself was not read.
             if (!exact && byNumbers && _open[level].Kind < ProvisionKind.Article && mark is { Digits: Digits.Number, Around: Around.Dot or Around.None } && last.Mark.Digits == Digits.Dotted && mark.Order.GoesOnAfter(last.Mark.Order, MostMissing)) return level;
@@ -583,7 +606,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
         PopTo(level + 1);
         return Push(ProvisionKind.Clause, mark, lead);
 
-        bool Holds(Provision unit) => unit.Kind is ProvisionKind.Clause or ProvisionKind.Section or ProvisionKind.Article or ProvisionKind.Paragraph && (unit.Number == mark.Order.Before || unit.Mark.Digits == Digits.UpperRoman && unit.Mark.Order.Main.ToString(System.Globalization.CultureInfo.InvariantCulture) == mark.Order.Before);
+        // 3.3 lies in "3." and not in "(3)".
+        bool Holds(Provision unit) => unit.Kind is ProvisionKind.Clause or ProvisionKind.Section or ProvisionKind.Article or ProvisionKind.Paragraph && unit.Mark.Around != Around.Brackets && (unit.Number == mark.Order.Before || unit.Mark.Digits == Digits.UpperRoman && unit.Mark.Order.Main.ToString(System.Globalization.CultureInfo.InvariantCulture) == mark.Order.Before);
     }
 
     private ProvisionKind KindOf(Mark mark, Provision parent) => mark.Digits switch
@@ -602,7 +626,8 @@ internal sealed class UnitBuilder(ProvisionTree tree, List<Lead> leads, Tongue t
     {
         if (_open.Count > MostDepth) return false;
         var parent = _open[^1];
-        var unit = new Provision(tree, kind, mark.Number) { Mark = mark, Parent = parent == _root ? null : parent, FirstBlock = lead.Block, Start = mark.Start, Quote = _number, Left = lead.Left, AnnouncesAct = _wasAnnouncement && kind == ProvisionKind.Annex };
+        if (lead.Inline is null) parent.DropInline(mark);
+        var unit = new Provision(tree, kind, mark.Number) { IsInline = lead.Inline is not null, Mark = mark, Parent = parent == _root ? null : parent, FirstBlock = lead.Block, Start = mark.Start, Quote = _number, Left = lead.Left, AnnouncesAct = _wasAnnouncement && kind == ProvisionKind.Annex };
         parent.Add(unit);
         _open.Add(unit);
         if (_quote > 0) _quoteFirst ??= unit;
