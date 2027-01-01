@@ -5,12 +5,13 @@ namespace Skan.Pdf.Layout;
 // Lines of an invoice, of a statement of account, of a list of creditors. What makes them a table is neither lines nor white lanes down the page but rows that hold several numbers, one of them an amount.
 internal sealed partial class TableFinder
 {
-    /// <summary>White between two words that is more than a space, in heights of letters.</summary>
-    private const double Close = 0.42;
+    /// <summary>White between two words that is more than a space, in heights of letters: in most fonts, and in those whose letters are all as wide as each other, where the space is as wide as they are.</summary>
+    private const double Close = 0.42, CloseEven = 0.9;
 
     private const int MostFields = 40;
 
     private readonly List<Rule> _fences = []; // the upright lines of the page
+    private double _close = Close;
 
     /// <summary>A line of text and what stands in it, parted where the white is wide or stands beside a number.</summary>
     private sealed record Line(List<LayoutWord> Words, double Top, double Bottom, double Size, List<Piece> Fields)
@@ -51,6 +52,7 @@ internal sealed partial class TableFinder
     {
         var output = new List<Ledger>();
         if (TableModel.IsBlind || words.Count < 8 || !words.Exists(w => IsAmount(w.Text))) return output;
+        _close = IsEven(words) ? CloseEven : Close;
         var lines = LineBuilder.Rows(words, context).ConvertAll(Lined);
         context.Work(words.Count * 2L);
         if (!lines.Exists(l => l.IsEntry)) return output;
@@ -91,7 +93,7 @@ internal sealed partial class TableFinder
         return output;
     }
 
-    private static Line Lined(List<LayoutWord> words)
+    private Line Lined(List<LayoutWord> words)
     {
         words.Sort((a, b) => a.Left.CompareTo(b.Left));
         var size = words.Max(w => w.Size);
@@ -99,17 +101,30 @@ internal sealed partial class TableFinder
     }
 
     /// <summary>Two numbers, or a number and a text, are two things already when the white between them is clearly more than a space.</summary>
-    private static List<Piece> Fields(List<LayoutWord> row)
+    private List<Piece> Fields(List<LayoutWord> row)
     {
         var output = new List<Piece>();
         var from = 0;
         for (var i = 1; i <= row.Count; i++)
         {
-            if (i < row.Count && !IsApart(row[i - 1], row[i], IsFigure(row[i - 1].Text) || IsFigure(row[i].Text) ? Close : 0.95)) continue;
+            if (i < row.Count && !IsApart(row[i - 1], row[i], IsFigure(row[i - 1].Text) || IsFigure(row[i].Text) ? _close : 0.95)) continue;
             output.Add(new(0, row[from].Left, row[i - 1].Right, row.GetRange(from, i - from)));
             from = i;
         }
         return output;
+    }
+
+    /// <summary>Whether all letters of the page are as wide as each other. Fonts that were cut down to the letters in use often do not say so.</summary>
+    private static bool IsEven(List<LayoutWord> words)
+    {
+        int count = 0, even = 0;
+        foreach (var word in words)
+        {
+            if (word.Text.Length < 4 || word.Size <= 0) continue;
+            count++;
+            if (Math.Abs((word.Right - word.Left) / word.Text.Length / word.Size - 0.6) < 0.015) even++;
+        }
+        return count > 0 && even >= 0.9 * count;
     }
 
     /// <summary>"12,50", "1 200.00", "-5,0000": a number with two to four places after the mark, maybe with what it is counted in.</summary>
@@ -237,24 +252,25 @@ internal sealed partial class TableFinder
         }
         context.Work(cells.Count * 2L);
         var all = output.SelectMany(o => o.Lines).ToList();
-        if (GoesOn(lines, all, columns[0], double.MinValue, columns[1].Left)) beside = columns[0];
-        else if (GoesOn(lines, all, columns[^1], columns[^2].Right, double.MaxValue)) beside = columns[^1];
+        var first = entries[0] - titles.Count;
+        var last = first + all.Count - 1;
+        if (GoesOn(lines, first, last, columns[0], double.MinValue, columns[1].Left)) beside = columns[0];
+        else if (GoesOn(lines, first, last, columns[^1], columns[^2].Right, double.MaxValue)) beside = columns[^1];
         if (beside is not null) return null;
         bool IsRow(int at, int step)
         {
             if (at + step < 0 || at + step >= lines.Count) return false;
-            var (line, last) = (lines[at + step], lines[at]);
-            return Math.Max(line.Top - last.Bottom, last.Top - line.Bottom) < 1.2 * size && line.Fields.Count(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) == 1) is var count && count > 2 && count * 2 >= columns.Count;
+            var (line, edge) = (lines[at + step], lines[at]);
+            return Math.Max(line.Top - edge.Bottom, edge.Top - line.Bottom) < 1.2 * size && line.Fields.Count(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) == 1) is var count && count > 2 && count * 2 >= columns.Count;
         }
         var bounds = new Bounds(all.Min(l => l.Left), all.Min(l => l.Top), all.Max(l => l.Right), all.Max(l => l.Bottom));
         return Finished(cells, output.Count, columns.Count, bounds, titles.Count > 0 ? 1 : 0) is not { } table ? null
-            : new() { Table = table, Entries = words, Lines = all.ConvertAll(l => l.Words), First = titles.Count, IsPart = IsRow(lines.IndexOf(all[0]), -1) || IsRow(lines.IndexOf(all[^1]), 1), IsDoubtful = hasMore && (outer < near + 0.15 * size || all.Exists(l => !l.IsEntry && l.Top > rows[0].Top && l.Fields.Count > 3)) };
+            : new() { Table = table, Entries = words, Lines = all.ConvertAll(l => l.Words), First = titles.Count, IsPart = IsRow(first, -1) || IsRow(last, 1), IsDoubtful = hasMore && (outer < near + 0.15 * size || all.Exists(l => !l.IsEntry && l.Top > rows[0].Top && l.Fields.Count > 3)) };
     }
 
     /// <summary>Whether the first or the last column is one of the page: its text goes on over the table or under it, line by line.</summary>
-    private static bool GoesOn(List<Line> lines, List<Line> own, (double Left, double Right) column, double left, double right)
+    private static bool GoesOn(List<Line> lines, int first, int last, (double Left, double Right) column, double left, double right)
     {
-        var (first, last) = (lines.IndexOf(own[0]), lines.IndexOf(own[^1]));
         return Near(first, -1) || Near(last, 1);
 
         // Lines of the two columns of a page seldom stand at one height, so the next one may be a few lines away.
@@ -277,12 +293,12 @@ internal sealed partial class TableFinder
     private static Bounds Around(List<LayoutWord> words) => words.Select(w => w.Bounds).Aggregate((a, b) => a.Union(b));
 
     /// <summary>What stands between the white lanes that go down through all the rows.</summary>
-    private static List<(double Left, double Right)> Columns(List<Line> rows)
+    private List<(double Left, double Right)> Columns(List<Line> rows)
     {
         // In one or two rows a wide space inside a text would look like a lane.
         var spans = (rows.Count > 2 ? rows.SelectMany(r => r.Words).Select(w => (w.Left, w.Right)) : rows.SelectMany(r => r.Fields).Select(f => (f.Left, f.Right))).ToList();
         spans.Sort();
-        var least = Close * rows[0].Size * (rows[0].Words.TrueForAll(w => w.IsMono) ? 2 : 1);
+        var least = (rows[0].Words.TrueForAll(w => w.IsMono) ? CloseEven : _close) * rows[0].Size;
         var output = new List<(double Left, double Right)>();
         foreach (var (l, r) in spans)
             if (output.Count > 0 && l - output[^1].Right < least) output[^1] = (output[^1].Left, Math.Max(output[^1].Right, r)); else output.Add((l, r));
@@ -322,11 +338,11 @@ internal sealed partial class TableFinder
     }
 
     /// <summary>A heading over nothing is a column that no row has anything in.</summary>
-    private static void Empty(List<(double Left, double Right)> columns, List<Line> titles)
+    private void Empty(List<(double Left, double Right)> columns, List<Line> titles)
     {
         foreach (var field in titles.SelectMany(t => t.Fields))
         {
-            var near = Close * field.Words[0].Size;
+            var near = _close * field.Words[0].Size;
             if (columns.Count < MostFields && !columns.Exists(c => c.Left < field.Right + near && c.Right > field.Left - near)) columns.Insert(columns.Count(c => c.Left < field.Left), (field.Left, field.Right));
         }
     }
@@ -375,7 +391,7 @@ internal sealed partial class TableFinder
             var gap = line.Top - above.Bottom;
             if (line.Words[0].Size > 1.15 * size || gap > 2 * size) break;
             if (IsOwn(line, columns, rows[^1], size, false) && IsAmount(line.Fields[^1].Words) && gap < 1.3 * outer + 1) continue;
-            if (gap > inner + 0.1 * size || isRuled(above.Bottom, line.Top) || line.Fields.Exists(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) != 1)) break;
+            if (gap > inner + 0.1 * size || isRuled(above.Bottom, line.Top) || line.Fields.Exists(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) is var count && (count > 1 || count == 0 && (f.Right < columns[0].Left || f.Left > columns[^1].Right)))) break;
             // A text under the first column alone is the next paragraph, unless the first column holds the texts.
             if (line.Fields.TrueForAll(f => f.Left < columns[0].Right) && (IsNumber(rows[^1].Fields[0].Words[0].Text) || gap > 0.9 * outer)) break;
         }
@@ -383,12 +399,12 @@ internal sealed partial class TableFinder
     }
 
     /// <summary>Puts a piece of a line into its column, or parts it where its words stand in several.</summary>
-    private static void Put(Piece field, List<(double Left, double Right)> columns, List<List<LayoutWord>> cells)
+    private void Put(Piece field, List<(double Left, double Right)> columns, List<List<LayoutWord>> cells)
     {
         var from = 0;
         for (var i = 1; i <= field.Words.Count; i++)
         {
-            if (i < field.Words.Count && (!IsApart(field.Words[i - 1], field.Words[i], Close) || At(field.Words[i - 1].Left, field.Words[i - 1].Right) == At(field.Words[i].Left, field.Words[i].Right))) continue;
+            if (i < field.Words.Count && (!IsApart(field.Words[i - 1], field.Words[i], _close) || At(field.Words[i - 1].Left, field.Words[i - 1].Right) == At(field.Words[i].Left, field.Words[i].Right))) continue;
             var part = field.Words.GetRange(from, i - from);
             // A text that reaches over several columns belongs to the one it begins in.
             var first = columns.FindIndex(c => c.Left < part[^1].Right - 1 && c.Right > part[0].Left + 1);
@@ -421,7 +437,7 @@ internal sealed partial class TableFinder
             context.Work(own.Count + tables.Sum(t => t.Words.Count));
             var shared = tables.FindAll(t => t.Words.Exists(own.Contains));
             if (shared.Count == 0 && (ledger.IsPart || ledger.IsDoubtful && Grid(ledger.Lines, [], false) is { } learned && Fits(learned, ledger))) continue;
-            var right = shared.Find(t => IsFenced(t) || Fits(t, ledger));
+            var right = shared.Find(IsFenced) ?? shared.Find(t => Fits(t, ledger));
             over.Add((ledger, shared, right));
             if (right is null) gone.UnionWith(shared);
         }
@@ -431,7 +447,7 @@ internal sealed partial class TableFinder
             hasChanged = false;
             for (var i = 0; i < over.Count; i++)
             {
-                if (over[i].Right is not { } right || !gone.Contains(right) || IsFenced(right)) continue;
+                if (over[i].Right is not { } right || !gone.Contains(right)) continue;
                 over[i] = over[i] with { Right = null };
                 gone.UnionWith(over[i].Tables);
                 hasChanged = true;
@@ -463,25 +479,24 @@ internal sealed partial class TableFinder
         bool IsBeside(LayoutWord w) => w.Middle < b.Left || w.Middle > b.Right;
         if (ledger.Lines.Skip(ledger.First).Any(l => l.Exists(w => !there.Contains(w) && !IsBeside(w)))) return false;
         var rows = table.Cells.Where(c => c.Bounds is not null).GroupBy(c => c.Row).OrderBy(g => g.Key).Select(g => g.ToList()).ToList();
-        var taken = new HashSet<int>();
+        var at = -1;
         foreach (var entry in ledger.Entries)
         {
+            // Rows go down the page in both, so each is looked for under the one before.
             TableCell? last = null;
-            int? row = null;
-            var count = 0;
+            var (count, from) = (0, at + 1);
             foreach (var cell in entry)
             {
                 if (cell.Count == 0 || IsBeside(cell[0])) continue;
                 var word = cell[0];
                 double x = word.Middle, y = (word.Top + word.Bottom) / 2;
-                TableCell? home = null;
-                foreach (var r in rows) if ((home = r.Find(c => c.Bounds is { } o && x >= o.Left && x <= o.Right && y >= o.Top && y <= o.Bottom)) is not null) break;
-                if (home is null || ReferenceEquals(home, last)) return false;
-                if (row is null) row = home.Row; else if (row != home.Row) return false;
+                bool IsHome(TableCell c) => c.Bounds is { } o && x >= o.Left && x <= o.Right && y >= o.Top && y <= o.Bottom;
+                if (count == 0 && (at = rows.FindIndex(from, r => r.Exists(IsHome))) < 0) return false;
+                if (rows[at].Find(IsHome) is not { } home || ReferenceEquals(home, last)) return false;
                 last = home;
                 count++;
             }
-            if (count < 3 || !taken.Add(row!.Value)) return false;
+            if (count < 3) return false;
         }
         return true;
     }

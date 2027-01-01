@@ -100,4 +100,22 @@ public class LedgerTests
         Document.Read(OnePage(rows.ToString()));
         Assert.True(watch.Elapsed < Patience.Seconds(15), $"{watch.Elapsed}");
     }
+
+    [Fact]
+    public void A_page_of_thousands_of_rows_between_two_lines_is_read_in_their_number_and_not_in_its_square()
+    {
+        // Both ways of finding tables see it, and every row of one is looked for in the other. The page is as high as a house: letters too small to see would be left out.
+        const int Count = 8_000;
+        const double Height = Count * 11 + 60;
+        var rows = new System.Text.StringBuilder(FormattableString.Invariant($"0.6 w 60 {Height - 19} m 540 {Height - 19} l S 0.6 w 60 20 m 540 20 l S "));
+        for (var r = 0; r < Count; r++) for (var c = 0; c < 12; c++) rows.Append(At(62 + c * 40, Height - 22 - r * 11, $"{10 + (r * 7 + c) % 90}.25", 8));
+        var watch = Stopwatch.StartNew();
+        var document = Strict.Read(With(b =>
+        {
+            b.Size = (600, (int)Height);
+            b.Page(rows.ToString());
+        }));
+        Assert.Equal(Count, Assert.Single(document.Blocks.OfType<Table>()).RowCount);
+        Assert.True(watch.Elapsed < Patience.Seconds(15), $"{watch.Elapsed}");
+    }
 }
