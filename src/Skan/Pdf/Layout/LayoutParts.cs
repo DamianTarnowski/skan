@@ -103,16 +103,46 @@ internal sealed class LayoutLine
 
     private static bool IsPageNumber(ReadOnlySpan<char> text) => text.Length is > 0 and < 7 && (!text.ContainsAnyExceptInRange('0', '9') || !text.ContainsAnyExcept("ivxlc"));
 
+    /// <summary>Where most letters of the line stand: the first of them may be set higher.</summary>
+    private double MostlyAt()
+    {
+        var (most, weight) = (Base, 0);
+        foreach (var word in Words)
+        {
+            if (word.Size < 0.85 * Size) continue;
+            var length = word.Text.Length;
+            if (Math.Abs(word.Base - most) <= 0.1 * Size) weight += length;
+            else if (weight >= length) weight -= length;
+            else (most, weight) = (word.Base, length - weight);
+        }
+        return Math.Abs(most - Base) > 0.2 * Size ? most : Base;
+    }
+
+    /// <summary>
+    /// Whether a word is the rest of the one before it, set higher, lower or smaller, as in 1234 with a small 34 on the same base. Digits go on with digits and letters with letters: a small unit that
+    /// touches its number is a word of its own, and so is what follows "2.".
+    /// </summary>
+    private static bool GoesOn(LayoutWord before, LayoutWord word)
+    {
+        var (size, largest) = (Math.Min(before.Size, word.Size), Math.Max(before.Size, word.Size));
+        if (word.Left - before.Right is var gap && !(gap > -0.1 * size && gap < 0.05 * size)) return false;
+        if (IsOfNumber(before.Text[^1]) && IsOfNumber(word.Text[0])) return size < 0.8 * largest || Math.Abs(before.Base - word.Base) > 0.2 * size;
+        return size >= 0.8 * largest && Math.Abs(before.Base - word.Base) > 0.2 * size && char.IsLetter(before.Text[^1]) && char.IsLetter(word.Text[0]);
+
+        static bool IsOfNumber(char sign) => char.IsAsciiDigit(sign) || sign is ',' or '.';
+    }
+
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()
     {
         LeaveOutDots();
+        var most = MostlyAt();
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];
             if (word.Size < Size * 0.85 && word.Text.Length <= 12)
             {
-                var rise = (Base - word.Base) / Size;
+                var rise = (most - word.Base) / Size;
                 if (rise > 0.12) word.Script = TextStyle.Superscript;
                 else if (rise < -0.05) word.Script = TextStyle.Subscript;
             }
@@ -127,7 +157,7 @@ internal sealed class LayoutLine
         for (var i = 1; i < Words.Count; i++)
         {
             var word = Words[i];
-            if ((word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size) word.IsJoined = true;
+            if ((word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size || GoesOn(Words[i - 1], word)) word.IsJoined = true;
         }
         _text = null;
         return this;

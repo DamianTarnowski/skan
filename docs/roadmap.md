@@ -136,6 +136,8 @@ A mean hides the word that matters most. The number of an invoice, 181301674, ca
 
 Skan has all the others as well, as often as the two see them. Some programs leave out what they take for headers and footers, which is not counted here.
 
+That measure did not see two other ways to lose a number, which were found while 1.0.0 was in use, with small files made to show them. Digits in a smaller font on the same line were set apart, "12 34" for 1234, and digits set five points higher in the same size came before their whole line. Both are repaired. Of 1,748 PDFs the repair changes the text of 4: in a real contract the "th" of "this 5th day of January" had stood in a paragraph of its own, two others are better, and one is a test file with labels strewn over the page. The scores of the benchmark are the same as before; of the tables in papers kept aside one is better, and none worse.
+
 These folders are full of files that once broke a program. A few of them Skan still does not read: fonts whose letters have no names that mean anything, and pages where all the text lies outside of what is shown, which it puts into `Hidden`.
 
 PdfPig, PDFium, OfficeIMO.Pdf and the first preview of Skan on 150 PDFs of up to 60 pages, drawn at random from the test folders of pdf.js, PdfPig, Apache Tika, pypdf and Poppler, against the text that Poppler gives (F1 of the words):

@@ -31,11 +31,13 @@ internal static class LineBuilder
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
+            var count = row.Count;
             for (var k = row.Count - 1; k >= 0; k--)
             {
                 // The line may be the one below (a raised word comes before it) or the one above.
                 var word = row[k];
-                var home = i + 1 < rows.Count && (Touches(rows[i + 1], word) || row.Count == 1 && Leads(rows[i + 1], word)) ? rows[i + 1] : i > 0 && Touches(rows[i - 1], word) ? rows[i - 1] : null;
+                var home = i + 1 < rows.Count && (Touches(rows[i + 1], word) || row.Count == 1 && Leads(rows[i + 1], word)) ? rows[i + 1] : i > 0 && Touches(rows[i - 1], word) ? rows[i - 1]
+                    : i + 1 < rows.Count && count <= rows[i + 1].Count && Floats(rows[i + 1], word, count) ? rows[i + 1] : i > 0 && count < rows[i - 1].Count && Floats(rows[i - 1], word, count) ? rows[i - 1] : null;
                 if (home is null) continue;
                 home.Add(word);
                 row.RemoveAt(k);
@@ -52,6 +54,23 @@ internal static class LineBuilder
             var first = row[0];
             foreach (var word in row) if (word.Left < first.Left) first = word;
             return small.Size < 0.85 * first.Size && small.Base > first.Base - 0.75 * first.Size && small.Base < first.Base && first.Left - small.Right is > 0 and var gap && gap < 2 * first.Size;
+        }
+
+        // A piece of a line that is set a little higher or lower in the same size, such as the last digits of a number. Nothing of the line stands over it or under it, and lines of their own are farther apart.
+        bool Floats(List<LayoutWord> row, LayoutWord word, int count)
+        {
+            if (row.Count == 0 || Math.Abs(row[0].Base - word.Base) > 0.6 * word.Size || !char.IsLetterOrDigit(word.Text[0]) || word.Text[0] is >= '\u0590' and <= '\u08FF') return false;
+            context.Work(1 + row.Count / 4);
+            // One that stands alone may have a space before it. Where there are more, they may be a line of the next column.
+            var (touches, most) = (false, count == 1 && word.Text.Length <= 12 ? 0.35 : 0.05);
+            foreach (var other in row)
+            {
+                var size = Math.Min(word.Size, other.Size);
+                var gap = Math.Max(word.Left - other.Right, other.Left - word.Right);
+                if (gap < -0.1 * size) return false;
+                touches |= gap < most * size && size >= 0.8 * Math.Max(word.Size, other.Size) && Math.Abs(word.Base - other.Base) < 0.5 * size;
+            }
+            return touches;
         }
 
         bool Touches(List<LayoutWord> row, LayoutWord small)

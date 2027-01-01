@@ -1,0 +1,44 @@
+namespace Skan.Tests.Pdf;
+
+/// <summary>A number that is printed in two sizes or at two heights is one number, and stands where it is printed.</summary>
+public sealed class BrokenNumberTests
+{
+    private static string Read(string content)
+    {
+        var done = Assert.IsType<ReadResult.Done>(Document.Read(PdfBuilder.OnePage("BT /F1 12 Tf 72 700 Td " + content + " ET")));
+        return string.Join(" | ", done.Document.Blocks.OfType<TextBlock>().Select(b => b.Text));
+    }
+
+    [Theory]
+    [InlineData("(Total 12) Tj /F1 7 Tf (34) Tj /F1 12 Tf ( and 1516.) Tj", "Total 1234 and 1516.")]
+    [InlineData("(Total 12) Tj /F1 7 Tf (,34) Tj /F1 12 Tf ( and 1516.) Tj", "Total 12,34 and 1516.")]
+    [InlineData("(Total 12,) Tj /F1 7 Tf (34) Tj /F1 12 Tf ( and 1516.) Tj", "Total 12,34 and 1516.")]
+    [InlineData("(Total ) Tj /F1 7 Tf (12) Tj /F1 12 Tf (34 and 1516.) Tj", "Total 1234 and 1516.")]
+    // Higher or lower in the same size, at the end, in the middle and at the start.
+    [InlineData("(Total 1234 and 15) Tj 5 Ts (16) Tj 0 Ts (.) Tj", "Total 1234 and 1516.")]
+    [InlineData("(Total 1234 and 15) Tj -5 Ts (16) Tj 0 Ts (.) Tj", "Total 1234 and 1516.")]
+    [InlineData("(Total 1234 and 15) Tj 3 Ts (16) Tj 0 Ts (.) Tj", "Total 1234 and 1516.")]
+    [InlineData("(Total 1) Tj 5 Ts (2) Tj 0 Ts (34 and 1516.) Tj", "Total 1234 and 1516.")]
+    [InlineData("5 Ts (12) Tj 0 Ts (34 is the total of 1516.) Tj", "1234 is the total of 1516.")]
+    [InlineData("(Total 12) Tj /F1 7 Tf (34) Tj /F1 12 Tf ( and 15) Tj 5 Ts (16) Tj 0 Ts (.) Tj", "Total 1234 and 1516.")]
+    public void One_number_stays_one(string content, string expected) => Assert.Equal(expected, Read(content));
+
+    [Theory]
+    // A space is a space, whatever the size of what follows, and a small unit is no part of the number.
+    [InlineData("(Total 12 ) Tj /F1 7 Tf (34) Tj /F1 12 Tf ( and 1516.) Tj", "Total 12 34 and 1516.")]
+    [InlineData("(Total 12) Tj /F1 7 Tf (PLN) Tj /F1 12 Tf ( and 1516.) Tj", "Total 12 PLN and 1516.")]
+    [InlineData("(Total 1234 and 15 ) Tj 5 Ts (16) Tj 0 Ts ( apart.) Tj", "Total 1234 and 15 16 apart.")]
+    [InlineData("(2.) Tj 3 Ts (Lamps and 1516) Tj", "Lamps and 1516")] // an item of a list, and "2." is its mark
+    // What is small and raised against most of the line is joined, also when the line begins higher.
+    [InlineData("4 Ts (B.) Tj 0 Ts ( There are [) Tj /F1 9 Tf 3 Ts (*****) Tj /F1 12 Tf 0 Ts (] days) Tj", "B. There are [*****] days")]
+    [InlineData("(Total 1234 and 15 ) Tj 5 Ts (16) Tj", "Total 1234 and 15 16")]
+    public void Two_stay_two(string content, string expected) => Assert.Equal(expected, Read(content));
+
+    [Fact]
+    public void Lines_that_are_close_together_stay_lines()
+    {
+        // Two lines that touch each other at the sides only, and lines as close as they ever are.
+        Assert.Equal("The first line says 1234 The second line says 5678", Read("(The first line says 1234) Tj 0 -9 Td (The second line says 5678) Tj"));
+        Assert.Equal("One 1234 Two 5678", Read("(One 1234) Tj 0 -7.3 Td (Two 5678) Tj"));
+    }
+}
