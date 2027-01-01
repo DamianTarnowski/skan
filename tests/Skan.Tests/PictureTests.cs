@@ -309,6 +309,38 @@ public class PictureTests
         Assert.True(clock.Elapsed < Patience.Seconds(20), $"It took {clock.Elapsed}.");
     }
 
+    /// <summary>A page of a thousand million pixels may be asked for by a few bytes. Its data then end at once, or they are noise that is packed a thousand times smaller.</summary>
+    [Fact]
+    public void A_vast_picture_ends_with_its_data_or_at_the_limit_of_work()
+    {
+        const int side = 32_000;
+        var noise = new byte[1 << 14];
+        new Random(5).NextBytes(noise);
+        for (var i = 0; i < noise.Length; i++) if (noise[i] == 0xFF) noise[i] = 0x3C; // no mark for the end
+        byte[] usual = [0, .. Jbig2Writer.Bytes(ArithmeticWriter.Usual(0))], moved = [0, .. Jbig2Writer.Bytes([4, -1, -4, -1, 3, -2, -3, -2])], refined = [1];
+        foreach (var (type, head, data) in ((int, byte[], byte[])[])[(38, usual, [0xFF, 0xAC]), (38, usual, new byte[40]), (38, moved, noise[..4000]), (42, refined, noise[..4000])])
+        {
+            var clock = Stopwatch.StartNew();
+            Assert.NotNull(Jbig2.Decode(new Jbig2Writer().Page(side, side).Segment(1, type, [.. Jbig2Writer.Region(side, side), .. head, .. data]).ToArray(), default, side, side, Context()));
+            Assert.True(clock.Elapsed < Patience.Seconds(3), $"{type} with {data.Length} bytes took {clock.Elapsed}.");
+        }
+        byte[] many = [.. Enumerable.Repeat(noise, 600).SelectMany(b => b)]; // about 10 MB, and a tenth of the limit would do for 4
+        foreach (var (type, head) in ((int, byte[])[])[(38, usual), (38, moved), (42, refined)])
+            Assert.Throws<ReadStopped>(() => Jbig2.Decode(new Jbig2Writer().Page(side, side).Segment(1, type, [.. Jbig2Writer.Region(side, side), .. head, .. many]).ToArray(), default, side, side,
+                Context(new() { MaxWork = 25_000_000 })));
+    }
+
+    /// <summary>A writer may leave out pairs of 7F and FF at the end, because a reader goes on with ones by itself.</summary>
+    [Fact]
+    public void Ones_at_the_end_of_a_picture_need_not_be_written()
+    {
+        byte[]? Of(byte[] data) => Unpack(new Jbig2Writer().Page(400, 400).Segment(1, 38, [.. Jbig2Writer.Region(400, 400), 0, .. Jbig2Writer.Bytes(ArithmeticWriter.Usual(0)), .. data, 0xFF, 0xAC]), 400, 400);
+        var written = Of([0x12, 0x34, .. Enumerable.Repeat((byte[])[0xFF, 0x7F], 20_000).SelectMany(b => b)]);
+        Assert.NotNull(written);
+        Assert.Contains(written[^5000..], b => b != 0);
+        Assert.Equal(written, Of([0x12, 0x34]));
+    }
+
     [Fact]
     public void Traps_in_a_fax_end_soon()
     {

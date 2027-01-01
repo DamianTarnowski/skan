@@ -84,6 +84,7 @@ internal sealed partial class Jbig2Reader
             for (var at = first; ;)
             {
                 _context.Work(4);
+                if (!text.Huffman && !coder.GoesOn(_context)) return false;
                 long inStrip = 0;
                 if (text.StripBits > 0)
                 {
@@ -273,6 +274,7 @@ internal sealed partial class Jbig2Reader
         for (long height = 0; symbols.Count < before + count;)
         {
             _context.Work(8);
+            if (!huffman && !coder.GoesOn(_context)) return null;
             if (!higher.ReadNumber(ref coder, ref bits, out var more)) return null;
             height += more;
             if (height is < 0 or > LongestSide) return null;
@@ -281,6 +283,7 @@ internal sealed partial class Jbig2Reader
             while (true)
             {
                 _context.Work(8);
+                if (!huffman && !coder.GoesOn(_context)) return null;
                 if (!wider.Read(ref coder, ref bits, out more)) return null;
                 if (more == Jbig2Number.End) break;
                 width += more;

@@ -1,11 +1,12 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Skan.Reading;
 
 namespace Skan.Pdf;
 
 /// <summary>
 /// The arithmetic decoder (T.88, annex E). Every decision is made with a state of its own, a byte that learns how likely each answer is.
-/// After the end of the data come ones, as the standard has it, so there is always an answer; who calls must count.
+/// After the end of the data come ones, as the standard has it, so there is always an answer, and who calls must ask with <see cref="GoesOn"/> whether it still means anything.
 /// </summary>
 internal ref struct Jbig2Arithmetic
 {
@@ -14,7 +15,27 @@ internal ref struct Jbig2Arithmetic
     // The standard keeps C, how far the code lies above the lower end of the interval, and A, how long the interval is. Here is A - C instead of C,
     // which does not change when the likelier answer comes, so most decisions cost one subtraction and one comparison. Both stand 16 bits higher.
     private uint _interval, _below;
-    private int _at, _bits;
+    private int _at, _bits, _read, _counted, _after;
+    private bool _hasEnded;
+
+    /// <summary>
+    /// How often it may be asked after the end whether the data go on. Ones at the end need not be written, so a good picture may go on for a while without data,
+    /// but a few bytes could also ask for a page of a thousand million pixels.
+    /// </summary>
+    private const int MostAfter = 2048;
+
+    /// <summary>
+    /// Counts the work of the bytes that were used since the last time; noise is the dearest, a byte of it takes as long as a hundred pixels of white paper.
+    /// To be asked every few thousand pixels. False when the data ended long ago.
+    /// </summary>
+    public bool GoesOn(ReadContext context)
+    {
+        context.Work(6L * (_read - _counted));
+        _counted = _read;
+        if (!_hasEnded) return true;
+        context.Work(2048);
+        return ++_after <= MostAfter;
+    }
 
     public Jbig2Arithmetic(ReadOnlySpan<byte> data)
     {
@@ -80,6 +101,7 @@ internal ref struct Jbig2Arithmetic
     /// <summary>BYTEIN: after 0xFF only 7 bits count, and above 0x8F it is a mark for the end.</summary>
     private void NextByte()
     {
+        _read++;
         if (Byte(_at) != 0xFF)
         {
             _below -= (uint)Byte(++_at) << 8;
@@ -89,6 +111,7 @@ internal ref struct Jbig2Arithmetic
         {
             _below -= 0xFF00;
             _bits = 8;
+            _hasEnded = true;
         }
         else
         {

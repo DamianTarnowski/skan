@@ -38,8 +38,9 @@ internal static class Jbig2Pixels
         return moved;
     }
 
-    /// <summary>Decodes a picture where every pixel is foretold from its neighbours. Those in <paramref name="skip"/> are not written and stay white. The caller has counted the pixels.</summary>
-    public static void Direct(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, ReadOnlySpan<sbyte> places, Jbig2Picture? skip, ReadContext context)
+    /// <summary>Decodes a picture where every pixel is foretold from its neighbours. Those in <paramref name="skip"/> are not written and stay white.
+    /// False when the data end before the picture does; what is missing stays white. The caller has counted the pixels.</summary>
+    public static bool Direct(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, ReadOnlySpan<sbyte> places, Jbig2Picture? skip, ReadContext context)
     {
         var t = Templates[template];
         int width = picture.Width, stride = picture.Stride;
@@ -49,7 +50,7 @@ internal static class Jbig2Pixels
         ReadOnlySpan<byte> white = new byte[stride], above = white, before = white;
         int at1 = 1 << t.At1, at2 = 1 << t.At2;
         var plain = moved == 0 && skip is null;
-        var same = 0;
+        int same = 0, slow = 0;
         for (var y = 0; y < picture.Height; y++)
         {
             context.Work(1 + stride / 8);
@@ -69,6 +70,12 @@ internal static class Jbig2Pixels
                         row[i] = 0;
                         number = 0;
                         continue;
+                    }
+                    if (++slow == 1024)
+                    {
+                        slow = 0;
+                        context.Work(plain ? 512 : 3072);
+                        if (!coder.GoesOn(context)) return false;
                     }
                     var end = Math.Min(8, width - i * 8);
                     var pixels = 0;
@@ -93,6 +100,7 @@ internal static class Jbig2Pixels
             before = above;
             above = row;
         }
+        return coder.GoesOn(context);
     }
 
     private static int Move(Jbig2Picture picture, Template t, ReadOnlySpan<sbyte> places, int moved, int number, int x, int y)
@@ -106,9 +114,9 @@ internal static class Jbig2Pixels
 
     /// <summary>
     /// Decodes a picture that is a better version of another, which lies <paramref name="dx"/> to the right and <paramref name="dy"/> down (6.3).
-    /// The caller has counted the pixels.
+    /// False when the data end before the picture does; what is missing stays white. The caller has counted the pixels.
     /// </summary>
-    public static void Refine(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, ReadOnlySpan<sbyte> places, Jbig2Picture old, long dx, long dy, ReadContext context)
+    public static bool Refine(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, ReadOnlySpan<sbyte> places, Jbig2Picture old, long dx, long dy, ReadContext context)
     {
         // Pixels far outside are all alike, so a place out of reach may as well be a near one, and then nothing below can overflow.
         int left = (int)Math.Clamp(-dx, -1 << 28, 1 << 28), top = (int)Math.Clamp(-dy, -1 << 28, 1 << 28);
@@ -116,13 +124,18 @@ internal static class Jbig2Pixels
         var same = 0;
         for (var y = 0; y < picture.Height; y++)
         {
-            context.Work(1 + picture.Width / 16);
+            context.Work();
             // Three pixels of the row above and of three rows of the old picture, the one furthest right lowest.
             int above = picture[0, y - 1], up = old[left - 1, top + y - 1] << 1 | old[left, top + y - 1], middle = old[left - 1, top + y] << 1 | old[left, top + y],
                 down = old[left - 1, top + y + 1] << 1 | old[left, top + y + 1], last = 0;
             if (typical) same ^= coder.Decide(ref states[template == 0 ? 0b0000_000_010_000 : 0b0000_0_010_00]); // figures 14 and 15
             for (var x = 0; x < picture.Width; x++)
             {
+                if ((x & 0xFFF) == 0)
+                {
+                    context.Work(1 + Math.Min(picture.Width - x, 0x1000) / 3);
+                    if (!coder.GoesOn(context)) return false;
+                }
                 above = above << 1 & 7 | picture[x + 1, y - 1];
                 up = up << 1 & 7 | old[left + x + 1, top + y - 1];
                 middle = middle << 1 & 7 | old[left + x + 1, top + y];
@@ -143,5 +156,6 @@ internal static class Jbig2Pixels
                 if (last != 0) picture.Bytes[y * picture.Stride + (x >> 3)] |= (byte)(0x80 >> (x & 7));
             }
         }
+        return coder.GoesOn(context);
     }
 }

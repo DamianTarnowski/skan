@@ -219,20 +219,18 @@ internal sealed partial class Jbig2Reader
         return new((int)width, (int)height);
     }
 
-    /// <summary>Decodes a picture from its neighbours, see <see cref="Jbig2Pixels.Direct"/>. False when it would cost too much: pixels that have to be fetched one by one count four times.</summary>
+    /// <summary>Decodes a picture from its neighbours, see <see cref="Jbig2Pixels.Direct"/>. False when it would cost too much, where pixels that have to be fetched one by one count four times, or when the data end too soon.</summary>
     private bool Direct(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, sbyte[] places, Jbig2Picture? skip = null)
     {
         if ((skip is not null || Jbig2Pixels.Moved(template, places) != 0) && !Spend(3L * picture.Width * picture.Height)) return false;
-        Jbig2Pixels.Direct(ref coder, states, picture, template, typical, places, skip, _context);
-        return true;
+        return Jbig2Pixels.Direct(ref coder, states, picture, template, typical, places, skip, _context);
     }
 
-    /// <summary>Makes a better version of a picture, see <see cref="Jbig2Pixels.Refine"/>. False when it would cost too much.</summary>
+    /// <summary>Makes a better version of a picture, see <see cref="Jbig2Pixels.Refine"/>. False when it would cost too much, or when the data end too soon.</summary>
     private bool Refine(ref Jbig2Arithmetic coder, byte[] states, Jbig2Picture picture, int template, bool typical, sbyte[] places, Jbig2Picture old, long dx = 0, long dy = 0)
     {
         if (!Spend(3L * picture.Width * picture.Height)) return false;
-        Jbig2Pixels.Refine(ref coder, states, picture, template, typical, places, old, dx, dy, _context);
-        return true;
+        return Jbig2Pixels.Refine(ref coder, states, picture, template, typical, places, old, dx, dy, _context);
     }
 
     private bool Spend(long pixels) => (_pixels -= pixels) >= 0;
@@ -306,9 +304,8 @@ internal sealed partial class Jbig2Reader
         if (old is null) return false;
         if (earlier.Count == 0) Draw(old, Page, -(long)place.X, -(long)place.Y, Jbig2Operator.Replace);
         var coder = new Jbig2Arithmetic(data);
-        if (!Refine(ref coder, States(Jbig2Pixels.RefinementStates), better, template, (flags & 2) != 0, places, old)) return false;
         picture = better;
-        return true;
+        return Refine(ref coder, States(Jbig2Pixels.RefinementStates), better, template, (flags & 2) != 0, places, old);
     }
 
     /// <summary>Small pictures of the same size, from which greys are made.</summary>
