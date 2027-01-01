@@ -179,7 +179,7 @@ internal static class Checks
         to.WriteEndArray();
         if (note)
             to.WriteString("note", (index < rows.GetArrayLength() ? $"Not all rows fit: ask again with first_row={index + 1}. " : "") + (isCut ? "Row " + index + " is too long for one answer: only the beginnings of its cells are given, and not all of its columns when it has very many. " : "")
-                + "A number without quotation marks is the value; what is in quotation marks is as printed." + (isScaled ? ScaleNote : "") + (hasExceptions ? ExceptNote : "") + " " + FromFile + Answers.Besides(document));
+                + "A number without quotation marks is the value; what is in quotation marks is as printed." + (isScaled ? ScaleNote : "") + (hasExceptions ? ExceptNote : "") + " " + (TotalsThatDiffer(document, 1, int.MaxValue, table) is { } totals ? totals + " " : "") + FromFile + Answers.Besides(document));
         to.WriteEndObject();
     }
 
@@ -221,6 +221,26 @@ internal static class Checks
         return "References to provisions that this document does not have, often left behind by a later change of the text: " + string.Join("; ", found.Take(MostDiffering).Select(r => string.Create(CultureInfo.InvariantCulture,
             $"{Json.Short(r.Address, 100)}{(r.From is { } from ? $" in {Json.Short(from.Address, 100)}" : "")}{(r.Place.Page is { } page ? $" (page {page})" : "")}")))
             + (found.Count > MostDiffering ? string.Create(CultureInfo.InvariantCulture, $"; and {found.Count - MostDiffering} more") : "") + ". Look at the words around such a reference: it may be one to another paper.";
+    }
+
+    /// <summary>A sentence about totals of tables that are not the sum of their parts. What it repeats from the file is made of digits only.</summary>
+    public static string? TotalsThatDiffer(Document document, int first, int last, Table? only = null)
+    {
+        var (found, count, number) = (new List<string>(), 0, 0);
+        foreach (var table in document.Blocks.OfType<Table>())
+        {
+            number++;
+            if (only is not null ? !ReferenceEquals(table, only) : table.Page is { } from && (from > last || (table.LastPage ?? from) < first)) continue;
+            foreach (var sum in document.SumsOf(table))
+            {
+                if (sum.AddsUp || ++count > MostDiffering) continue;
+                var page = table.Cells[sum.Cell].Page ?? table.Page;
+                found.Add(string.Create(CultureInfo.InvariantCulture, $"{sum.Printed} where the parts give {sum.Sum} (table {number}, row {table.Cells[sum.Cell].Row + 1}{(page is null ? "" : $", page {page}")})"));
+            }
+        }
+        if (count == 0) return null;
+        return "Totals in tables that are not the sum of their parts, although others in the same line are: " + string.Join("; ", found) + (count > MostDiffering ? string.Create(CultureInfo.InvariantCulture, $"; and {count - MostDiffering} more") : "")
+            + ". Either the document is wrong or a number was misread: tell the user about it instead of choosing one.";
     }
 
     /// <summary>A sentence about account, tax and other numbers whose check digits are wrong. What it repeats from the file is made of digits and capital letters only.</summary>

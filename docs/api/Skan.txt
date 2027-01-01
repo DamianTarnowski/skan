@@ -131,6 +131,14 @@ enum Skan.DecimalMark
     Point = 2
     Unknown = 0
 
+sealed record Skan.DefinedTerm : IEquatable<DefinedTerm>
+    DefinedTerm(string Name, QuoteMatch Place)
+    Provision? From { get; init; }
+    QuoteMatch Place { get; init; }
+    string Meaning { get; init; }
+    string Name { get; init; }
+    void Deconstruct(out string Name, out QuoteMatch Place)
+
 sealed record Skan.Difference : IEquatable<Difference>
     Difference(DifferenceKind Kind, DifferenceSide Before, DifferenceSide After)
     DifferenceKind Kind { get; init; }
@@ -167,6 +175,8 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<Change> Changes { get; init; }
     IReadOnlyList<Chunk> Chunks(ChunkOptions? options = null)
     IReadOnlyList<Comment> Comments { get; init; }
+    IReadOnlyList<DefinedTerm> Terms()
+    IReadOnlyList<DefinedTerm> TermsIn(Provision provision)
     IReadOnlyList<Document> ByPage()
     IReadOnlyList<DocumentIdentifier> Identifiers()
     IReadOnlyList<DocumentPage> Pages { get; init; }
@@ -174,6 +184,7 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<NumberInWords> NumbersInWords()
     IReadOnlyList<ProvisionReference> References()
     IReadOnlyList<SignatureClaim> Signatures { get; init; }
+    IReadOnlyList<TableSum> SumsOf(Table table)
     IReadOnlyList<Warning> Warnings { get; init; }
     IReadOnlyList<decimal?> ScalesOf(Table table, bool asPrinted = false)
     MailInfo? Mail { get; init; }
@@ -617,6 +628,15 @@ enum Skan.TableStyle
     Html = 1
     HtmlWhenMerged = 2
     Pipes = 0
+
+sealed record Skan.TableSum : IEquatable<TableSum>
+    IReadOnlyList<int> Parts { get; init; }
+    TableSum(int Cell, decimal Printed, decimal Sum)
+    bool AddsUp { get; init; }
+    decimal Printed { get; init; }
+    decimal Sum { get; init; }
+    int Cell { get; init; }
+    void Deconstruct(out int Cell, out decimal Printed, out decimal Sum)
 
 abstract record Skan.TextBlock : Block, IEquatable<TextBlock>
     IReadOnlyList<TextPart> Parts { get; init; }

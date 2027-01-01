@@ -155,6 +155,37 @@ public sealed partial record Document
     public IReadOnlyList<ProvisionReference> References() => Units.ReferenceIndex.Of(this).All;
 
     /// <summary>
+    /// The words and names that a contract or an act gives a meaning of its own, in the order of the text: <c>"Affiliate" means any entity that …</c>, <c>Lighthouse Inc. (the "Keeper")</c>, <c>zwanym dalej „Wykonawcą”</c>,
+    /// <c>ilekroć w ustawie jest mowa o produkcie – należy przez to rozumieć …</c>. One that is defined twice is given twice. Read in Polish, English and German, in any kind of document; what is set in bold alone, without quotation
+    /// marks and without such words, is not taken for a term. The first call does the work, and the answer is kept together with the document.
+    /// </summary>
+    public IReadOnlyList<DefinedTerm> Terms() => Units.TermIndex.Of(this).All;
+
+    /// <summary>
+    /// The <see cref="Terms"/> that a provision uses and that are defined elsewhere in the document, in the order of its text: what has to be read with it. Words may have other endings ("Wykonawcy" for a term given as
+    /// "Wykonawcą", "Affiliates" for "Affiliate"), and a term with a capital letter is only found with one. Of several with the same name, as where an annex has definitions of its own, the nearest one above is given.
+    /// </summary>
+    /// <param name="provision">A provision of this document, from <see cref="Provisions"/>.</param>
+    public IReadOnlyList<DefinedTerm> TermsIn(Provision provision)
+    {
+        ArgumentNullException.ThrowIfNull(provision);
+        return Units.TermIndex.Of(this).UsedIn(provision);
+    }
+
+    /// <summary>
+    /// The numbers of a table that are the sum of others in the same column or row: totals, subtotals, net and tax that give the gross. Where one does not add up although others in its line do,
+    /// <see cref="TableSum.AddsUp"/> is false: a mistake of the document, or of the reading.
+    /// <para>It goes by the numbers and not by the word "Total", so it finds sums that are not named, over and under their parts, and a total of totals. A line counts only when enough digits agree that it is no accident;
+    /// when nothing else in the line adds up, nothing is said. Differences that come from rounding are none. Differences such as revenue less costs are not looked for, and columns with a percent sign are left out.</para>
+    /// </summary>
+    /// <param name="table">A table of this document.</param>
+    public IReadOnlyList<TableSum> SumsOf(Table table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return Values.TableSums.Of(table, FindDecimalMark());
+    }
+
+    /// <summary>
     /// What the numbers of a table are to be multiplied by, one for each of its <see cref="Table.Cells"/>: 1000 under "w tys. zł", "in thousands of euros", "TEUR" or "$'000", 1000000 under "in millions". It may be
     /// said in the heading of the column, in the corner or the name of the table, in the name of the row, in a line right over the table or at the top of the page. <see cref="Table.Values"/> gives the
     /// numbers as they are printed, so the full amount is one times the other. 1 where nothing says so, where there is no number, and where a sheet holds the full amount and only shows it in thousands; null where it is likely but not sure, as when only a sentence somewhere

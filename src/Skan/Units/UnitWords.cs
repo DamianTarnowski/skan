@@ -49,13 +49,15 @@ internal static class UnitWords
     private static FrozenDictionary<string, int> Numbered(params string[][] lists) =>
         lists.SelectMany(l => l.Select((word, i) => (word, i))).ToFrozenDictionary(p => p.word, p => p.i + 1, StringComparer.Ordinal);
 
+    private static readonly System.Buffers.SearchValues<char> PolishLetters = System.Buffers.SearchValues.Create("ąćęłńśźżĄĆĘŁŃŚŹŻ");
+
     /// <summary>The language by its commonest words, and whether it is a contract; the first hundred thousand characters tell enough.</summary>
     public static (Tongue Tongue, bool IsContract) Look(IReadOnlyList<Block> blocks)
     {
         Span<int> counts = stackalloc int[3];
         var words = Common.GetAlternateLookup<ReadOnlySpan<char>>();
         var ofContracts = OfContracts.GetAlternateLookup<ReadOnlySpan<char>>();
-        var (left, all, legal, shall) = (100_000, 0, 0, 0);
+        var (left, all, legal, shall, polish) = (100_000, 0, 0, 0, 0);
         foreach (var block in blocks)
         {
             if (block is not TextBlock { Role: BlockRole.Body, Text: var text }) continue;
@@ -65,6 +67,7 @@ internal static class UnitWords
                 while (at < text.Length && char.IsLetter(text[at])) at++;
                 if (at > from && at - from <= 5 && words.TryGetValue(text.AsSpan(from, at - from), out var tongue)) counts[(int)tongue]++;
                 if (at > from) all++;
+                if (at - from > 2 && text.AsSpan(from, at - from).IndexOfAny(PolishLetters) >= 0) polish++;
                 if (at - from is >= 5 and <= LongestOfContracts && ofContracts.Contains(text.AsSpan(from, at - from)))
                 {
                     legal++;
@@ -75,6 +78,8 @@ internal static class UnitWords
             }
             if (left <= 0) break;
         }
+        // A paper of a few lines may have few of the small words, and "to" is one in Polish too. The letters are not.
+        if (polish > counts[0] && polish > counts[2]) counts[1] = Math.Max(counts[1], polish);
         return (counts[1] > counts[0] && counts[1] >= counts[2] ? Tongue.Polish : counts[2] > counts[0] ? Tongue.German : Tongue.English, legal >= Fewest && legal - shall >= FewestBesides && legal * 1000L >= (long)InThousand * all);
     }
 }

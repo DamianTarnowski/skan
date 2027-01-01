@@ -6,7 +6,7 @@ namespace Skan.Answering;
 /// <summary>Answers about the provisions of a law or a contract: what stands under an address, and which provisions there are.</summary>
 internal static class Law
 {
-    public const int MostListed = 200, MostFound = 5, BeginningLength = 80, MostReferences = 30;
+    public const int MostListed = 200, MostFound = 5, BeginningLength = 80, MostReferences = 30, MostTerms = 10, MeaningLength = 200;
 
     /// <summary>The provisions with an address, or what comes nearest to it.</summary>
     public static ToolResult Read(Document document, string address, int most, int first = 1)
@@ -40,6 +40,7 @@ internal static class Law
                     if (shown != text) to.WriteString("cutOff", $"Only the first {shown.Length - 1} of {text.Length} characters are given. {(provision.Page is { } page ? $"read_document from page {page}" : "read_document")} returns all of it.");
                     room = Math.Max(0, room - shown.Length);
                     References(to, document, provision);
+                    Terms(to, document, provision);
                 }
                 to.WriteEndObject();
             }
@@ -154,6 +155,24 @@ internal static class Law
             while (inner is not null && inner != outer) inner = inner.Parent;
             return inner is not null;
         }
+    }
+
+    /// <summary>What the words of a provision mean that the document defines elsewhere. "The Keeper pays the Fee" says little to one who has not read the first page.</summary>
+    private static void Terms(Utf8JsonWriter to, Document document, Provision provision)
+    {
+        var terms = document.TermsIn(provision);
+        if (terms.Count == 0) return;
+        to.WriteStartArray("definedTerms");
+        foreach (var term in terms.Take(MostTerms))
+        {
+            to.WriteStartObject();
+            to.WriteString("term", Json.Short(term.Name, Answers.TitleLength));
+            if (term.Meaning.Length > 0) to.WriteString("meaning", Json.Short(term.Meaning, MeaningLength));
+            if (term.From is { } from) to.WriteString("definedIn", Json.Short(from.Address, Answers.TitleLength));
+            to.WriteEndObject();
+        }
+        to.WriteEndArray();
+        if (terms.Count > MostTerms) to.WriteNumber("definedTermsLeftOut", terms.Count - MostTerms);
     }
 
     /// <summary>The words of a provision before its first part, in one line.</summary>
