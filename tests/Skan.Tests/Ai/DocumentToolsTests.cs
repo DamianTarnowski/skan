@@ -82,6 +82,8 @@ public class DocumentToolsTests
         // Thousands of numbers of the same value stand before the only percentage.
         Assert.Equal(["yes"], await In(new Table(40_003, 1, [.. Enumerable.Range(0, 40_002).Select(i => new TableCell(i, 0, i % 2 == 0 ? "0.12" : "12")), new(40_002, 0, "12%")]), "12%"));
         Assert.Equal(["no"], await In(new Table(20_001, 1, [.. Enumerable.Range(0, 20_001).Select(i => new TableCell(i, 0, "12%"))]), "0.12%"));
+        Assert.Equal(["unsure"], await In(new Table(20_001, 1, [.. Enumerable.Range(0, 20_000).Select(i => new TableCell(i, 0, "12%")), new(20_000, 0, "0.12")]), "0.12%"));
+        Assert.Equal(["unsure"], await In(new Table(100_001, 1, [.. Enumerable.Range(0, 100_000).Select(i => new TableCell(i, 0, "12%")), new(100_000, 0, "0.12")]), "0.12%"));
         foreach (var other in (string[])["0.12", "12"])
             Assert.Equal(["yes"], await In(new Table(25_001, 1, [.. Enumerable.Range(0, 25_000).Select(i => new TableCell(i, 0, other)), new(25_000, 0, "12%")]), "12%"));
     }

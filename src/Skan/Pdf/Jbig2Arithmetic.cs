@@ -22,7 +22,7 @@ internal ref struct Jbig2Arithmetic
     /// How often it may be asked after the end whether the data go on. Ones at the end need not be written, so a good picture may go on for a while without data,
     /// but a few bytes could also ask for a page of a thousand million pixels.
     /// </summary>
-    private const int MostAfter = 2048;
+    private const int MostAfter = 8192;
 
     /// <summary>
     /// Counts the work of the bytes that were used since the last time; noise is the dearest, a byte of it takes as long as a hundred pixels of white paper.

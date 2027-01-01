@@ -121,7 +121,7 @@ internal static class Jbig2Pixels
         // Pixels far outside are all alike, so a place out of reach may as well be a near one, and then nothing below can overflow.
         int left = (int)Math.Clamp(-dx, -1 << 28, 1 << 28), top = (int)Math.Clamp(-dy, -1 << 28, 1 << 28);
         var usual = template != 0 || places[0] == -1 && places[1] == -1 && places[2] == -1 && places[3] == -1;
-        var same = 0;
+        int same = 0, next = 4096;
         for (var y = 0; y < picture.Height; y++)
         {
             context.Work();
@@ -131,9 +131,10 @@ internal static class Jbig2Pixels
             if (typical) same ^= coder.Decide(ref states[template == 0 ? 0b0000_000_010_000 : 0b0000_0_010_00]); // figures 14 and 15
             for (var x = 0; x < picture.Width; x++)
             {
-                if ((x & 0xFFF) == 0)
+                if (--next == 0)
                 {
-                    context.Work(1 + Math.Min(picture.Width - x, 0x1000) / 3);
+                    next = 4096;
+                    context.Work(1366);
                     if (!coder.GoesOn(context)) return false;
                 }
                 above = above << 1 & 7 | picture[x + 1, y - 1];

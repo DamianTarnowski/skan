@@ -43,13 +43,24 @@ internal static class XfaForm
         all = Mended(all, context);
 
         var filled = new Filled(context);
+        var isInGroup = false;
         Walk(all, context, new()
         {
             OnText = (names, text, _) =>
             {
-                if (names.IndexOf("datasets") is var at && at >= 0 && at + 1 < names.Count && names[at + 1] == "data") filled.Add(names[^1], names[^2], text.Trim());
+                if (names.IndexOf("datasets") is var at && at >= 0 && at + 1 < names.Count && names[at + 1] == "data") filled.Add(names, at + 2, text.Trim());
             },
-            OnField = filled.Know,
+            OnStart = (name, attribute, part, isHidden) =>
+            {
+                if (name != "exclGroup") return;
+                filled.Know(attribute, part, isHidden);
+                isInGroup = true;
+            },
+            OnField = (field, part, isHidden) =>
+            {
+                if (!isInGroup) filled.Know(field, part, isHidden); // boxes that exclude each other have one value together, under the name of their group
+            },
+            OnEnd = name => isInGroup &= name != "exclGroup",
         });
 
         var output = new List<Block>();
@@ -73,7 +84,7 @@ internal static class XfaForm
                 if (names.Contains("caption")) caption = text;
                 else if (names.Contains("draw")) Say(text, isHidden);
             },
-            OnStart = (name, attribute) =>
+            OnStart = (name, attribute, part, isHidden) =>
             {
                 if (name == "items")
                 {
@@ -81,7 +92,7 @@ internal static class XfaForm
                 }
                 else if (name == "checkButton") isBox = true;
                 else if (name == "choiceList") isChoice = true;
-                else if (name == "exclGroup") group = filled.Next(attribute, null, false) ?? "";
+                else if (name == "exclGroup") group = filled.Next(attribute, part, isHidden) ?? "";
             },
             OnField = (field, part, isHidden) =>
             {
@@ -172,28 +183,46 @@ internal static class XfaForm
     {
         private readonly Dictionary<string, Values> _values = [];
         private readonly List<string> _order = [];
-        private readonly Dictionary<(string Field, string? Part), (int Seen, int Hidden)> _fields = [];
-        private readonly Dictionary<string, (bool IsSeen, bool IsHidden, HashSet<string> Parts)> _names = [];
-        private readonly Dictionary<(string Field, string? Part), bool> _isShort = []; // whether there were fewer values than fields
+        private readonly Dictionary<string, Fields> _fields = [];
 
         private sealed class Values
         {
-            public List<(string Text, string Group)> All { get; } = [];
+            public List<(string Text, string Path)> All { get; } = [];
             public int Next { get; set; }
+
+            /// <summary>The part of the form that each value belongs to, once somebody asks; null where none of the parts is its own.</summary>
+            public List<Part?>? Parts { get; set; }
         }
 
-        /// <param name="name">The name of the element, which is that of the field.</param>
-        /// <param name="group">The element around it, which is the part of the form.</param>
-        /// <param name="text">The value, also when it is empty: the next one belongs to the next field of this name.</param>
-        public void Add(string name, string group, string text)
+        /// <summary>The fields of one name in one part of the form.</summary>
+        private sealed class Part
         {
+            public int Seen, Hidden, Values;
+        }
+
+        /// <summary>The fields of one name.</summary>
+        private sealed class Fields
+        {
+            public Dictionary<string, Part> Parts { get; } = [];
+            public bool IsSeen { get; set; }
+            public bool IsHidden { get; set; }
+        }
+
+        /// <param name="names">The names of the elements around the value; the last is that of the field.</param>
+        /// <param name="from">Where those begin that are parts of the form.</param>
+        /// <param name="text">The value, also when it is empty: the next one belongs to the next field of this name.</param>
+        public void Add(List<string> names, int from, string text)
+        {
+            var name = names[^1];
             if (!_values.TryGetValue(name, out var list))
             {
                 _values[name] = list = new();
                 _order.Add(name);
             }
-            context.Held(2L * text.Length + 60);
-            list.All.Add((text, group));
+            var path = string.Join('/', names.Take(names.Count - 1).Skip(from));
+            context.Work(path.Length / 16);
+            context.Held(2L * (text.Length + path.Length) + 90);
+            list.All.Add((text, path));
         }
 
         /// <summary>Tells of a field of the form before any value is asked for.</summary>
@@ -201,37 +230,60 @@ internal static class XfaForm
         {
             if (field is null) return;
             context.Held(60);
-            var (seen, hidden) = _fields.GetValueOrDefault((field, part));
-            _fields[(field, part)] = isHidden ? (seen, hidden + 1) : (seen + 1, hidden);
-            var (isSeen, isThere, parts) = _names.GetValueOrDefault(field, (false, false, []));
-            if (part is not null) parts.Add(part);
-            _names[field] = (isSeen || !isHidden, isThere || isHidden, parts);
+            if (!_fields.TryGetValue(field, out var fields)) _fields[field] = fields = new();
+            context.Work(1 + (part?.Length ?? 0) / 16);
+            if (!fields.Parts.TryGetValue(part ?? "", out var own)) fields.Parts[part ?? ""] = own = new();
+            if (isHidden) own.Hidden++; else own.Seen++;
+            fields.IsSeen |= !isHidden;
+            fields.IsHidden |= isHidden;
         }
 
         /// <summary>The value of a field; null when it has none or an empty one.</summary>
         public string? Next(string? field, string? part, bool isHidden)
         {
             if (field is null || !_values.TryGetValue(field, out var values)) return null;
-            var at = values.Next;
-            if (_names.GetValueOrDefault(field) is { IsSeen: true, IsHidden: true, Parts: var parts })
+            if (!_fields.TryGetValue(field, out var fields) || !fields.IsSeen || !fields.IsHidden)
+                return values.Next < values.All.Count && values.All[values.Next++].Text is { Length: > 0 } text ? text : null;
+            values.Parts ??= Divide(values.All, fields);
+            context.Work(1 + (part?.Length ?? 0) / 16 + values.All.Count / 8);
+            if (!fields.Parts.TryGetValue(part ?? "", out var own)) return null;
+            if (!isHidden && own.Hidden > 0 && own.Values < own.Seen + own.Hidden) return null; // nobody knows which of them has none
+            if (values.Parts.IndexOf(own) is var at && at < 0) return null;
+            var found = values.All[at].Text;
+            values.All.RemoveAt(at);
+            values.Parts.RemoveAt(at);
+            return found.Length > 0 ? found : null;
+        }
+
+        /// <summary>
+        /// Tells for the values of one name in which part of the form each of them stands: the one of the same path, where the outermost names may differ, or else the only one whose innermost
+        /// name is the same. A value outside of all parts belongs to the fields that stand in none.
+        /// </summary>
+        private List<Part?> Divide(List<(string Text, string Path)> values, Fields fields)
+        {
+            var (inner, last) = (new Dictionary<string, Part?>(), new Dictionary<string, Part?>()); // null where two parts would do
+            foreach (var (path, part) in fields.Parts)
             {
-                context.Work(1 + values.All.Count / 8);
-                bool IsHere((string Text, string Group) value) => part is not null ? value.Group == part : !parts.Contains(value.Group);
-                if (!_isShort.TryGetValue((field, part), out var isShort))
-                {
-                    var (seen, hidden) = _fields[(field, part)];
-                    _isShort[(field, part)] = isShort = hidden > 0 && values.All.Count(IsHere) < seen + hidden;
-                }
-                if (isShort && !isHidden) return null; // nobody knows which of them has none
-                at = values.All.FindIndex(IsHere);
-                if (at < 0) return null;
-                var found = values.All[at].Text;
-                values.All.RemoveAt(at);
-                return found.Length > 0 ? found : null;
+                context.Work(1 + path.Length / 8);
+                context.Held(4L * path.Length + 100);
+                if (!inner.TryAdd(WithoutFirst(path), part)) inner[WithoutFirst(path)] = null;
+                if (!last.TryAdd(Last(path), part)) last[Last(path)] = null;
             }
-            if (at >= values.All.Count) return null;
-            values.Next++;
-            return values.All[at].Text is { Length: > 0 } text ? text : null;
+            var parts = new List<Part?>(values.Count);
+            foreach (var (_, path) in values)
+            {
+                context.Work(1 + path.Length / 8);
+                var part = fields.Parts.TryGetValue(path, out var own) ? own
+                    : path.Contains('/') && inner.TryGetValue(WithoutFirst(path), out var same) ? same
+                    : last.TryGetValue(Last(path), out var only) ? only
+                    : fields.Parts.GetValueOrDefault("");
+                parts.Add(part);
+                if (part is not null) part.Values++;
+            }
+            return parts;
+
+            static string WithoutFirst(string path) => path[(path.IndexOf('/') + 1)..];
+            static string Last(string path) => path[(path.LastIndexOf('/') + 1)..];
         }
 
         /// <summary>What no field took. It is hidden when any field of its name is.</summary>
@@ -239,7 +291,7 @@ internal static class XfaForm
             from name in _order
             from value in _values[name].All.Skip(_values[name].Next)
             where value.Text.Length > 0
-            select (name, value.Text, _names.GetValueOrDefault(name).IsHidden);
+            select (name, value.Text, _fields.GetValueOrDefault(name)?.IsHidden == true);
     }
 
     /// <summary>What a walk through the XML tells.</summary>
@@ -248,10 +300,10 @@ internal static class XfaForm
         /// <summary>The text of each innermost element, which may be empty, with the names of those around it, and whether it is there but not shown.</summary>
         public required Action<List<string>, string, bool> OnText { get; init; }
 
-        /// <summary>The beginning of some elements of the template, with the one attribute that matters there. What was filled in may have elements of the same names.</summary>
-        public Action<string, string?>? OnStart { get; init; }
+        /// <summary>The beginning of some elements of the template, with the one attribute that matters there, the part they stand in, and whether they are there but not shown. What was filled in may have elements of the same names.</summary>
+        public Action<string, string?, string?, bool>? OnStart { get; init; }
 
-        /// <summary>The end of each field, with its name, that of the nearest part around it that has one, and whether it is there but not shown.</summary>
+        /// <summary>The end of each field, with its name, the names of the parts around it with a stroke between them, and whether it is there but not shown.</summary>
         public Action<string?, string?, bool>? OnField { get; init; }
 
         public Action<string>? OnEnd { get; init; }
@@ -287,9 +339,9 @@ internal static class XfaForm
                         // Not by the name alone, because "a" and "b" may as well be fields of the form.
                         var isInline = formatted > 0 || reader.NamespaceURI == "http://www.w3.org/1999/xhtml" || names is [.., "exData"];
                         if (isField) fields.Push(reader.GetAttribute("name"));
-                        if (template > 0 && reader.LocalName == "subform" && !reader.IsEmptyElement) parts.Push(reader.GetAttribute("name") is { Length: > 0 } part ? part : parts.FirstOrDefault());
+                        if (template > 0 && reader.LocalName == "subform" && !reader.IsEmptyElement) parts.Push(Inner(parts.FirstOrDefault(), reader.GetAttribute("name")));
                         var isShown = reader.GetAttribute("presence") is null or "visible";
-                        if (template > 0 && reader.LocalName is "items" or "exclGroup" or "checkButton" or "choiceList") steps.OnStart?.Invoke(reader.LocalName, reader.GetAttribute(reader.LocalName == "items" ? "save" : "name"));
+                        if (template > 0 && reader.LocalName is "items" or "exclGroup" or "checkButton" or "choiceList") steps.OnStart?.Invoke(reader.LocalName, reader.GetAttribute(reader.LocalName == "items" ? "save" : "name"), parts.FirstOrDefault(), hidden > 0 || !isShown);
                         var isPicture = !reader.IsEmptyElement && reader.GetAttribute("contentType", "http://www.xfa.org/schema/xfa-data/1.0/")?.StartsWith("image/", StringComparison.Ordinal) == true;
                         if (reader.IsEmptyElement)
                         {
@@ -339,6 +391,13 @@ internal static class XfaForm
         {
             // What came before the damage is kept.
             context.Warn(WarningKind.Damaged, "The description of the form is damaged. What comes after the damage is missing.");
+        }
+
+        string? Inner(string? part, string? name)
+        {
+            if (name is not { Length: > 0 }) return part;
+            context.Held(2L * (name.Length + (part?.Length ?? 0)) + 40);
+            return part is null ? name : $"{part}/{name}";
         }
     }
 }

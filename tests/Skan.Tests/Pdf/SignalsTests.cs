@@ -189,6 +189,11 @@ public class SignalsTests
             (Part("open", shown) + Part("own", kept), "<other><code>private</code></other>", ["Code"], ["Own", "Code: private"]),
             (Part("row", shown) + Part("row", kept), "<row/><row><code>private</code></row>", ["Code"], ["Own: private"]),
             (Part("row", shown + kept + shown), "<row><code>A</code><code>private</code></row>", ["Code", "Code"], ["Own: A", "Code: private"]),
+            // Two parts of one name in others.
+            (Part("form", Part("billing", Part("address", shown)) + Part("shipping", Part("address", kept))), "<billing><address><code>A</code></address></billing>", ["Code: A"], ["Own"]),
+            (Part("top", Part("billing", Part("address", shown)) + Part("shipping", Part("address", kept))), "<shipping><address><code>A</code></address></shipping>", ["Code"], ["Own: A"]),
+            (Part("form", Part("billing", Part("address", shown)) + Part("shipping", Part("address", kept))), "<other><address><code>A</code></address></other>", ["Code"], ["Own", "Code: A"]),
+            (Part("form", Part("page", Part("address", shown)) + kept), "<address><code>A</code></address><code>B</code>", ["Code: A"], ["Own: B"]),
             (Part("open", shown + Part("", shown)) + kept, "<open><code>A</code><code>B</code></open><code>private</code>", ["Code: A", "Code: B"], ["Own: private"]),
         ])
         {
@@ -196,6 +201,15 @@ public class SignalsTests
             Assert.Equal(seen, Seen(form));
             Assert.Equal(hidden, form.Hidden.Select(h => h.Text));
         }
+        // Boxes that exclude each other have one value together. Their group may be called like a field, and it may be hidden as well.
+        static string Box(string caption, string on) => $"<field name=\"b\"><ui><checkButton/></ui><caption><value><text>{caption}</text></value></caption><items><text>{on}</text></items></field>";
+        static string Group(string more = "") => $"<exclGroup name=\"code\" {more}>{Box("Yes", "1")}{Box("No", "2")}</exclGroup>";
+        var boxes = Form(Part("open", Group()) + Part("own", Group("presence=\"hidden\"")), "<own><code>1</code></own>");
+        Assert.Equal(["☐ Yes", "☐ No"], Seen(boxes));
+        Assert.Equal(["☒ Yes", "☐ No"], boxes.Hidden.Select(h => h.Text));
+        boxes = Form(Part("open", Group() + kept), "<open><code>2</code><code>private</code></open>");
+        Assert.Equal(["☐ Yes", "☒ No"], Seen(boxes));
+        Assert.Equal(["Own: private"], boxes.Hidden.Select(h => h.Text));
         // A field may be called like a part of the form.
         Assert.Equal(["Image reference: IMG-17"], Seen(Form(Field("image", "Image reference"), "<image>IMG-17</image>")));
     }

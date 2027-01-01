@@ -19,6 +19,7 @@ internal static class Jbig2
         reader.Read(globals);
         reader.Read(data);
         if (!reader.HasPicture) return null;
+        if (reader.IsDamaged) context.Warn(WarningKind.Damaged, "A picture is damaged. What could be read of it is given.");
         CcittFax.Invert(reader.Page.Bytes);
         return reader.Page.Bytes;
     }
@@ -44,6 +45,8 @@ internal sealed partial class Jbig2Reader
     /// and a height that is not known at first (7.4.8.2) needs no care.
     /// </summary>
     public Jbig2Picture Page { get; }
+
+    public bool IsDamaged => _damaged;
 
     public bool HasPicture => _drawn || _pageSeen && !_damaged;
 

@@ -321,8 +321,10 @@ public class PictureTests
         foreach (var (type, head, data) in ((int, byte[], byte[])[])[(38, usual, [0xFF, 0xAC]), (38, usual, new byte[40]), (38, moved, noise[..4000]), (42, refined, noise[..4000])])
         {
             var clock = Stopwatch.StartNew();
-            Assert.NotNull(Jbig2.Decode(new Jbig2Writer().Page(side, side).Segment(1, type, [.. Jbig2Writer.Region(side, side), .. head, .. data]).ToArray(), default, side, side, Context()));
-            Assert.True(clock.Elapsed < Patience.Seconds(3), $"{type} with {data.Length} bytes took {clock.Elapsed}.");
+            var context = Context();
+            Assert.NotNull(Jbig2.Decode(new Jbig2Writer().Page(side, side).Segment(1, type, [.. Jbig2Writer.Region(side, side), .. head, .. data]).ToArray(), default, side, side, context));
+            Assert.Equal([WarningKind.Damaged], context.Warnings.Select(w => w.Kind));
+            Assert.True(clock.Elapsed < Patience.Seconds(10), $"{type} with {data.Length} bytes took {clock.Elapsed}.");
         }
         byte[] many = [.. Enumerable.Repeat(noise, 600).SelectMany(b => b)]; // about 10 MB, and a tenth of the limit would do for 4
         foreach (var (type, head) in ((int, byte[])[])[(38, usual), (38, moved), (42, refined)])
@@ -339,6 +341,9 @@ public class PictureTests
         Assert.NotNull(written);
         Assert.Contains(written[^5000..], b => b != 0);
         Assert.Equal(written, Of([0x12, 0x34]));
+        // So may all of a black strip be, whose rows are short.
+        var strip = Unpack(new Jbig2Writer().Page(8, 30_000).Segment(1, 42, [.. Jbig2Writer.Region(8, 30_000), 0, .. Jbig2Writer.Bytes([-1, -1, -1, -1]), 0xF3, 0x5F, 0x57, 0xFF, 0x7F, 0xFF, 0xAC]), 8, 30_000);
+        Assert.Equal(new byte[30_000], strip);
     }
 
     [Fact]

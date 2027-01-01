@@ -37,7 +37,7 @@ models that work on them.
 - A number or a date that was read off a picture says so (`QuoteMatch.IsRecognized`), as a quotation did. For a model, "12%" is confirmed only by a percentage, and "0.12%" not by one of 12%.
 - Word: a comment on text that was marked as deleted is shown, as Word does, and no longer given as hidden.
 - A small PDF whose streams are packed several times is refused before it takes much memory.
-- With `PictureData`, a PDF of a few hundred bytes could keep the decoder of JBIG2 busy for more than a minute. A picture now ends with its data, and its pixels count for the work they are.
+- With `PictureData`, a PDF of a few hundred bytes could keep the decoder of JBIG2 busy for more than a minute. A picture now ends when its data have long ended, a damaged one says so in a warning, and pixels count for the work they are.
 
 **Repaired**
 

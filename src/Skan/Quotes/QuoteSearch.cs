@@ -198,13 +198,22 @@ internal static class QuoteSearch
         return output;
     }
 
-    /// <summary>Where the address ends that begins with this bracket. It may have brackets of its own, as long as each has its partner.</summary>
+    /// <summary>Where the address ends that begins with this bracket. It may have brackets of its own, as long as each has its partner, and after it a title in quotation marks, where they mean nothing.</summary>
     private static int EndOfLink(ReadOnlySpan<char> line, int open)
     {
         var depth = 0;
+        var mayHaveTitle = true;
         for (var i = open; i < line.Length && i < open + LongestAddress; i++)
         {
             if (line[i] == '\\') i++;
+            else if (mayHaveTitle && line[i] is '"' or '\'' && line[i - 1] is ' ' or '\t')
+            {
+                var end = i + 1;
+                while (end < line.Length && end < open + LongestAddress && line[end] != line[i]) end += line[end] == '\\' ? 2 : 1;
+                for (end++; end < line.Length && line[end] is ' ' or '\t';) end++;
+                if (end < line.Length && line[end] == ')') return end;
+                mayHaveTitle = false; // looked for once only, or a line of quotation marks would be gone through again and again
+            }
             else if (line[i] == '(') depth++;
             else if (line[i] == ')' && --depth == 0) return i;
         }

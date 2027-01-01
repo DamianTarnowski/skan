@@ -102,6 +102,9 @@ public class PromiseTests
         Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate(@"See [Annex \[A\]](https://example.com) and [1]"));
         Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate("See [Annex [A]](https://example.com/[x]) and [1]"));
         Assert.Single(Of(new Paragraph("See Annex [A] and [1]")).Locate("See [Annex [A]](https://example.com/a_(b)) and [1]"));
+        foreach (var title in (string[])["\"Draft (\"", "'Draft ('", "(Draft)", "\"a \\\" ) b\" "])
+            Assert.Single(Of(new Paragraph("(See A for details) and more")).Locate($"(See [A](https://example.com {title}) for details) and more"));
+        Assert.Single(Of(new Paragraph("See A and the rest")).Locate("See [A](https://example.com/it 's) and the rest"));
     }
 
     [Fact]
@@ -127,6 +130,7 @@ public class PromiseTests
         Assert.Equal("A,\r\n,\r\n,", new Table(3, 2, [new(0, 0, "A")]).ToCsv());
         Assert.Equal("A\r\n\"\"\r\nB\r\n\"\"", new Table(4, 1, [new(0, 0, "A"), new(2, 0, "B")]).ToCsv());
         Assert.Equal("", new Table(int.MaxValue, 0, []).ToCsv());
+        Assert.Equal("A\r\n\"\"", new Table(1_000, 16_384, [new(0, 0, "A"), new(1, 0, "")]).ToCsv()); // only one column is left of so many
         // Mostly empty, and still small enough to be written as it is.
         var rows = new Table(150, 150, [new(0, 0, "a"), new(0, 1, "b"), .. Enumerable.Range(1, 149).Select(i => new TableCell(i, i, "x"))]).ToCsv().Split("\r\n");
         Assert.Equal(150, rows.Length);

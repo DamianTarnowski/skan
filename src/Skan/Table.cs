@@ -80,7 +80,7 @@ public sealed partial record Table
         {
             if (!isScattered) for (var all = isWide ? shape.Columns : ColumnCount; column < all - 1; column++) to.Append(separator);
             // A line with nothing in it would be the end of the file, or none at all.
-            if (ColumnCount == 1 && to.Length == start) to.Append("\"\"");
+            if (to.Length == start) to.Append("\"\"");
             if (!last) to.Append("\r\n");
             start = to.Length;
         }

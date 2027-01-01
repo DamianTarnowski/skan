@@ -101,11 +101,12 @@ internal sealed class ValueIndex
     public QuoteMatches LocatePercentage(decimal value, int most)
     {
         var found = new Found(this, most);
+        decimal? behind = value / 100 * 100 == value ? value / 100 : null; // a very small one would become 0
         foreach (var (place, number) in _numbers)
         {
             if (number.Of != 100) continue;
             var says = (number with { Of = 1 }).Says(value);
-            if (says == 0 && number.Behind != value / 100) continue;
+            if (says == 0 && (behind is null || number.Behind != behind)) continue;
             found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number.Start, number.End + number.Word);
         }
         return found.Matches;

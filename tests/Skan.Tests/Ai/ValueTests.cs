@@ -87,6 +87,7 @@ public class ValueTests(ITestOutputHelper log)
         Assert.Equal(QuoteMatchKind.Normalized, Assert.Single(document.LocatePercentage(12.34m)).Kind);
         Assert.Empty(document.LocatePercentage(0.12m));
         Assert.Empty(document.LocatePercentage(decimal.MaxValue));
+        Assert.Empty(new Document { Format = DocumentFormat.Xlsx, Blocks = [new Table(1, 1, [new(0, 0, "0%") { Number = 0 }])] }.LocatePercentage(0.0000000000000000000000000001m));
     }
 
     /// <summary>Who asks for 1.2 where "1.2 million" is printed has left something out, and whoever asks for one part of an amount too.</summary>
