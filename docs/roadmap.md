@@ -100,7 +100,7 @@ Most tables that somebody has to pay for have no lines and no headings that a ne
 | pdfplumber 0.11.9 | 39 of 169 | 24 of 161 | 0.132 | 0.054 |
 | Skan before this was added | 61 of 169 | 53 of 161 | 0.835 | 0.838 |
 
-What is still wrong in the half that we may look at: names of articles broken over the quantity of the next row, and rows whose amount stands a line lower than their name.
+Of the fifteen lines still wrong in the half that we may look at, most have their quantity in another cell than it should be, or belong to credit notes and to one invoice in which no table is found at all.
 
 Many PDFs say in their tags where the cells of a table are. Skan uses that when it agrees with what is on the page, and does not believe tags that make a row of every line or a table of the whole page.
 
@@ -114,9 +114,22 @@ Many PDFs say in their tags where the cells of a table are. Skan uses that when 
 | opendataloader-bench | 0.999 | 183 |
 | Polish acts | 0.995 | 52 |
 | pypdf | 0.987 | 15 |
-| PdfPig | 0.976 | 108 |
-| pdf.js | 0.975 | 138 |
+| PdfPig | 0.977 | 108 |
+| pdf.js | 0.976 | 138 |
 | PDFium | 0.944 | 18 |
+
+A mean hides the word that matters most. The number of an invoice, 181301674, came out as "1 81301674", and 96 of 100 words of that file were right all the same: the program that made it fills a label up with spaces and prints the value over the last of them. So numbers are now counted by themselves. In 420 files (the ZUGFeRD corpus, the Polish acts, the benchmark) MuPDF and PDFium agree on 1,741 runs of five digits or more, each counted once in a file. Torn by white between their digits were:
+
+| | Torn | Files |
+|---|---|---|
+| **Skan** | 0 | 0 |
+| PdfPig 0.1.16 | 0 | 0 |
+| pypdf 6.4.2 | 1 | 1 |
+| OfficeIMO.Reader 4.1, X-Ray.Content 26.12 | 2 | 2 |
+| pdfplumber 0.11.9 | 83 | 20 |
+| Skan the day before | 83 | 20 |
+
+Skan has all the others as well, as often as the two see them. Some programs leave out what they take for headers and footers, which is not counted here.
 
 These folders are full of files that once broke a program. A few of them Skan still does not read: fonts whose letters have no names that mean anything, and pages where all the text lies outside of what is shown, which it puts into `Hidden`.
 
@@ -301,7 +314,7 @@ Damage at random (bytes changed, cut out, doubled) in 6,038 files of all formats
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
-Before 1.0 the same was done with 16 parts of the changes since preview.2, which brought 188 remarks, and a third model read the whole public API against its documentation and the limits against their promises, 32 remarks more. What was right in them is mended, and most of it is a test now. Of the last 24, 20 were right. The worst two: a question for 0.12% was answered "unsure" with a place where 12% stood, and of several boxes that exclude each other all came out as ticked when a program had written only the choice and not the state of each box.
+Before 1.0 the same was done with 16 parts of the changes since preview.2, which brought 188 remarks, and a third model read the whole public API against its documentation and the limits against their promises, 32 remarks more, and at last the mendings themselves, 14 remarks. What was right in them is mended, and most of it is a test now. Of the 24 about the last night before the release 22 were right, and of the 14 about the mendings all. The worst two: a question for 0.12% was answered "unsure" with a place where 12% stood, and of several boxes that exclude each other all came out as ticked when a program had written only the choice and not the state of each box.
 
 ## Speed and size
 
