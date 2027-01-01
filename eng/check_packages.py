@@ -27,7 +27,7 @@ DEPENDENCIES = {"Skan": set(), "Skan.DataIngestion": {"Skan", "Microsoft.Extensi
 READMES = {"Skan": "README.md", "Skan.DataIngestion": "src/Skan.DataIngestion/README.md", "Skan.Extensions.AI": "src/Skan.Extensions.AI/README.md", "Skan.Tool": "src/Skan.Tool/README.md"}
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "icon.png": "src/Skan/icon.png", ".mcp/server.json": "src/Skan.Tool/.mcp/server.json"}
 PREVIEWS = {"Skan.DataIngestion": "-preview.1"}  # what it adapts to is a preview, so it has to be one too
-LARGEST = 3_000_000  # bytes; more means that something came in by mistake
+LARGEST = 3_500_000  # bytes; more means that something came in by mistake. The tool carries the library for two frameworks: 3.23 MB in 1.1
 
 
 def lines(data):
