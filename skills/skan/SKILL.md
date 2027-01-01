@@ -186,8 +186,14 @@ foreach (var table in document.Blocks.OfType<Table>())
 These are the numbers as they are printed. A table "in thousands" needs one step more:
 
 ```csharp
-IReadOnlyList<decimal?> scales = document.ScalesOf(table);   // in the order of table.Cells: 1000 under "in thousands of euros", 1 where nothing says so
-decimal? full = values[i] * scales[i];                       // null when the scale is only likely: show it to a person
+foreach (var table in document.Blocks.OfType<Table>())
+{
+    var values = table.Values(document.FindDecimalMark());
+    var scales = document.ScalesOf(table);               // in the order of table.Cells: 1000 under "in thousands of euros", 1 where nothing says so
+    for (var i = 0; i < table.Cells.Count; i++)
+        if (values[i] is { } printed)                    // the full amount is null when the scale is only likely: show it to a person
+            Console.WriteLine($"{table.Cells[i].Text}: {(printed * scales[i])?.ToString() ?? "not certain"}");
+}
 ```
 
 `LocateNumber(1_234_000m)` finds the "1 234" of such a table by itself, and `match.Scale` is 1000 then.
