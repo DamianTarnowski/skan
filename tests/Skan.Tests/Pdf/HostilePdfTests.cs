@@ -204,6 +204,15 @@ public class HostilePdfTests(ITestOutputHelper log)
         ["figures as large as numbers get"] = () => OnePage(At(72, 700, "end") + Repeat(34, i => "q " + Repeat(i + 1, _ => "1000000000 0 0 1000000000 0 0 cm ") + "0 1 m 1 1 l 1 1.5 l 0 1.5 l -1 1.5 l -1 1 l h -1 1.5 m 1 1.5 l -1 1.5 l h f 0 0 m 1 0 -1 0 1 1 c 1 0 1 0 1 0 c h f 0 0 1 1 re W n 0 0 1 1 re 0 0 1 1 re f* 0 0 m 1 1 l S Q ")),
         ["fifty thousand openings that every letter asks for"] = () => OnePage("BT /F1 2 Tf " + Repeat(60_000, i => $"1 0 0 1 {i % 200 * 2.9 + 5:0.0} {838 - i / 200 * 2.7:0.0} Tm (a) Tj ".Replace(',', '.')) + "ET 0 g 0 0 595 842 re " + Repeat(50_000, i => $"{i % 200 * 2.9 + 4:0.0} {i / 200 * 3.3:0.0} m {i % 200 * 2.9 + 4:0.0} {i / 200 * 3.3 + 2.6:0.0} l {i % 200 * 2.9 + 6.5:0.0} {i / 200 * 3.3 + 2.6:0.0} l {i % 200 * 2.9 + 6.5:0.0} {i / 200 * 3.3:0.0} l h ".Replace(',', '.')) + "f"),
         ["a page full of bars"] = () => OnePage("BT /F1 2 Tf " + Repeat(100_000, i => $"1 0 0 1 {i % 100 * 5.6 + 10:0.0} {835 - i / 100 * 0.8:0.0} Tm ({(i % 2 == 0 ? "a" : i / 100 % 7 == 0 ? "b" : "|")}) Tj ".Replace(',', '.')) + "ET"),
+        ["rows of amounts that never stand under each other"] = () => OnePage("BT /F1 1 Tf " + Repeat(200_000, i => FormattableString.Invariant($"1 0 0 1 {i % 5 * 100 + i / 5 * 37 % 90} {840 - i / 5 * 0.02:0.00} Tm ({i % 97},{i % 90 + 10}) Tj ")) + "ET"),
+        ["rows of amounts that go on for ever"] = () => OnePage("BT /F1 1 Tf " + Repeat(240_000, i => FormattableString.Invariant($"1 0 0 1 {i % 6 * 90 + 10} {840 - i / 6 * 0.02:0.00} Tm ({i % 97},{i % 90 + 10}) Tj ")) + "ET"),
+        ["amounts of a hundred thousand digits"] = () => OnePage("BT /F1 0.001 Tf " + Repeat(800, i => FormattableString.Invariant($"1 0 0 1 {i % 4 * 140 + 10} {840 - i / 4 * 4} Tm ({new string('7', 20_000)},50) Tj ")) + "ET"),
+        ["rows of amounts among lines of ten thousand pieces"] = () => OnePage("BT /F1 1 Tf " + Repeat(40, r => Repeat(4, i => FormattableString.Invariant($"1 0 0 1 {i * 130 + 10 + r * 41 % 50} {840 - r * 6} Tm ({i}2,50) Tj "))
+            + Repeat(10_000, i => FormattableString.Invariant($"1 0 0 1 {i * 0.058 + 5:0.000} {837 - r * 6} Tm (a) Tj "))) + "ET"),
+        ["rows of amounts beside thousands of lines"] = () => OnePage("0.1 w " + Repeat(6_000, i => FormattableString.Invariant($"5 {840 - i * 0.13:0.00} m 590 {840 - i * 0.13:0.00} l S ")) + "BT /F1 1 Tf "
+            + Repeat(40_000, i => FormattableString.Invariant($"1 0 0 1 {i % 4 * 130 + 10 + i / 4 * 41 % 50} {840 - i / 4 * 0.08:0.00} Tm ({i % 97},50) Tj ")) + "ET"),
+        ["rows of amounts with a small table in each"] = () => OnePage("0.1 w " + Repeat(700, i => FormattableString.Invariant($"500 {838 - i * 1.15:0.00} 20 1 re S 520 {838 - i * 1.15:0.00} 20 1 re S 540 {838 - i * 1.15:0.00} 20 1 re S ")) + "BT /F1 0.8 Tf "
+            + Repeat(4_900, i => FormattableString.Invariant($"1 0 0 1 {(i % 7 < 4 ? i % 7 * 110 + 10 : 502 + (i % 7 - 4) * 20)} {838.2 - i / 7 * 1.15:0.00} Tm ({i % 97},50) Tj ")) + "ET"),
         ["a table over two thousand pages"] = () => ManyPages(2_000, p => Repeat(41, i => $"72 {770 - i * 18} m 500 {770 - i * 18} l S ") + Repeat(4, i => $"{72 + i * 142.6:0.0} 50 m {72 + i * 142.6:0.0} 770 l S ".Replace(',', '.')) + Repeat(40, i => At(80, 757 - i * 18, $"cell {p}") + At(222, 757 - i * 18, $"{i}") + At(365, 757 - i * 18, "x"))),
     };
 
@@ -228,10 +237,11 @@ public class HostilePdfTests(ITestOutputHelper log)
     [InlineData("one long description and thousands of values", 1, 1_000_000, 20_000)]
     [InlineData("a deep form with thousands of values", 150, 10, 20_000)]
     [InlineData("deeper than anyone looks", 5_000, 10, 1_000)]
-    public void A_form_in_xml_in_which_little_stands_for_much(string what, int depth, int description, int values)
+    [InlineData("a million lists in one field", 1, 10, 10, 1_000_000)]
+    public void A_form_in_xml_in_which_little_stands_for_much(string what, int depth, int description, int values, int lists = 0)
     {
         string open = Repeat(depth, i => $"<s{i % 50}>"), close = Repeat(depth, i => $"</s{(depth - 1 - i) % 50}>"), caption = $"<caption><value><text>{new string('d', description)}</text></value></caption>";
-        var xml = $"<xdp><template>{open}<field name=\"a\">{caption}</field>{Repeat(values, _ => "<field name=\"a\"/>")}{close}</template><datasets>{open}{Repeat(values, i => $"<a>{i}</a>")}{close}</datasets></xdp>";
+        var xml = $"<xdp><template>{open}<field name=\"a\">{caption}{Repeat(lists, _ => "<items save=\"1\"><text>x</text></items>")}</field>{Repeat(values, _ => "<field name=\"a\"/>")}{close}</template><datasets>{open}{Repeat(values, i => $"<a>{i}</a>")}{close}</datasets></xdp>";
         var clock = Stopwatch.StartNew();
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = Document.Read(With(b => { b.Page(At(72, 700, "Please wait...")); b.Catalogue = $"/NeedsRendering true/AcroForm<</XFA {b.Flate("", Bytes(xml))} 0 R>>"; }));

@@ -10,6 +10,8 @@ internal sealed partial class TableFinder
 
     private const int MostFields = 40;
 
+    private const int LongestFigure = 60; // longer ones are no numbers for people, and would be read again at every step
+
     private readonly List<Rule> _fences = []; // the upright lines of the page
     private double _close = Close;
 
@@ -70,7 +72,7 @@ internal sealed partial class TableFinder
             List<int> entries = [i];
             for (var k = i + 1; k < lines.Count; k++)
             {
-                context.Work();
+                context.Work(1 + Math.Min(lines[k].Fields.Count, MostFields));
                 if (lines[k].Top - lines[k - 1].Bottom > 8 * lines[i].Size || lines[k].Words[0].Size > 1.3 * lines[i].Size || k - entries[^1] > 25) break;
                 if (lines[k].IsEntry) if (Follows(lines[k], entries.TakeLast(6).Select(e => lines[e]))) entries.Add(k); else break;
                 else if (IsSentence(lines[k], lines[i])) break;
@@ -130,6 +132,7 @@ internal sealed partial class TableFinder
     /// <summary>"12,50", "1 200.00", "-5,0000": a number with two to four places after the mark, maybe with what it is counted in.</summary>
     private static bool IsAmount(ReadOnlySpan<char> text)
     {
+        if (text.Length > LongestFigure) return false;
         text = text.Trim("-+\u2212()$€£ ");
         if (text.EndsWith("zł")) text = text[..^2].TrimEnd();
         var mark = text.LastIndexOfAny(',', '.');
@@ -146,7 +149,7 @@ internal sealed partial class TableFinder
         // "1 200,00", "PLN 12,50", "12,50 EUR"
         int from = 0, to = words.Count;
         if (IsUnit(words[0].Text)) from++; else if (IsUnit(words[^1].Text)) to--;
-        return from < to && IsAmount(string.Concat(words.Skip(from).Take(to - from).Select(w => w.Text)));
+        return from < to && words.TrueForAll(w => w.Text.Length <= LongestFigure) && IsAmount(string.Concat(words.Skip(from).Take(to - from).Select(w => w.Text)));
     }
 
     private static bool IsUnit(string text) => text.Length <= 4 && !text.AsSpan().ContainsAnyInRange('0', '9') && (char.IsLetter(text[0]) || text is "%" or "$" or "€" or "£" or "m²" or "m³");
@@ -154,7 +157,7 @@ internal sealed partial class TableFinder
     /// <summary>A number, a date, or a number with what it is counted in: "20 Stk", "19 %".</summary>
     private static bool IsFigure(List<LayoutWord> words) => words.Count <= 6 && IsFigure(words[0].Text) && words.Skip(1).All(w => IsFigure(w.Text) || ReferenceEquals(w, words[^1]) && IsUnit(w.Text)) || words.Count > 1 && IsAmount(words);
 
-    private static bool IsFigure(string text) => IsNumber(text.Replace('\u2013', '-'));
+    private static bool IsFigure(string text) => text.Length <= LongestFigure && IsNumber(text.Replace('\u2013', '-'));
 
     /// <summary>Whether a row has its amounts under those of the rows before it. One of these may have nothing in a column.</summary>
     private static bool Follows(Line line, IEnumerable<Line> before)
@@ -176,8 +179,10 @@ internal sealed partial class TableFinder
         var size = lines[entries[0]].Size;
         var rows = entries.ConvertAll(e => lines[e]);
         double left = rows.Min(r => r.Left), right = rows.Max(r => r.Right);
+        context.Work(rules.Count / 8);
         rules = rules.FindAll(r => Math.Min(r.X1, right) - Math.Max(r.X0, left) > 0.5 * (right - left));
         context.Work((entries[^1] - entries[0] + 40L) * (4 + rules.Count / 8) + rows.Count * 8L);
+        for (var k = Math.Max(0, entries[0] - 7); k < Math.Min(lines.Count, entries[^1] + 32); k++) context.Work(lines[k].Words.Count * 2L); // each word is held against every column
         bool IsRuled(double from, double to) => rules.Exists(r => r.Y0 > from - 1 && r.Y0 < to + 1);
 
         // Where the columns are. Mostly white lanes go down between them; where each row was set for itself, the first thing of a row goes with the first of the others, the second with the second.

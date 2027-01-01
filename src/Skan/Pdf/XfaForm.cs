@@ -80,7 +80,10 @@ internal static class XfaForm
             },
             OnStart = (name, attribute) =>
             {
-                if (name == "items") columns.Add((attribute == "1", []));
+                if (name == "items")
+                {
+                    if (columns.Count <= 4) columns.Add((attribute == "1", [])); // one more than are ever looked at, so that nothing goes into the last of them
+                }
                 else if (name == "checkButton") isBox = true;
                 else if (name == "choiceList") isChoice = true;
                 else if (name == "exclGroup") group = attribute is not null && values.TryGetValue(attribute, out var chosen) && chosen.TryDequeue(out var one) ? one : "";
