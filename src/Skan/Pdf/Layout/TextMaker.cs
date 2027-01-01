@@ -53,6 +53,7 @@ internal sealed class TextMaker(IReadOnlySet<string>? words = null)
             Shorten();
             return true;
         }
+        if (last is '-' && _text.Length > 1 && char.IsAsciiDigit(_text[^2]) && char.IsAsciiDigit(next[0])) return true; // "2026-04-" and "05", a date in a narrow column
         if (last is not ('-' or '\u2010') || _text.Length < 2 || !char.IsLetter(_text[^2])) return last is '\u2013' or '/' && _text.Length > 1 && !char.IsWhiteSpace(_text[^2]);
         if (!char.IsLower(next[0])) return true; // "Bielsko-" and "Biała"
         // "well-" and "known" keep the hyphen when the document writes the word with it elsewhere.

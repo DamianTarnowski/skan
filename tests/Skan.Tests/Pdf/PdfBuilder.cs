@@ -47,6 +47,9 @@ internal sealed class PdfBuilder
         return to.ToArray();
     }
 
+    /// <summary>Entries for the fonts of all pages, to be set before the first of them.</summary>
+    public string MoreFonts { get; set; } = "";
+
     /// <summary>Helvetica and Helvetica-Bold as /F1 and /F2, in the encoding of Windows.</summary>
     public int Fonts()
     {
@@ -54,7 +57,7 @@ internal sealed class PdfBuilder
         var widths = "/FirstChar 32/LastChar 126/Widths[" + string.Join(' ', Enumerable.Range(32, 95).Select(c => Width((char)c))) + "]";
         var plain = Add($"<</Type/Font/Subtype/TrueType/BaseFont/Helvetica/Encoding/WinAnsiEncoding{widths}>>");
         var bold = Add($"<</Type/Font/Subtype/TrueType/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding{widths}>>");
-        return _font = Add($"<</F1 {plain} 0 R/F2 {bold} 0 R>>");
+        return _font = Add($"<</F1 {plain} 0 R/F2 {bold} 0 R{MoreFonts}>>");
     }
 
     /// <summary>Widths that are good enough: narrow letters are narrower.</summary>

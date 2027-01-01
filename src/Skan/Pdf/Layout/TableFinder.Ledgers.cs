@@ -391,7 +391,10 @@ internal sealed partial class TableFinder
             var gap = line.Top - above.Bottom;
             if (line.Words[0].Size > 1.15 * size || gap > 2 * size) break;
             if (IsOwn(line, columns, rows[^1], size, false) && IsAmount(line.Fields[^1].Words) && gap < 1.3 * outer + 1) continue;
-            if (gap > inner + 0.1 * size || isRuled(above.Bottom, line.Top) || line.Fields.Exists(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) is var count && (count > 1 || count == 0 && (f.Right < columns[0].Left || f.Left > columns[^1].Right)))) break;
+            if (gap > inner + 0.1 * size || isRuled(above.Bottom, line.Top)) break;
+            // One text that begins under that of a later column may go on under those beside it, which have nothing more to say.
+            var isLong = line.Fields.Count == 1 && line.Right < columns[^1].Right + size && columns.Skip(1).Any(c => line.Left > c.Left - 0.3 * size && line.Left < c.Left + 2 * size);
+            if (!isLong && line.Fields.Exists(f => columns.Count(c => c.Left < f.Right - 1 && c.Right > f.Left + 1) is var count && (count > 1 || count == 0 && (f.Right < columns[0].Left || f.Left > columns[^1].Right)))) break;
             // A text under the first column alone is the next paragraph, unless the first column holds the texts.
             if (line.Fields.TrueForAll(f => f.Left < columns[0].Right) && (IsNumber(rows[^1].Fields[0].Words[0].Text) || gap > 0.9 * outer)) break;
         }

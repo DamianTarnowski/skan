@@ -63,6 +63,35 @@ public class LedgerTests
     }
 
     [Fact]
+    public void A_date_broken_in_a_narrow_column_stays_one_date()
+    {
+        static string Entry(double y, string day, string what, string amount, string balance) =>
+            At(60, y, day[..8]) + At(60, y - 11, day[8..]) + At(110, y, what) + At(110, y - 11, "Transfer 2026/04") + Right(430, y, amount) + Right(540, y, balance);
+        var table = Assert.Single(Strict.Read(OnePage(At(60, 700, "Date") + At(110, 700, "What for") + Right(430, 700, "Amount") + Right(540, 700, "Balance")
+            + Entry(680, "2026-04-05", "Rent for April", "-1,200.00", "3,450.10") + Entry(650, "2026-04-07", "Beta Transport", "615.00", "4,065.10") + Entry(620, "2026-04-11", "Salary of April", "-2,000.00", "2,065.10"))).Blocks.OfType<Table>());
+        Assert.Equal((4, 4), (table.RowCount, table.ColumnCount));
+        Assert.Equal(["2026-04-05", "Rent for April Transfer 2026/04", "-1,200.00", "3,450.10"], Row(table, 1));
+        Assert.Equal(["2026-04-11", "Salary of April Transfer 2026/04", "-2,000.00", "2,065.10"], Row(table, 3));
+    }
+
+    [Fact]
+    public void Letters_all_as_wide_as_each_other_do_not_part_a_number_from_its_unit()
+    {
+        // A font that was cut down to the letters in use and does not say that it is one of a typewriter.
+        static string Typed(double x, double y, string text) => FormattableString.Invariant($"BT /F9 10 Tf {x} {y} Td ({text}) Tj ET ");
+        static string Typewritten(double y, params string[] c) => Typed(58, y, c[0]) + Typed(156, y, c[1]) + Typed(275, y, c[2]) + Typed(358, y, c[3]) + Typed(444, y, c[4]) + Typed(514, y, c[5]);
+        var document = Strict.Read(With(b =>
+        {
+            b.MoreFonts = $"/F9 {b.Add($"<</Type/Font/Subtype/Type1/BaseFont/ABCDEF+T1/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 126/Widths[{string.Join(' ', Enumerable.Repeat(600, 95))}]>>")} 0 R";
+            b.Page(Typewritten(700, "No", "Description", "Price", "Quantity", "Tax", "Net") + Typewritten(684, "1", "Citric acid", "1.0000", "-5 pcs", "19 %", "-5.00") + Typed(156, 673, "sold in one bottle of 100 ml each")
+                + Typewritten(650, "2", "Jam sugar", "1.4500", "-2 pcs", "7 %", "-2.90") + Typed(156, 639, "sold in one box of 250 g each"));
+        }));
+        var table = Assert.Single(document.Blocks.OfType<Table>());
+        Assert.Equal(["1", "Citric acid sold in one bottle of 100 ml each", "1.0000", "-5 pcs", "19 %", "-5.00"], Row(table, 1));
+        Assert.Equal(["2", "Jam sugar sold in one box of 250 g each", "1.4500", "-2 pcs", "7 %", "-2.90"], Row(table, 2));
+    }
+
+    [Fact]
     public void Two_such_tables_close_to_each_other_stay_two()
     {
         static string Tax(double y, params string[] c) => At(60, y, c[0]) + Right(300, y, c[1]) + Right(400, y, c[2]) + Right(540, y, c[3]);
@@ -105,17 +134,22 @@ public class LedgerTests
     public void A_page_of_thousands_of_rows_between_two_lines_is_read_in_their_number_and_not_in_its_square()
     {
         // Both ways of finding tables see it, and every row of one is looked for in the other. The page is as high as a house: letters too small to see would be left out.
-        const int Count = 8_000;
-        const double Height = Count * 11 + 60;
-        var rows = new System.Text.StringBuilder(FormattableString.Invariant($"0.6 w 60 {Height - 19} m 540 {Height - 19} l S 0.6 w 60 20 m 540 20 l S "));
-        for (var r = 0; r < Count; r++) for (var c = 0; c < 12; c++) rows.Append(At(62 + c * 40, Height - 22 - r * 11, $"{10 + (r * 7 + c) % 90}.25", 8));
-        var watch = Stopwatch.StartNew();
-        var document = Strict.Read(With(b =>
+        static double Seconds(int count)
         {
-            b.Size = (600, (int)Height);
-            b.Page(rows.ToString());
-        }));
-        Assert.Equal(Count, Assert.Single(document.Blocks.OfType<Table>()).RowCount);
-        Assert.True(watch.Elapsed < Patience.Seconds(15), $"{watch.Elapsed}");
+            var height = count * 11 + 60;
+            var rows = new System.Text.StringBuilder($"0.6 w 60 {height - 19} m 540 {height - 19} l S 0.6 w 60 20 m 540 20 l S ");
+            for (var r = 0; r < count; r++) for (var c = 0; c < 12; c++) rows.Append(At(62 + c * 40, height - 22 - r * 11, $"{10 + (r * 7 + c) % 90}.25", 8));
+            var file = With(b =>
+            {
+                b.Size = (600, height);
+                b.Page(rows.ToString());
+            });
+            var watch = Stopwatch.StartNew();
+            Assert.Equal(count, Assert.Single(Strict.Read(file).Blocks.OfType<Table>()).RowCount);
+            return watch.Elapsed.TotalSeconds;
+        }
+        // Four times the rows take about four times as long, and would take more than ten times if each were compared with all. The machine may be busy, so one good try is enough.
+        Seconds(500);
+        Assert.Contains(Enumerable.Range(0, 4), _ => Seconds(2_000) * 8 > Seconds(8_000));
     }
 }
