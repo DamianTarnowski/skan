@@ -24,6 +24,12 @@ public class TermTests
     [InlineData("John Keeper, hereinafter called the Lessor, owns it.", "Lessor: John Keeper")]
     [InlineData("The program and its text (the SOURCE CODE) belong to the Port (THE PORT AUTHORITY).", "SOURCE CODE: The program and its text")]
     [InlineData("“Tax” means VAT. The term “Fee” means 7 euros, and “Box” means a box.", "Tax: means VAT. | Fee: means 7 euros, and | Box: means a box.")]
+    [InlineData("It is governed by New York law. Lighthouse Inc., a Delaware corporation (\"Seller\"), agrees.", "Seller: Lighthouse Inc., a Delaware corporation")]
+    [InlineData("Herein, \"Tax\" means value added tax; the Buyer shall pay it.", "Tax: means value added tax")]
+    [InlineData("By \"Oil\" means any of these: the black; the clear. It burns.", "Oil: means any of these: the black; the clear.")]
+    [InlineData("It is between (a) Lighthouse Ltd.; and (b) Port Ltd. (together the \"Parties\").", "Parties: It is between (a) Lighthouse Ltd.; and (b) Port Ltd.")]
+    [InlineData("Lighthouse Inc. (\"Lighthouse\"), BP (\"Oil\")", "Lighthouse: Lighthouse Inc. | Oil: BP")]
+    [InlineData("Lighthouse Inc. (\"Company\")'s parent (\"Parent\") and the Sellers' rights survive.", "Company: Lighthouse Inc. | Parent: 's parent")]
     [InlineData("Party A: Lighthouse Ltd.", "Party A: Lighthouse Ltd.")]
     [InlineData("It follows the General Data Protection Regulation (GDPR) and the list (ABC).", "GDPR: General Data Protection Regulation")]
     [InlineData("Section 1. Affiliate means an entity controlled by a Party.", "Affiliate: means an entity controlled by a Party.")]
@@ -40,6 +46,12 @@ public class TermTests
     [InlineData("Wykonawca poda numer identyfikacji podatkowej (NIP) i adres (Hel).", "NIP: numer identyfikacji podatkowej")]
     [InlineData("Za dzień zapłaty uznaje się dzień obciążenia rachunku.", "dzień zapłaty: uznaje się dzień obciążenia rachunku.")]
     [InlineData("z Janem Latarnikiem, zwanym w treści umowy „Wykonawcą”.", "Wykonawcą: z Janem Latarnikiem")]
+    [InlineData("Latarnia Sp. z o.o. (zwana w dalszej części niniejszej umowy „Zamawiającym”)", "Zamawiającym: Latarnia Sp. z o.o.")]
+    [InlineData("Opracowania wykonane w ramach niniejszej umowy, zwane dalej „Utworami”.", "Utworami: Opracowania wykonane w ramach niniejszej umowy")]
+    [InlineData("Lampy wydane na podstawie umowy, w dalszej części niniejszej umowy zwane „Lampami”.", "Lampami: Lampy wydane na podstawie umowy")]
+    [InlineData("Za siłę wyższą nie uznaje się deszczu.", "")]
+    [InlineData("Przez siłę wyższą nie rozumie się deszczu.", "")]
+    [InlineData("Latarnia Sp. z o.o. (określaną jako „Zamawiający”)", "Zamawiający: Latarnia Sp. z o.o.")]
     [InlineData("z Janem Latarnikiem, zwanym w treści umowy Wykonawcą;", "Wykonawcą: z Janem Latarnikiem")]
     [InlineData("Roboty takie w dalszej części umowy nazwane są „robotami zaniechanymi”.", "robotami zaniechanymi: Roboty takie")]
     [InlineData("4. Za datę zapłaty strony uważać będą datę obciążenia rachunku.", "datę zapłaty: uważać będą datę obciążenia rachunku.")]
@@ -53,6 +65,7 @@ public class TermTests
     [Theory]
     [InlineData("Die Hafen GmbH (im Folgenden „Auftraggeber“) und Herr Licht (nachfolgend „Wärter“ genannt) schließen diesen Vertrag.", "Auftraggeber: Die Hafen GmbH | Wärter: und Herr Licht")]
     [InlineData("Herr Licht, nachstehend Auftragnehmer (AN) genannt, wohnt im Turm.", "Auftragnehmer: Herr Licht | AN: Herr Licht")]
+    [InlineData("Er errichtet »eine Photovoltaikanlage einschließlich aller Nebenanlagen sowie der dazugehörigen Trafostation auf dem Grundstück Musterstraße 12 in München« (nachfolgend »Anlage« genannt).", "Anlage: Er errichtet »eine Photovoltaikanlage einschließlich aller Nebenanlagen sowie der dazugehörigen Trafostation auf dem Grundstück Musterstraße 12 in München«")]
     [InlineData("Höhere Gewalt im Sinne dieses Vertrages sind Stürme.", "Höhere Gewalt: im Sinne dieses Vertrages sind Stürme.")]
     [InlineData("„Leuchtmittel“ bezeichnet alle Lampen im Turm.", "Leuchtmittel: bezeichnet alle Lampen im Turm.")]
     public void In_German(string text, string expected) => Assert.Equal(expected, Of(text));
@@ -61,6 +74,9 @@ public class TermTests
     public void A_list_of_definitions_needs_no_words_of_its_own()
     {
         Assert.Equal("latarni: budowla ze światłem | latarnik: osoba, która o nią dba.", Of("Art. 2. Użyte w ustawie określenia oznaczają:\n[1)] latarni – budowla ze światłem;\n[2)] latarnik – osoba, która o nią dba.\nArt. 3. Latarnik dba o latarnię.\n[1)] olej – raz w tygodniu;"));
+        // One that has a list of its own does not end the list, and words that lead to a term are no part of it.
+        Assert.Equal(["Affiliate", "Business Day", "Notice"], ProvisionTests.Lines("# AGREEMENT\n# Section 1. Definitions\n1.1. “Affiliate” shall mean any of the following:\n[(a)] any entity controlled by it;\n1.2. Business Day – any day other than Sunday.\n1.3. The term Notice means a letter.").Terms().Select(t => t.Name));
+        Assert.Equal("dzień roboczy: rozumie się każdy dzień od poniedziałku do piątku.", Of("# § 1. Definicje\n[1.] Przez dzień roboczy rozumie się każdy dzień od poniedziałku do piątku."));
         // Without such a list, a dash says nothing.
         Assert.Equal("", Of("Latarnik kupuje:\n[1)] olej – 5 litrów;\n[2)] szkło – 3 sztuki."));
     }
@@ -110,11 +126,43 @@ public class TermTests
     [InlineData("“Party” means either of them. “Parties” means both.", "Each Party has a lamp.", "Party: means either of them.")]
     [InlineData("“Party” means either of them. “Parties” means both.", "The Parties have a lamp.", "Parties: means both.")]
     [InlineData("“Party” means either of them. “Parties” means both.", "The Parties and each Party have a lamp.", "Parties: means both. | Party: means either of them.")]
+    [InlineData("“Notes” means the paper.", "Not later than in May the Issuer pays.", "")]
+    [InlineData("“Common Agricultural Policy” (CAP) means the one of the Union. Local Area Wireless (LAW) is meant.", "Applicable Laws and Caps hold.", "")]
+    [InlineData("“SLA” means the level of service.", "There are two SLAs.", "SLA: means the level of service.")]
+    [InlineData("“Party A” means the Port. “Party” means either of them.", "It is sent to the other Party. A copy is kept.", "Party: means either of them.")]
+    [InlineData("“U.S. Person” means a citizen.", "No U.S. Person may buy.", "U.S. Person: means a citizen.")]
     [InlineData("“Boxes” means those on the quay.", "One Box is open.", "Boxes: means those on the quay.")]
     public void The_form_that_is_written_the_same_comes_first(string definitions, string use, string expected)
     {
         var document = ProvisionTests.Lines($"# AGREEMENT\nSection 1. {definitions}\nSection 2. {use}\nSection 3. Nothing else is agreed.");
         Assert.Equal(expected, string.Join(" | ", document.TermsIn(document.Provisions().Find("Section 2")[0]).Select(t => $"{t.Name}: {t.Meaning}")));
+    }
+
+    [Fact]
+    public void In_Polish_another_case_is_the_same_name()
+    {
+        var document = ProvisionTests.Lines("# UMOWA\nz Janem Latarnikiem, zwanym dalej „Wykonawcą”.\n§ 1. Umowa dotyczy lampy.\n§ 2. Przez „Wykonawcę” rozumie się także podwykonawcę. Rozliczenia z Wykonawcą są miesięczne.\n§ 3. Rozliczenia z Wykonawcą są jawne.");
+        Assert.Empty(document.TermsIn(document.Provisions().Find("§ 2")[0]));
+        Assert.Equal("rozumie się także podwykonawcę.", Assert.Single(document.TermsIn(document.Provisions().Find("§ 3")[0])).Meaning);
+    }
+
+    [Fact]
+    public void Many_may_ask_at_the_same_time()
+    {
+        var text = "# AGREEMENT\n" + string.Concat(Enumerable.Range(0, 200).Select(i => $"“Lamp {i}” means {i}.\n")) + string.Concat(Enumerable.Range(1, 200).Select(i => $"Section {i}. Lamp {i - 1} is lit.\n"));
+        for (var round = 0; round < 20; round++)
+        {
+            var document = ProvisionTests.Lines(text);
+            var sections = document.Provisions().All;
+            Parallel.For(0, 200, i => Assert.Equal($"Lamp {i}", Assert.Single(document.TermsIn(sections[i])).Name));
+        }
+    }
+
+    [Fact]
+    public void Names_that_are_too_long_are_none()
+    {
+        Assert.Equal("", Of("Jan Latarnik, zwany dalej A" + new string('a', 200)));
+        Assert.Equal("", Of("# Definicje\nA" + new string('a', 200) + ": osoba"));
     }
 
     [Fact]
@@ -264,6 +312,9 @@ public class TermTests
             Blocks = [new Heading("AGREEMENT", 1), .. Enumerable.Range(0, 20_000).Select(i => new Paragraph($"\"Rate {i}\" means {i}.")), new Paragraph("Section 1. Rate " + new string('x', 1_000_000)), new Paragraph("Section 2. Rate 7."), new Paragraph("Section 3. Payment.")],
         };
         Assert.Equal([0, 1, 0], rates.Provisions().Roots.Select(p => rates.TermsIn(p).Count));
+        // The same word defined again and again, and asked for in every provision.
+        var same = new Document { Format = DocumentFormat.Docx, Blocks = [new Heading("AGREEMENT", 1), .. Enumerable.Range(0, 20_000).Select(_ => new Paragraph("\"Fee\" means 1.")), .. Enumerable.Range(1, 20_000).Select(i => new Paragraph($"Section {i}. The Fee is due."))] };
+        Assert.All(same.Provisions().Roots, p => Assert.Single(same.TermsIn(p)));
         Assert.True(clock.Elapsed < Patience.Seconds(10), $"{clock.Elapsed}");
     }
 

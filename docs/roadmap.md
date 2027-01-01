@@ -301,11 +301,11 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 
 | | Terms | Used in provisions |
 |---|---|---|
-| 255 English contracts, used while the rules were made | 9,261 | 103,596 |
-| 255 English contracts, kept aside | 8,804 | 99,691 |
-| 9 Polish contracts, used | 120 | 2,897 |
-| 9 Polish contracts, kept aside at first | 110 | 3,019 |
-| 72 Polish acts | 464 | 12,751 |
+| 255 English contracts, used while the rules were made | 9,262 | 103,539 |
+| 255 English contracts, kept aside | 8,804 | 99,546 |
+| 9 Polish contracts, used | 120 | 2,887 |
+| 9 Polish contracts, kept aside at first | 107 | 2,985 |
+| 72 Polish acts | 461 | 12,645 |
 
 - In CUAD lawyers marked the names that the parties get. Of 259 such names in the contracts we used, 253 are found.
 - Codex marked the definitions in parts of some of these documents and did not see our answers:
@@ -331,17 +331,17 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 | | Tables | With totals | Totals that add up | That do not |
 |---|---|---|---|---|
 | Annual reports, used while the rules were made | 279 | 160 | 1,440 | 1 |
-| Annual reports, kept aside at first | 467 | 250 | 2,598 | 11 |
+| Annual reports, kept aside at first | 467 | 250 | 2,594 | 11 |
 | Scientific papers | 325 | 142 | 981 | 0 |
 | English contracts | 878 | 5 | 7 | 0 |
 | Polish acts | 83 | 1 | 50 | 0 |
-| Workbooks that Apache POI tests with | 2,472 | 121 | 6,898 | 7 |
+| Workbooks that Apache POI tests with | 2,472 | 121 | 6,686 | 7 |
 
 - We looked up all 12 in the annual reports. None of them adds up as it is printed: one repeats the number of the row above, in one a part has the wrong sign, in one an amount is missing in the table, in one it stands in the row above, in one a part is itself added up wrongly, and in the other seven nothing in the table explains the gap. On the way there were two more, and those were our mistakes. Of the 7 in workbooks, 5 are in one sheet of whole numbers that are off by one to four, and 2 in a sheet that works out prices and keeps no formulas, where we cannot tell.
-- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 916 of 1,236 are seen, and 53 more in another total that holds the changed one; in the others 1,828 and 124 of 2,475. The rest stand in tables where too little else adds up to be sure.
+- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 916 of 1,236 are seen, and 53 more in another total that holds the changed one; in the others 1,824 and 122 of 2,471. The rest stand in tables where too little else adds up to be sure.
 - A table with one column of numbers gives no doubt, for nobody knows whether its last number was meant to be a total. Revenue less costs, and quantity times price, are not looked for.
-- Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 26 so far, among them a balance of Polish law whose last total was missed, and "VAT 23%" taken for a column of shares. They are repaired and are tests now.
-- A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s.
+- Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 38 in all, nearly all of them right. Among them were a balance of Polish law whose last total was missed, "VAT 23%" taken for a column of shares, and a crash when two threads asked one document for its terms. They are repaired and most are tests now.
+- A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s. Files made to be slow, with a thousand tables of ones and minus ones, took 94 s before we put a bound on the groups that are tried for one total, and take up to 16 s now. That bound costs 212 of the sums found in workbooks.
 
 ### Two versions of a document
 

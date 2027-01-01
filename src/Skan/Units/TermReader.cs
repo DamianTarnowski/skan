@@ -49,6 +49,7 @@ internal sealed class TermReader
         if (AtStart(text, isInList, to) is { } title && to.Count == 0 && isPlain && title.Start == 0 && !UnitWords.Starts.ContainsKey(Word(text, 0).ToString().ToUpperInvariant())) to.Add(title);
         ByWords(text, to);
         InBrackets(text, to);
+        to.RemoveAll(t => t.End - t.Start > LongestName);
         if (to.Count < 2) return;
         to.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : b.End.CompareTo(a.End));
         var kept = 0;
@@ -77,7 +78,8 @@ internal sealed class TermReader
                 // (“the Company”)
                 foreach (var article in (ReadOnlySpan<string>)["the ", "The ", "a ", "an "])
                     if (to - from > article.Length && string.CompareOrdinal(text, from, article, 0, article.Length) == 0 && char.IsUpper(text[from + article.Length])) from += article.Length;
-                if (!IsName(text.AsSpan(from, to - from), MostWords)) break;
+                // ("Company")'s parent ("Parent")
+                if (!IsName(text.AsSpan(from, to - from), MostWords) || !IsDouble(text, i) && text.AsSpan(from, to - from).ContainsAny('"', '“', '”')) break;
                 _quotes.Add(new(i, from, to, end + closing));
                 i = end + closing - 1;
                 break;
@@ -90,7 +92,8 @@ internal sealed class TermReader
     {
         var isInWord = at > 0 && char.IsLetterOrDigit(text[at - 1]);
         // The end of a quotation that was too long to be a name does not start one: „Budowa …" (zwanego dalej „Przedmiotem”)
-        if (text[at] is '"' or '”' && at > 0 && !char.IsWhiteSpace(text[at - 1]) && text[at - 1] is not ('(' or '[') && (at + 1 == text.Length || char.IsWhiteSpace(text[at + 1]) || text[at + 1] is ')' or ',' or '.' or ';')) return 0;
+        if (text[at] is '"' or '”' or '“' or '«' or '»' && at > 0 && !char.IsWhiteSpace(text[at - 1]) && text[at - 1] is not ('(' or '[') && (at + 1 == text.Length || char.IsWhiteSpace(text[at + 1]) || text[at + 1] is ')' or ',' or '.' or ';' or ':')) return 0;
+        if (text[at] is '\'' or '’' && at > 0 && text[at - 1] is ')' or ']' or '"' or '”' && at + 1 < text.Length && text[at + 1] == 's') return 0;
         return text[at] switch
         {
             '"' or '“' or '„' or '«' or '»' or '”' or '‟' => 1,
@@ -102,12 +105,13 @@ internal sealed class TermReader
 
     private static int Closes(string text, int opening, int at)
     {
-        var isDouble = text[opening] is '"' or '“' or '„' or '”' or '‟' or ',' || opening + 1 < text.Length && text[opening + 1] == text[opening];
         if (text[opening] is '«') return text[at] == '»' ? 1 : 0;
         if (text[opening] is '»') return text[at] == '«' ? 1 : 0;
-        if (isDouble) return text[at] is '"' or '”' or '“' ? 1 : text[at] is '\'' or '’' or '`' or '‘' && at + 1 < text.Length && text[at + 1] == text[at] ? 2 : 0;
+        if (IsDouble(text, opening)) return text[at] is '"' or '”' or '“' ? 1 : text[at] is '\'' or '’' or '`' or '‘' && at + 1 < text.Length && text[at + 1] == text[at] ? 2 : 0;
         return text[at] is '\'' or '’' or '‘' or '`' && (at + 1 == text.Length || !char.IsLetterOrDigit(text[at + 1])) ? 1 : 0;
     }
+
+    private static bool IsDouble(string text, int opening) => text[opening] is '"' or '“' or '„' or '”' or '‟' or ',' or '«' or '»' || opening + 1 < text.Length && text[opening + 1] == text[opening];
 
     private static bool IsName(ReadOnlySpan<char> name, int mostWords)
     {
@@ -236,7 +240,7 @@ internal sealed class TermReader
             while (start > least && char.IsLetter(text[start - 1])) start--;
             var word = text.AsSpan(start, at - start);
             if (TermWords.IsNamed(word)) isStrong = true;
-            else if (!Has(TermWords.Light, word)) break;
+            else if (!Has(TermWords.Light, word) || isStrong && Has(TermWords.Papers, word) && !IsPartOfLink(text, start, word)) break;
             else if (word.Equals("referred", StringComparison.OrdinalIgnoreCase) || word.Equals("bezeichnet", StringComparison.OrdinalIgnoreCase)) isReferred = true;
             else if (Has(TermWords.Strong, word) && !(start > 0 && text[start - 1] == '-')) isStrong = true; // not "so-called"
             hasArticle |= word is "the" or "The" or "a" or "an";
@@ -257,6 +261,18 @@ internal sealed class TermReader
         return null;
     }
 
+    /// <summary>Whether a word like "umowy" is one of those that lead to the name: "w dalszej części umowy zwane", but not "wykonane w ramach umowy, zwane".</summary>
+    private static bool IsPartOfLink(string text, int start, ReadOnlySpan<char> word)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            if (word is "części" or "treści" or "dalszej" or "in" or "throughout") return true;
+            start = WordBefore(text, start, out word);
+            if (word.Length == 0) return false;
+        }
+        return false;
+    }
+
     private static bool HasCapital(string text, Quoted quote)
     {
         for (var i = quote.Start; i < quote.End; i++) if (char.IsUpper(text[i]) || char.IsDigit(text[i])) return true;
@@ -270,7 +286,7 @@ internal sealed class TermReader
     private PrintedTerm? AtStart(string text, bool isInList, List<PrintedTerm> to)
     {
         PrintedTerm? title = null;
-        var start = First;
+        var start = Introduced(text, First);
         if (start >= text.Length || !char.IsLetterOrDigit(text[start])) return title;
         // "Party A: Lighthouse Ltd."
         if (text.AsSpan(start).StartsWith("Party ") && start + 9 < text.Length && char.IsAsciiLetterUpper(text[start + 6]) && text[start + 7] is ':' or '：' && Spaces(text, start + 8) is var who && who < text.Length)
@@ -323,6 +339,15 @@ internal sealed class TermReader
             at = Spaces(text, at);
         }
         return title;
+    }
+
+    /// <summary>The place after "The term" or "Pojęcie"; the end of the text where another rule has to find the term: "Przez dzień roboczy rozumie się".</summary>
+    private static int Introduced(string text, int start)
+    {
+        if (Word(text, start) is "Przez" or "Ilekroć" or "Pod") return text.Length;
+        foreach (var words in (ReadOnlySpan<string>)["The term ", "The terms ", "The expression ", "Der Begriff ", "Die Begriffe ", "Pojęcie ", "Określenie ", "Termin "])
+            if (string.CompareOrdinal(text, start, words, 0, words.Length) == 0) return Spaces(text, start + words.Length);
+        return start;
     }
 
     private const int MostInTitle = 8;
@@ -445,7 +470,7 @@ internal sealed class TermReader
             if (word.Equals("dalej", StringComparison.OrdinalIgnoreCase) || word is "dalszej" && Word(text, Spaces(text, at)) is "części" or "treści" || TermWords.IsNamed(word) && Word(text, Spaces(text, at)) is "w") Passing(text, start, at, Tongue.Polish, to);
             else if (word.Equals("hereinafter", StringComparison.OrdinalIgnoreCase) || word.Equals("hereafter", StringComparison.OrdinalIgnoreCase) || word is "referred") Passing(text, start, at, Tongue.English, to);
             else if (word.Equals("nachfolgend", StringComparison.OrdinalIgnoreCase) || word.Equals("nachstehend", StringComparison.OrdinalIgnoreCase) || word is "Folgenden" or "folgenden" or "künftig") Passing(text, start, at, Tongue.German, to);
-            else if (word is "rozumieć" or "rozumie" or "rozumieją") Understood(text, start, at, to);
+            else if (word is "rozumieć" or "rozumie" or "rozumieją" && !(WordBefore(text, start, out var not) >= 0 && not is "nie")) Understood(text, start, at, to);
             else if (word is "uznaje" or "uważa" or "przyjmuje" or "uważać" or "przyjmują" or "uznają" or "uznawać" or "uważają") Taken(text, start, at, to);
             else if (word is "łącznie" or "wspólnie" or "razem" or "zusammen" or "gemeinsam") OfBoth(text, start, at, to);
         }
@@ -529,6 +554,8 @@ internal sealed class TermReader
         var end = start;
         if (WordBefore(text, start, out var who) is var from && who is "Strony" or "strony") end = from;
         else if (Word(text, Spaces(text, at)) is not "się") return;
+        // "Za siłę wyższą nie uznaje się deszczu" tells what it is not.
+        if (who is "nie") return;
         while (end > 0 && (char.IsWhiteSpace(text[end - 1]) || text[end - 1] is ',' or '–' or '-' or '—')) end--;
         var least = Math.Max(0, end - LongestName);
         var window = text.AsSpan(least, end - least);

@@ -8,7 +8,7 @@ internal static class TermWords
     {
         "the", "a", "an", "each", "every", "such", "as", "to", "collectively", "together", "individually", "jointly", "severally", "with", "and", "or", "also", "sometimes", "referred", "called", "known", "hereinafter", "hereafter", "herein",
         "hereunder", "being", "this", "these", "respectively", "in", "either", "any", "all", "both", "other", "is", "are", "be", "will", "shall", "may", "for", "short", "singly", "separately", "defined", "designated", "collective", "one", "them", "of", "hereby", "simply", "agreement", "contract",
-        "dalej", "łącznie", "razem", "także", "również", "też", "jako", "w", "treści", "dalszej", "części", "umowy", "umowie", "i", "oraz", "lub", "albo", "bądź", "każda", "każdy", "każde", "z", "nich", "osobna", "osobno", "określana", "określany", "określane", "ustawy", "ustawie", "wspólnie", "będzie", "będą", "skrócie", "skrót", "są", "zaś", "strony", "indywidualnie", "oddzielnie", "odrębnie", "pojedynczo",
+        "dalej", "niniejszej", "niniejszego", "niniejszym", "określani", "określaną", "określanym", "określanego", "określanej", "określanych", "określanymi", "łącznie", "razem", "także", "również", "też", "jako", "w", "treści", "dalszej", "części", "umowy", "umowie", "i", "oraz", "lub", "albo", "bądź", "każda", "każdy", "każde", "z", "nich", "osobna", "osobno", "określana", "określany", "określane", "ustawy", "ustawie", "wspólnie", "będzie", "będą", "skrócie", "skrót", "są", "zaś", "strony", "indywidualnie", "oddzielnie", "odrębnie", "pojedynczo",
         "im", "folgenden", "nachfolgend", "nachstehend", "künftig", "fortan", "kurz", "auch", "genannt", "bezeichnet", "als", "gemeinsam", "einzeln", "der", "die", "das", "den", "dem", "weiteren", "und", "oder", "jeweils", "zusammen",
     };
 
@@ -17,6 +17,9 @@ internal static class TermWords
     {
         "hereinafter", "hereafter", "referred", "called", "collectively", "dalej", "folgenden", "nachfolgend", "nachstehend", "künftig", "fortan", "weiteren",
     };
+
+    /// <summary>Of the light ones those that are the end of a sentence too: "… w ramach niniejszej umowy, zwanych dalej „Utworami”".</summary>
+    public static readonly HashSet<string> Papers = new(StringComparer.OrdinalIgnoreCase) { "umowy", "umowie", "niniejszej", "niniejszego", "niniejszym", "ustawy", "ustawie", "strony", "części", "treści", "agreement", "contract" };
 
     /// <summary>A name with one of these is for several that stand before it.</summary>
     public static readonly HashSet<string> Together = new(StringComparer.OrdinalIgnoreCase) { "collectively", "together", "jointly", "łącznie", "razem", "wspólnie", "gemeinsam", "zusammen" };

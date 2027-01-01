@@ -42,6 +42,7 @@ internal sealed class TableSums
     private readonly decimal?[] _values;
     private readonly sbyte[] _places; // decimals that are printed
     private readonly double[] _rooms; // how far rounding may have moved each
+    private readonly double _finest; // how many decimals the table has at most: a number says no more than its digits and these
     private readonly Dictionary<(int Cell, bool IsAcross), TableSum> _found = [];
     private long _left = MostWork;
 
@@ -53,6 +54,7 @@ internal sealed class TableSums
         {
             if (_values[i] is not { } value) continue;
             _places[i] = IsExact(i) ? PlacesShown(value, table.Cells[i].Text) : (sbyte)Math.Min(value.Scale, (byte)MostPlacesShown);
+            _finest = Math.Max(_finest, _places[i]);
             _rooms[i] = IsExact(i) && value.Scale <= _places[i] ? 0 : Units[_places[i]] / 2;
         }
     }
@@ -283,7 +285,7 @@ internal sealed class TableSums
         Array.Clear(_columns);
         _parts.Clear();
         _best.Clear();
-        var (bestEvidence, added, populated) = (0d, 0, 0);
+        var (bestEvidence, added, populated, tries, enough) = (0d, 0, 0, 0, total.IsNamed ? EnoughNamed : Enough);
         foreach (var number in total.Near) if (number != 0) populated++;
         var limit = total.IsNamed ? MostParts : MostPartsUnnamed;
         for (var i = at + step; i >= 0 && i < lines.Count && _parts.Count < limit;)
@@ -292,7 +294,7 @@ internal sealed class TableSums
             while (lines[i].Owner is { } owner && (owner - i) * step > 0 && owner != total.Owner) i = owner;
             var part = lines[i];
             _parts.Add(i);
-            var mayBe = false;
+            var hope = -Math.Log10(_parts.Count);
             for (var p = 0; p < places; p++)
             {
                 if (part.Near[p] != 0)
@@ -303,11 +305,13 @@ internal sealed class TableSums
                     counts[p]++;
                 }
                 // At least as much as rounding can do, also that of a double. The few that pass are added up exactly.
-                if (counts[p] > 1 && total.Near[p] != 0) mayBe |= Math.Abs(total.Near[p] - sums[p]) <= rooms[p] + _rooms[total.Cells[p]] + Math.Abs(total.Near[p]) * 1e-8 + sizes[p] * 1e-12;
+                if (counts[p] > 1 && total.Near[p] != 0 && Math.Abs(total.Near[p] - sums[p]) <= rooms[p] + _rooms[total.Cells[p]] + Math.Abs(total.Near[p]) * 1e-8 + sizes[p] * 1e-12)
+                    hope += Math.Max(0, Math.Log10(Math.Abs(total.Near[p])) + _finest);
             }
             // A total whose parts stand on the same side stands for them.
             i = part.Behind is { } behind && (behind - i) * step > 0 ? behind : i + step;
-            if (!mayBe) continue;
+            if (hope < enough / 2) continue; // not even worth a doubt about another group
+            if (++tries > MostTries) break;
             if ((_left -= 4L * (_parts.Count - added + 1) * places) < 0) break; // decimals take longer
             for (; added < _parts.Count; added++) Add(lines[_parts[added]]);
             var found = Weigh(total);
@@ -319,7 +323,7 @@ internal sealed class TableSums
             _best.AddRange(_parts);
             if (found.Matches == populated) break;
         }
-        if (_best.Count == 0 || bestEvidence < (total.IsNamed ? EnoughNamed : Enough)) return;
+        if (_best.Count == 0 || bestEvidence < enough) return;
         Array.Clear(_columns);
         foreach (var i in _best) Add(lines[i]);
         // When other parts give the number of a column that these do not, one of the two columns is wrong, and nobody knows which.
@@ -330,6 +334,7 @@ internal sealed class TableSums
     }
 
     private const double Comparable = 1;
+    private const int MostTries = 24; // groups of parts for one total that are added up exactly
 
     private static readonly double[] Units = [1, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001];
 
