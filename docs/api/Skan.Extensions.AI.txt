@@ -1,0 +1,4 @@
+static class Skan.Extensions.AI.DocumentTools
+    static IReadOnlyList<AIFunction> For(Document document)
+    static IReadOnlyList<AIFunction> For(IReadOnlyDictionary<string, Document> documents)
+

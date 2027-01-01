@@ -1,0 +1,626 @@
+sealed record Skan.Attachment : IEquatable<Attachment>
+    Attachment(string Name, ReadOnlyMemory<byte> Data)
+    ReadOnlyMemory<byte> Data { get; init; }
+    ReadResult Read(ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    bool IsElectronicInvoice { get; }
+    bool IsInline { get; init; }
+    override string ToString()
+    string Name { get; init; }
+    string? ContentType { get; init; }
+    string? Description { get; init; }
+    string? Relationship { get; init; }
+    void Deconstruct(out string Name, out ReadOnlyMemory<byte> Data)
+
+abstract record Skan.Block : IEquatable<Block>
+    BlockRole Role { get; init; }
+    Bounds? Bounds { get; init; }
+    bool IsRecognized { get; init; }
+    double? Confidence { get; init; }
+    int? Page { get; init; }
+    protected Block(Block original)
+    protected virtual Type EqualityContract { get; }
+
+enum Skan.BlockRole
+    Body = 0
+    Comment = 4
+    Footnote = 3
+    Forwarded = 7
+    PageFooter = 2
+    PageHeader = 1
+    Quoted = 6
+    Signature = 8
+    SpeakerNotes = 5
+
+readonly struct Skan.Bounds : IEquatable<Bounds>
+    Bounds Union(Bounds other)
+    Bounds(double Left, double Top, double Right, double Bottom)
+    double Bottom { get; init; }
+    double Height { get; }
+    double Left { get; init; }
+    double Right { get; init; }
+    double Top { get; init; }
+    double Width { get; }
+    override string ToString()
+    void Deconstruct(out double Left, out double Top, out double Right, out double Bottom)
+
+sealed record Skan.Change : IEquatable<Change>
+    Change(ChangeKind Kind, string Text)
+    ChangeKind Kind { get; init; }
+    DateTimeOffset? Date { get; init; }
+    TextPosition? At { get; init; }
+    int Length { get; }
+    string Text { get; init; }
+    string? Author { get; init; }
+    void Deconstruct(out ChangeKind Kind, out string Text)
+
+enum Skan.ChangeKind
+    Deleted = 1
+    Inserted = 0
+    MovedFrom = 2
+    MovedTo = 3
+
+sealed record Skan.Chunk : IEquatable<Chunk>
+    BlockRole Role { get; init; }
+    Chunk(int Index, string Text)
+    IReadOnlyList<PageArea> Areas { get; init; }
+    IReadOnlyList<string> Headings { get; init; }
+    bool IsRecognized { get; init; }
+    int FirstBlock { get; init; }
+    int Index { get; init; }
+    int LastBlock { get; init; }
+    int Repeated { get; init; }
+    int Tokens { get; init; }
+    int? LastPage { get; init; }
+    int? Page { get; init; }
+    string Text { get; init; }
+    string? Address { get; init; }
+    string? LastAddress { get; init; }
+    void Deconstruct(out int Index, out string Text)
+
+sealed record Skan.ChunkOptions : IEquatable<ChunkOptions>
+    ChunkOptions()
+    Func<string, int> CountTokens { get; init; }
+    MarkdownOptions Markdown { get; init; }
+    bool IncludeAddress { get; init; }
+    bool IncludeHeadings { get; init; }
+    bool KeepProvisions { get; init; }
+    int MaxTokens { get; init; }
+    int MinTokens { get; init; }
+    int Overlap { get; init; }
+    static ChunkOptions Default { get; }
+    static int EstimateTokens(string text)
+
+sealed record Skan.Code : TextBlock, IEquatable<Code>
+    Code(string Text)
+    void Deconstruct(out string Text)
+
+sealed record Skan.Comment : IEquatable<Comment>
+    Comment(string Text)
+    DateTimeOffset? Date { get; init; }
+    IReadOnlyList<int> Blocks { get; init; }
+    TextPosition? From { get; init; }
+    TextPosition? To { get; init; }
+    bool IsResolved { get; init; }
+    int? Page { get; init; }
+    int? ReplyTo { get; init; }
+    string Text { get; init; }
+    string? Address { get; init; }
+    string? Author { get; init; }
+    void Deconstruct(out string Text)
+
+sealed record Skan.CompareOptions : IEquatable<CompareOptions>
+    CompareOptions()
+    bool Comments { get; init; }
+    bool Exact { get; init; }
+    bool PageHeadersAndFooters { get; init; }
+    int Context { get; init; }
+    int MaxDifferences { get; init; }
+    long MaxWork { get; init; }
+    static CompareOptions Default { get; }
+
+sealed record Skan.ComparisonMarkdownOptions : IEquatable<ComparisonMarkdownOptions>
+    ComparisonMarkdownOptions()
+    int MaxCharacters { get; init; }
+    int MaxCharactersOfText { get; init; }
+    static ComparisonMarkdownOptions Default { get; }
+
+enum Skan.DecimalMark
+    Comma = 1
+    Point = 2
+    Unknown = 0
+
+sealed record Skan.Difference : IEquatable<Difference>
+    Difference(DifferenceKind Kind, DifferenceSide Before, DifferenceSide After)
+    DifferenceKind Kind { get; init; }
+    DifferenceSide After { get; init; }
+    DifferenceSide Before { get; init; }
+    bool NumbersDiffer { get; init; }
+    string Lead { get; init; }
+    string Trail { get; init; }
+    void Deconstruct(out DifferenceKind Kind, out DifferenceSide Before, out DifferenceSide After)
+
+enum Skan.DifferenceKind
+    Added = 0
+    Changed = 2
+    Moved = 3
+    Removed = 1
+
+sealed record Skan.DifferenceSide : IEquatable<DifferenceSide>
+    DifferenceSide(string Text)
+    IReadOnlyList<PageArea> Areas { get; init; }
+    IReadOnlyList<QuoteRange> Ranges { get; init; }
+    int? LastPage { get; init; }
+    int? Page { get; init; }
+    string Text { get; init; }
+    string? Address { get; init; }
+    void Deconstruct(out string Text)
+
+sealed record Skan.Document : IEquatable<Document>
+    DecimalMark FindDecimalMark()
+    Document WithRecognized(IEnumerable<RecognizedPage> pages, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    Document()
+    DocumentInfo Info { get; init; }
+    IReadOnlyList<Attachment> Attachments { get; init; }
+    IReadOnlyList<Block> Blocks { get; init; }
+    IReadOnlyList<Change> Changes { get; init; }
+    IReadOnlyList<Chunk> Chunks(ChunkOptions? options = null)
+    IReadOnlyList<Comment> Comments { get; init; }
+    IReadOnlyList<Document> ByPage()
+    IReadOnlyList<DocumentPage> Pages { get; init; }
+    IReadOnlyList<HiddenText> Hidden { get; init; }
+    IReadOnlyList<QuoteMatch> Locate(string quote, LocateOptions? options = null)
+    IReadOnlyList<QuoteMatch> LocateDate(DateOnly value, int maxMatches = 100)
+    IReadOnlyList<QuoteMatch> LocateNumber(decimal value, int maxMatches = 100)
+    IReadOnlyList<SignatureClaim> Signatures { get; init; }
+    IReadOnlyList<Warning> Warnings { get; init; }
+    MailInfo? Mail { get; init; }
+    ProvisionTree Provisions()
+    bool IsEncrypted { get; init; }
+    int? PageCount { get; init; }
+    override string ToString()
+    required DocumentFormat Format { get; init; }
+    static Document FromJson(string json, ReadLimits? limits = null)
+    static DocumentFormat? DetectFormat(ReadOnlyMemory<byte> data, string? fileName = null)
+    static ReadResult Read(ReadOnlyMemory<byte> data, ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    static Task<ReadResult> ReadAsync(Stream content, ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    static Task<ReadResult> ReadFileAsync(string path, ReadOptions? options = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+    string TextOf(Comment comment)
+    string ToJson(JsonOptions options)
+    string ToJson(bool indented = false)
+    string ToMarkdown(MarkdownOptions? options = null)
+    string ToText(bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true)
+
+sealed record Skan.DocumentComparison : IEquatable<DocumentComparison>
+    IReadOnlyList<Difference> Differences { get; }
+    IReadOnlyList<Warning> NewerWarnings { get; }
+    IReadOnlyList<Warning> OlderWarnings { get; }
+    bool IsRough { get; }
+    double Likeness { get; }
+    int Omitted { get; }
+    int OmittedInNumbers { get; }
+    int Renumbered { get; }
+    override string ToString()
+    static DocumentComparison Compare(Document older, Document newer, CompareOptions? options = null, CancellationToken cancellationToken = default)
+    string ToJson(bool indented = false)
+    string ToMarkdown(ComparisonMarkdownOptions? options = null)
+
+enum Skan.DocumentFormat
+    Csv = 12
+    Doc = 8
+    Docx = 1
+    Eml = 13
+    Epub = 10
+    Html = 11
+    Msg = 14
+    Odp = 7
+    Ods = 6
+    Odt = 5
+    Pdf = 0
+    Pptx = 4
+    Rtf = 9
+    Signed = 17
+    Text = 15
+    Xls = 3
+    Xlsx = 2
+    Xml = 16
+
+sealed record Skan.DocumentInfo : IEquatable<DocumentInfo>
+    DateTimeOffset? Created { get; init; }
+    DateTimeOffset? Modified { get; init; }
+    DocumentInfo()
+    string? Author { get; init; }
+    string? Keywords { get; init; }
+    string? Language { get; init; }
+    string? Producer { get; init; }
+    string? Subject { get; init; }
+    string? Title { get; init; }
+
+sealed record Skan.DocumentPage : IEquatable<DocumentPage>
+    DocumentPage(int Number)
+    IReadOnlyList<Bounds> ScannedParts { get; init; }
+    IReadOnlyList<Word> Words { get; init; }
+    PageContent Content { get; init; }
+    bool IsRecognized { get; init; }
+    bool NeedsOcr { get; }
+    double Height { get; init; }
+    double Width { get; init; }
+    int Number { get; init; }
+    string? Name { get; init; }
+    void Deconstruct(out int Number)
+
+sealed record Skan.Heading : TextBlock, IEquatable<Heading>
+    Heading(string Text, int Level)
+    int Level { get; init; }
+    void Deconstruct(out string Text, out int Level)
+
+enum Skan.HiddenReason
+    Clipped = 6
+    Covered = 5
+    Invisible = 0
+    Marked = 4
+    NotDrawn = 7
+    OutsidePage = 3
+    SameColour = 1
+    TooSmall = 2
+
+sealed record Skan.HiddenText : IEquatable<HiddenText>
+    Bounds? Bounds { get; init; }
+    HiddenReason Reason { get; init; }
+    HiddenText(string Text, HiddenReason Reason)
+    int? Page { get; init; }
+    string Text { get; init; }
+    void Deconstruct(out string Text, out HiddenReason Reason)
+
+enum Skan.HiddenTextMode
+    Keep = 1
+    Separate = 0
+
+sealed record Skan.JsonOptions : IEquatable<JsonOptions>
+    JsonOptions()
+    bool Data { get; init; }
+    bool Indented { get; init; }
+    bool Words { get; init; }
+    static JsonOptions Default { get; }
+
+sealed record Skan.ListItem : TextBlock, IEquatable<ListItem>
+    ListItem(string Text)
+    int Level { get; init; }
+    string? Marker { get; init; }
+    void Deconstruct(out string Text)
+
+sealed record Skan.LocateOptions : IEquatable<LocateOptions>
+    LocateOptions()
+    bool IgnoreCase { get; init; }
+    bool PartsOfWords { get; init; }
+    int MaxMatches { get; init; }
+    static LocateOptions Default { get; }
+
+sealed record Skan.MailInfo : IEquatable<MailInfo>
+    DateTimeOffset? Date { get; init; }
+    MailInfo()
+    string? Cc { get; init; }
+    string? From { get; init; }
+    string? Subject { get; init; }
+    string? To { get; init; }
+
+sealed record Skan.MarkdownOptions : IEquatable<MarkdownOptions>
+    MarkdownOptions()
+    TableStyle Tables { get; init; }
+    bool Changes { get; init; }
+    bool MailMarkers { get; init; }
+    bool PageHeadersAndFooters { get; init; }
+    bool PageMarkers { get; init; }
+    bool QuotedMails { get; init; }
+    bool Signatures { get; init; }
+    bool Styles { get; init; }
+    static MarkdownOptions Default { get; }
+
+readonly struct Skan.PageArea : IEquatable<PageArea>
+    Bounds Bounds { get; init; }
+    PageArea(int Page, Bounds Bounds)
+    int Page { get; init; }
+    void Deconstruct(out int Page, out Bounds Bounds)
+
+enum Skan.PageContent
+    Drawing = 5
+    Empty = 4
+    Scan = 1
+    ScanWithText = 2
+    Text = 0
+    Unreadable = 3
+
+abstract class Skan.PagesResult
+
+sealed class Skan.PagesResult.Done : PagesResult
+    ReadOnlyMemory<byte> Data { get; }
+    override string ToString()
+
+sealed class Skan.PagesResult.Rejected : PagesResult
+    ReadRejection Reason { get; }
+    override string ToString()
+    string Message { get; }
+
+sealed record Skan.Paragraph : TextBlock, IEquatable<Paragraph>
+    Paragraph(string Text)
+    void Deconstruct(out string Text)
+
+static class Skan.PdfPages
+    static PagesResult Take(ReadOnlyMemory<byte> pdf, IEnumerable<int> pages, string? password = null, ReadLimits? limits = null, CancellationToken cancellationToken = default)
+
+sealed record Skan.Picture : Block, IEquatable<Picture>
+    Picture()
+    ReadOnlyMemory<byte> Data { get; init; }
+    int? PixelHeight { get; init; }
+    int? PixelWidth { get; init; }
+    string? ContentType { get; init; }
+    string? Description { get; init; }
+
+sealed class Skan.Provision
+    IReadOnlyList<PageArea> Areas { get; }
+    IReadOnlyList<Provision> Children { get; }
+    Provision? Parent { get; }
+    ProvisionKind Kind { get; }
+    bool IsQuoted { get; }
+    int End { get; }
+    int FirstBlock { get; }
+    int LastBlock { get; }
+    int Start { get; }
+    int? LastPage { get; }
+    int? Page { get; }
+    override string ToString()
+    string Address { get; }
+    string Number { get; }
+    string Path { get; }
+    string ToText()
+    string? Title { get; }
+
+enum Skan.ProvisionKind
+    Annex = 0
+    Article = 7
+    Book = 2
+    Chapter = 5
+    Clause = 9
+    Division = 4
+    Indent = 14
+    Item = 13
+    Letter = 12
+    Paragraph = 10
+    Part = 1
+    Point = 11
+    Section = 8
+    Subchapter = 6
+    Title = 3
+
+sealed class Skan.ProvisionTree
+    IReadOnlyList<Provision> All { get; }
+    IReadOnlyList<Provision> Find(string address)
+    IReadOnlyList<Provision> Roots { get; }
+    Provision? At(QuoteMatch match)
+    Provision? At(int block, int character = 0)
+    bool IsEmpty { get; }
+    int Count { get; }
+    string ToJson(bool indented = false)
+
+sealed record Skan.QuoteMatch : IEquatable<QuoteMatch>
+    IReadOnlyList<PageArea> Areas { get; init; }
+    IReadOnlyList<QuoteRange> Ranges { get; init; }
+    QuoteMatch(QuoteMatchKind Kind, string Text)
+    QuoteMatchKind Kind { get; init; }
+    bool IsRecognized { get; init; }
+    int? LastPage { get; init; }
+    int? Page { get; init; }
+    string Text { get; init; }
+    void Deconstruct(out QuoteMatchKind Kind, out string Text)
+
+enum Skan.QuoteMatchKind
+    Exact = 0
+    IgnoringCase = 2
+    Normalized = 1
+    Uncertain = 3
+
+readonly struct Skan.QuoteRange : IEquatable<QuoteRange>
+    QuoteRange(int Block, int Start, int Length)
+    int Block { get; init; }
+    int Length { get; init; }
+    int Start { get; init; }
+    int? Cell { get; init; }
+    void Deconstruct(out int Block, out int Start, out int Length)
+
+sealed record Skan.ReadLimits : IEquatable<ReadLimits>
+    IReadOnlySet<DocumentFormat> Formats { get; init; }
+    ReadLimits()
+    int MaxBytes { get; init; }
+    int MaxCharacters { get; init; }
+    int MaxPages { get; init; }
+    long MaxUnpackedBytes { get; init; }
+    long MaxWork { get; init; }
+    static ReadLimits Default { get; }
+
+sealed record Skan.ReadOptions : IEquatable<ReadOptions>
+    HiddenTextMode HiddenText { get; init; }
+    ReadOptions()
+    bool PictureData { get; init; }
+    bool Words { get; init; }
+    int FirstPage { get; init; }
+    int? LastPage { get; init; }
+    static ReadOptions Default { get; }
+    string? Charset { get; init; }
+    string? FileName { get; init; }
+    string? Password { get; init; }
+
+enum Skan.ReadRejection
+    Damaged = 7
+    Empty = 0
+    FormatNotAllowed = 3
+    NoSuchPage = 8
+    Password = 5
+    TooLarge = 6
+    TooManyBytes = 1
+    UnknownFormat = 2
+    Unsupported = 4
+
+abstract class Skan.ReadResult
+
+sealed class Skan.ReadResult.Done : ReadResult
+    Document Document { get; }
+    override string ToString()
+
+sealed class Skan.ReadResult.Rejected : ReadResult
+    ReadRejection Reason { get; }
+    override string ToString()
+    string Message { get; }
+
+sealed record Skan.RecognizedPage : IEquatable<RecognizedPage>
+    IReadOnlyList<Bounds> Lines { get; init; }
+    IReadOnlyList<Word> Words { get; init; }
+    RecognizedPage(int Number)
+    double Height { get; init; }
+    double Width { get; init; }
+    int Number { get; init; }
+    string? Text { get; init; }
+    void Deconstruct(out int Number)
+
+sealed record Skan.SignatureClaim : IEquatable<SignatureClaim>
+    DateTimeOffset? ClaimedDate { get; init; }
+    IReadOnlyList<string> Files { get; init; }
+    SignatureClaim(SignatureKind Kind)
+    SignatureCoverage Coverage { get; init; }
+    SignatureKind Kind { get; init; }
+    int? Page { get; init; }
+    string? ClaimedIssuer { get; init; }
+    string? ClaimedOrganization { get; init; }
+    string? ClaimedSigner { get; init; }
+    string? Location { get; init; }
+    string? Reason { get; init; }
+    void Deconstruct(out SignatureKind Kind)
+
+enum Skan.SignatureCoverage
+    EarlierVersion = 2
+    PartOfFile = 3
+    Unknown = 0
+    WholeFile = 1
+
+enum Skan.SignatureKind
+    Cms = 1
+    Pdf = 0
+    Timestamp = 3
+    Xml = 2
+
+sealed record Skan.Table : Block, IEquatable<Table>
+    IReadOnlyList<TableCell> Cells { get; init; }
+    IReadOnlyList<TableRecord> Records(DecimalMark otherwise = DecimalMark.Unknown)
+    IReadOnlyList<decimal?> Values(DecimalMark otherwise = DecimalMark.Unknown)
+    Table(int RowCount, int ColumnCount, IReadOnlyList<TableCell> Cells)
+    TableCell? this[int row, int column] { get; }
+    int ColumnCount { get; init; }
+    int HeaderRows { get; init; }
+    int RowCount { get; init; }
+    int? LastPage { get; init; }
+    string ToCsv(char separator = ,)
+    string ToHtml()
+    string ToMarkdown()
+    string ToRecordsJson(DecimalMark otherwise = DecimalMark.Unknown)
+    string? Name { get; init; }
+    void Deconstruct(out int RowCount, out int ColumnCount, out IReadOnlyList<TableCell> Cells)
+
+sealed record Skan.TableCell : IEquatable<TableCell>
+    Bounds? Bounds { get; init; }
+    IReadOnlyList<TextSpan> Spans { get; init; }
+    TableCell(int Row, int Column, string Text)
+    double? Number { get; init; }
+    int Column { get; init; }
+    int ColumnSpan { get; init; }
+    int Row { get; init; }
+    int RowSpan { get; init; }
+    int? Page { get; init; }
+    string Text { get; init; }
+    string? Address { get; init; }
+    string? Formula { get; init; }
+    void Deconstruct(out int Row, out int Column, out string Text)
+
+sealed record Skan.TableField : IEquatable<TableField>
+    IReadOnlyList<string> Header { get; init; }
+    TableField(int Cell, int Column, string Name, string Text)
+    decimal? Value { get; init; }
+    int Cell { get; init; }
+    int Column { get; init; }
+    string Name { get; init; }
+    string Text { get; init; }
+    void Deconstruct(out int Cell, out int Column, out string Name, out string Text)
+
+sealed record Skan.TableRecord : IEquatable<TableRecord>
+    IReadOnlyList<TableField> Fields { get; init; }
+    TableField? this[string name] { get; }
+    TableRecord(int Row, string? Label, IReadOnlyList<TableField> Fields)
+    int Row { get; init; }
+    string? Label { get; init; }
+    void Deconstruct(out int Row, out string? Label, out IReadOnlyList<TableField> Fields)
+
+enum Skan.TableStyle
+    Html = 1
+    HtmlWhenMerged = 2
+    Pipes = 0
+
+abstract record Skan.TextBlock : Block, IEquatable<TextBlock>
+    IReadOnlyList<TextPart> Parts { get; init; }
+    IReadOnlyList<TextSpan> Spans { get; init; }
+    protected TextBlock(TextBlock original)
+    protected TextBlock(string Text)
+    protected override Type EqualityContract { get; }
+    string Text { get; init; }
+    void Deconstruct(out string Text)
+
+readonly struct Skan.TextPart : IEquatable<TextPart>
+    PageArea Area { get; init; }
+    TextPart(int Start, int Length, PageArea Area)
+    int Length { get; init; }
+    int Start { get; init; }
+    void Deconstruct(out int Start, out int Length, out PageArea Area)
+
+readonly struct Skan.TextPosition : IEquatable<TextPosition>
+    TextPosition(int Block, int Offset)
+    int Block { get; init; }
+    int Offset { get; init; }
+    int? Column { get; init; }
+    int? Row { get; init; }
+    void Deconstruct(out int Block, out int Offset)
+
+readonly struct Skan.TextSpan : IEquatable<TextSpan>
+    TextSpan(int Start, int Length, TextStyle Style)
+    TextStyle Style { get; init; }
+    int Length { get; init; }
+    int Start { get; init; }
+    string? Link { get; init; }
+    void Deconstruct(out int Start, out int Length, out TextStyle Style)
+
+enum Skan.TextStyle
+    Bold = 1
+    Code = 32
+    Italic = 2
+    None = 0
+    Strikethrough = 4
+    Subscript = 16
+    Superscript = 8
+
+sealed record Skan.Warning : IEquatable<Warning>
+    Warning(WarningKind Kind, string Message)
+    WarningKind Kind { get; init; }
+    int? Page { get; init; }
+    string Message { get; init; }
+    void Deconstruct(out WarningKind Kind, out string Message)
+
+enum Skan.WarningKind
+    Damaged = 2
+    HiddenText = 4
+    LeftOut = 3
+    NeedsOcr = 0
+    UnreadableText = 1
+
+readonly struct Skan.Word : IEquatable<Word>
+    Bounds Bounds { get; init; }
+    Word(string Text, Bounds Bounds)
+    bool IsRecognized { get; init; }
+    double? Confidence { get; init; }
+    string Text { get; init; }
+    void Deconstruct(out string Text, out Bounds Bounds)
+

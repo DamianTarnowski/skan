@@ -1,0 +1,13 @@
+sealed class Skan.DataIngestion.DocumentRejectedException : Exception
+    DocumentRejectedException(ReadRejection reason, string message)
+    ReadRejection Reason { get; }
+
+sealed class Skan.DataIngestion.SkanDocumentReader : IngestionDocumentReader
+    Action<string, Document>? OnRead { get; init; }
+    SkanDocumentReader(ReadOptions? options = null, ReadLimits? limits = null)
+    bool PageHeadersAndFooters { get; init; }
+    bool QuotedMails { get; init; }
+    bool Signatures { get; init; }
+    override Task<IngestionDocument> ReadAsync(Stream source, string identifier, string mediaType, CancellationToken cancellationToken = default)
+    static IngestionDocument Convert(Document document, string identifier, bool pageHeadersAndFooters = false, bool quotedMails = true, bool signatures = true)
+
