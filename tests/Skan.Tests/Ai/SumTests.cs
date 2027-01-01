@@ -166,6 +166,16 @@ public class SumTests
     [InlineData("Assets | 2030 | 2031\nCash | 7 431 | 6 980\nof which in the tower | - | 210\nLamps | 51 200 | 49 870\nTotal | 58 631 | 56 850", "4:1 4:2")]
     // Numbers that are too short to mean anything.
     [InlineData("Team | Won | Lost\nNorth | 2 | 1\nSouth | 3 | 4\nEast | 5 | 7", "")]
+    // The parts stand under a heading, and what is over it is of another total.
+    [InlineData("Item | Budget | Actual\nRent | 1000 | 800\nPay | 900 | 400\nTax | 600 | 300\nRevenue | |\nTotal revenue | 2500 | 1200\nSales | 1200 | 700\nFees | 1300 | 500", "5:1 5:2")]
+    // An average near to the sum, because one part is much the largest or the other is nought.
+    [InlineData("Item | Units | Net | Average price\nA | 99 | 99000 | 1000\nB | 1 | 20 | 20\nTotal | 100 | 99020 | 990.20", "3:1 3:2")]
+    [InlineData("Item | Units | Net | Average price\nA | 999 | 999000 | 1000\nB | 1 | 5 | 5\nTotal | 1000 | 999005 | 999.005", "3:1 3:2")]
+    [InlineData("Item | Units | Weight | Net | Average price\nSold | 900 | 4500 | 900000 | 1000\nFree | 100 | 500 | 0 | 0\nTotal | 1000 | 5000 | 900000 | 900", "3:1 3:2")]
+    // A line that is taken away, and one that has words where the others have numbers.
+    [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | n/a | 100\nTotal | 7000 | 1400", "4:1")]
+    [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | - | 100\nTotal | 7000 | 1400", "4:1")]
+    [InlineData("Branch | Sales | Unique clients\nA | 3000 | 1000\nB | 4000 | 500\nLess: overlap | n/a | 100\nTotal | 7000 | 1450", "4:1")]
     // A part that could not be read.
     [InlineData("Costs | 2029 | 2030\nOil | 5 210 | 6 100\nGlass | 1 874 | see note\nLamps | 3 000 | 1 000\nTotal | 10 084 | 9 331", "4:1")]
     public void What_is_not_said(string rows, string expected) => Assert.Equal(expected, Of(Rows(rows)));
@@ -183,7 +193,10 @@ public class SumTests
         var both = DocumentTools.For(With(Rows("Costs | 2029 | 2030 | 2031 | Total\nOil | 5 210 | 6 100 | 7 205 | 18 515\nGlass | 1 874 | 2 231 | 1 102 | 5 207\nLamps | 3 300 | 3 100 | 3 010 | 9 410\nTotal | 10 384 | 11 431 | 11 317 | 33 192")));
         var text = (await both.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString()!;
         Assert.Equal(text.IndexOf("33192 where", StringComparison.Ordinal), text.LastIndexOf("33192 where", StringComparison.Ordinal));
-        Assert.Contains("33192 where the parts give 33132", text);
+        Assert.Contains("33192 where the parts give 33132 (", text);
+        // And when the two do not give the same, with both.
+        var unlike = DocumentTools.For(With(Rows("Item | Net | Tax | Gross\nA | 10000 | 1000 | 11000\nB | 20000 | 2100 | 22100\nC | 35000 | 3100 | 38100\nD | 40000 | - | 40500\nTotal | 105000 | 6200 | 112000")));
+        Assert.Contains("112000 where the parts give 111700 down the column and 111200 across the row (table 1, row 6)", (await unlike.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString());
         var right = DocumentTools.For(With(Rows("Costs | 2029 | 2030\nOil | 5 210 | 6 100\nGlass | 1 874 | 2 231\nTotal | 7 084 | 8 331")));
         Assert.DoesNotContain("not the sum", (await right.Single(t => t.Name == "read_document").InvokeAsync(new(), token))!.ToString());
     }

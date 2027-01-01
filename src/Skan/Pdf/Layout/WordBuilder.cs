@@ -184,24 +184,24 @@ internal static class WordBuilder
         var usual = gaps.Count >= 4 && gaps[gaps.Count / 2] is > 0 and < 0.45 and var middle ? middle : 0;
         var limit = usual > 0.05 ? usual + Gap : Gap;
         if (spaces * 12 > row.Length) limit = Math.Max(limit, usual + 0.2); // the file does draw its spaces
-        var from = 0;
+        var (from, isAfterSpace) = (0, false);
         for (var i = 0; i < row.Length; i++)
         {
             ref readonly var g = ref glyphs[row[i].Index];
             if (IsSpace(g.Text))
             {
-                Add(glyphs, row[from..i], angle, words);
-                from = i + 1;
+                Add(glyphs, row[from..i], angle, words, isAfterSpace, isBeforeSpace: true);
+                (from, isAfterSpace) = (i + 1, true);
             }
             else if (i > from)
             {
                 var gap = (row[i].Left - row[i - 1].Right) / Math.Max(0.1, Math.Min(g.Size, glyphs[row[i - 1].Index].Size));
                 if (gap <= (AreLeaders(glyphs[row[i - 1].Index], g) ? 1 : limit) && gap >= -1.5 && !Differs(glyphs[row[i - 1].Index], g)) continue;
-                Add(glyphs, row[from..i], angle, words);
-                from = i;
+                Add(glyphs, row[from..i], angle, words, isAfterSpace, isBeforeSpace: false);
+                (from, isAfterSpace) = (i, false);
             }
         }
-        Add(glyphs, row[from..], angle, words);
+        Add(glyphs, row[from..], angle, words, isAfterSpace, isBeforeSpace: false);
     }
 
     /// <summary>A small raised figure that touches a word is a word of its own, so that it can be told from the digits of the text.</summary>
@@ -212,7 +212,7 @@ internal static class WordBuilder
 
     private static bool IsDigits(string text) => text.Length > 0 && char.IsAsciiDigit(text[0]);
 
-    private static void Add(ReadOnlySpan<Glyph> glyphs, ReadOnlySpan<Placed> part, short angle, List<LayoutWord> words)
+    private static void Add(ReadOnlySpan<Glyph> glyphs, ReadOnlySpan<Placed> part, short angle, List<LayoutWord> words, bool isAfterSpace, bool isBeforeSpace)
     {
         if (part.IsEmpty) return;
         var text = new StringBuilder(part.Length);
@@ -244,7 +244,7 @@ internal static class WordBuilder
         words.Add(new()
         {
             Text = word, Left = left, Right = right, Base = part[0].Base, Size = size, Top = top, Bottom = bottom, Angle = angle, Mark = glyphs[part[0].Index].Mark,
-            IsBold = bold * 2 > part.Length, IsItalic = italic * 2 > part.Length, IsMono = mono == part.Length,
+            IsBold = bold * 2 > part.Length, IsItalic = italic * 2 > part.Length, IsMono = mono == part.Length, IsAfterSpace = isAfterSpace, IsBeforeSpace = isBeforeSpace,
         });
     }
 

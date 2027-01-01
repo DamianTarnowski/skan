@@ -47,6 +47,7 @@ internal sealed class TableSums
     private readonly double[] _rooms; // how far rounding may have moved each
     private readonly double _finest; // how many decimals the table has at most: a number says no more than its digits and these
     private readonly Dictionary<(int Cell, bool IsAcross), TableSum> _found = [];
+    private readonly HashSet<int> _texts = [], _dashes = []; // rows without an amount: with some text, and with a dash where others have a number
     private long _left = MostWork;
 
     private TableSums(Table table, DecimalMark mark)
@@ -170,7 +171,11 @@ internal sealed class TableSums
         {
             var cell = cells[i];
             var (own, other) = isAcross ? (cell.Column, cell.Row) : (cell.Row, cell.Column);
-            if (!lineAt.TryGetValue(own, out var at)) continue;
+            if (!lineAt.TryGetValue(own, out var at))
+            {
+                if (!isAcross && !string.IsNullOrWhiteSpace(cell.Text)) (IsEmpty(cell.Text) ? _dashes : _texts).Add(own);
+                continue;
+            }
             if (_values[i] is null && !lines[at].IsNamed && cell.Text.Length is > 0 and < MostNames) lines[at].IsNamed = IsTotal(cell.Text);
             if (!placeAt.TryGetValue(other, out var place) || _values[i] is not null && !IsAmount(i)) continue;
             lines[at].Cells[place] = i;
@@ -262,7 +267,10 @@ internal sealed class TableSums
         private static decimal UnitOf(sbyte places) => new(1, 0, 0, false, (byte)places);
 
         /// <summary>Whether a number may be meant as the sum and be wrong. An average or a share stands between its parts, and a sum of numbers of one sign does not.</summary>
-        public readonly bool IsNear(decimal printed) => Sum != 0 && printed > 0 == Sum > 0 && Math.Abs(printed) * 5 > Math.Abs(Sum) * 3 && Math.Abs(printed) * 3 < Math.Abs(Sum) * 5 && !(Least > 0 && printed <= Most) && !(Most < 0 && printed >= Least);
+        public readonly bool IsNear(decimal printed) => Sum != 0 && printed > 0 == Sum > 0 && Math.Abs(printed) * 5 > Math.Abs(Sum) * 3 && Math.Abs(printed) * 3 < Math.Abs(Sum) * 5 && !IsBetween(printed);
+
+        /// <summary>Whether all parts have one sign and a number is not beyond the largest of them.</summary>
+        public readonly bool IsBetween(decimal printed) => Least > 0 && printed <= Most || Most < 0 && printed >= Least;
 
         /// <summary>Whether a number has digits enough that it is worth a doubt: 5 under 4 and 4 may be anything.</summary>
         public readonly bool IsLong(decimal printed, sbyte places) => Math.Abs(printed) >= 100 * Unit(places);
@@ -321,11 +329,11 @@ internal sealed class TableSums
             for (; added < _parts.Count; added++) Add(lines[_parts[added]]);
             var found = Weigh(total);
             // The more groups are tried, the sooner one fits by chance; the one that goes up to the last total or heading is no guess.
-            var evidence = found.Evidence - Math.Min(Math.Log10(_parts.Count), total.IsNamed && IsWhole(lines, last, i, isAcross) ? Whole : double.MaxValue);
+            var evidence = found.Evidence - Math.Min(Math.Log10(_parts.Count), total.IsNamed && IsWhole(lines, at, last, i, isAcross) ? Whole : double.MaxValue);
             Explain(total, evidence);
             if (evidence <= bestEvidence || !IsTotal(found, total.IsNamed, isAcross)) continue;
             bestEvidence = evidence;
-            isWhole = !isAcross && total.IsNamed && IsWhole(lines, last, i, isAcross);
+            isWhole = !isAcross && total.IsNamed && IsWhole(lines, at, last, i, isAcross);
             matches = found.Matches;
             _best.Clear();
             _best.AddRange(_parts);
@@ -342,8 +350,19 @@ internal sealed class TableSums
     }
 
     /// <summary>Whether a group of lines ends where one would end it who reads the table: at its edge, at another total or at a heading.</summary>
-    private bool IsWhole(List<Line> lines, int last, int next, bool isAcross) =>
-        next < 0 || next >= lines.Count || lines[next].IsNamed || lines[next].Behind is not null || Math.Abs(lines[next].Place - lines[last].Place) > 1 || !isAcross && lines[next].Place < _table.HeaderRows;
+    private bool IsWhole(List<Line> lines, int at, int last, int next, bool isAcross) => (isAcross || !IsParted(lines[at].Place, lines[_parts[0]].Place)) &&
+        (next < 0 || next >= lines.Count || lines[next].IsNamed || lines[next].Behind is not null || Math.Abs(lines[next].Place - lines[last].Place) > 1 || !isAcross && lines[next].Place < _table.HeaderRows);
+
+    /// <summary>Whether a heading stands between a total and the line next to it: then that line is of another group.</summary>
+    private bool IsParted(int total, int part)
+    {
+        var (from, to) = (Math.Min(total, part), Math.Max(total, part));
+        if (to - from > MostBetween) return true;
+        for (var row = from + 1; row < to; row++) if (_texts.Contains(row) && !_dashes.Contains(row)) return true;
+        return false;
+    }
+
+    private const int MostBetween = 20;
 
     private const double Whole = 0.3; // as if two groups had been tried
     private const double Comparable = 1;
@@ -363,7 +382,7 @@ internal sealed class TableSums
         if (column.Count < 2 || ValueAt(total, place) is not { } printed) return default;
         var (cell, gap) = (total.Cells[place], Math.Abs(printed - column.Sum));
         if (gap <= column.Room(printed, _places[cell], IsExact(cell))) return (true, false);
-        return (false, gap > column.Wide(printed, _places[cell], IsExact(cell)) && (column.IsNear(printed) || isSure && gap * 20 < Math.Abs(column.Sum)));
+        return (false, gap > column.Wide(printed, _places[cell], IsExact(cell)) && (column.IsNear(printed) || isSure && gap * 100 < Math.Abs(column.Sum)));
     }
 
     /// <summary>Whether a total is another number than its only part, and still near to it.</summary>
@@ -374,7 +393,25 @@ internal sealed class TableSums
         return gap > column.Wide(printed, _places[cell], IsExact(cell)) && gap * 5 < Math.Abs(column.Sum);
     }
 
-    /// <summary>Whether the gap is that of one line, or of two or three that are not proven to be parts. With more of them nobody can tell.</summary>
+    /// <summary>Whether a number is one total of its line by another, as an average price is: that stands between its parts, and near to their sum when one of them is much the largest.</summary>
+    private bool IsRatio(Line total, int place)
+    {
+        var (places, printed) = (Math.Min(total.Near.Length, MostForRatio), Math.Abs(total.Near[place]));
+        if ((_left -= places * places) < 0) return true;
+        var room = Units[_places[total.Cells[place]]];
+        for (var a = 0; a < places; a++)
+            for (var b = 0; b < places; b++)
+            {
+                if (a == place || b == place || a == b || total.Near[a] == 0 || total.Near[b] == 0) continue;
+                var ratio = Math.Abs(total.Near[a] / total.Near[b]);
+                if (Math.Abs(ratio - printed) <= room || Math.Abs(ratio * 100 - printed) <= room || Math.Abs(ratio * 1000 - printed) <= room) return true;
+            }
+        return false;
+    }
+
+    private const int MostForRatio = 64;
+
+    /// <summary>Whether the gap is that of one line, or of two or three that are not proven to be parts, left out or taken away. With more of them nobody can tell.</summary>
     private bool MayBeWithout(List<Line> lines, bool[] proven, int place, decimal gap, decimal room)
     {
         Span<decimal> unsure = stackalloc decimal[MostUnsure];
@@ -387,10 +424,10 @@ internal sealed class TableSums
             if (count == unsure.Length) return true;
             unsure[count++] = value;
         }
-        for (var which = 1; which < 1 << count; which++)
+        for (int which = 1, all = (int)Math.Pow(3, count); which < all; which++)
         {
             var left = gap;
-            for (var i = 0; i < count; i++) if ((which & 1 << i) != 0) left += unsure[i];
+            for (int i = 0, how = which; i < count; i++, how /= 3) left += how % 3 * unsure[i];
             if (Math.Abs(left) <= room) return true;
         }
         return false;
@@ -459,7 +496,7 @@ internal sealed class TableSums
             for (var k = 0; k < proven.Length; k++)
             {
                 proven[k] |= lines[_best[k]].Near[p] != 0;
-                dashed[k] |= lines[_best[k]].Cells[p] is >= 0 and var at && !string.IsNullOrWhiteSpace(_table.Cells[at].Text);
+                dashed[k] |= lines[_best[k]].Cells[p] is >= 0 and var at && _table.Cells[at].Text is var text && !string.IsNullOrWhiteSpace(text) && (_values[at] is not null || IsEmpty(text)); // and not "n/a"
             }
         }
         var mayDoubt = evidence >= (isWholeGroup ? EnoughNamed : total.IsNamed ? ForDoubtNamed : ForDoubt);
@@ -470,12 +507,12 @@ internal sealed class TableSums
             // Where there is one part, its total is the same number: worth a word only when it is not, and when other columns leave no doubt that this is a total.
             if (column.Count == 1 && !(isWholeGroup && matches > 1 && IsOther(column, total, p))) continue;
             var cell = total.Cells[p];
-            var (parts, isWhole, isDashed) = (new List<int>(column.Count), true, false);
+            var (parts, isWhole, isDashed, hasNought) = (new List<int>(column.Count), true, false, false);
             for (var k = 0; k < _best.Count; k++)
             {
                 var (i, part) = (_best[k], lines[_best[k]].Cells[p]);
                 if (ValueAt(lines[i], p) is not { } value) { isWhole &= part < 0 || IsEmpty(_table.Cells[part].Text); continue; }
-                if (value == 0) continue;
+                if (value == 0) { hasNought = true; continue; }
                 parts.Add(part);
                 isWhole &= proven[k] || dashed[k] && isWholeGroup;
                 isDashed |= !proven[k];
@@ -497,6 +534,8 @@ internal sealed class TableSums
             }
             // A line with a dash where the others add up may be a part or "of which": the number is wrong when it is neither the sum with it nor that without it.
             if (!addsUp && isWhole && isDashed) isWhole = !MayBeWithout(lines, proven, p, printed - sum, column.Wide(printed, _places[cell], IsExact(cell)));
+            // An average counts the noughts too, and stands between the least and the most.
+            if (!addsUp && column.IsBetween(printed) && (column.Count == 1 && hasNought || IsRatio(total, p))) continue;
             // What a sheet works out itself is no mistake of addition, whatever the formula adds up; nor is what other parts explain nearly as well.
             if (!addsUp && !(mayDoubt && kind.Differs && isWhole && _table.Cells[cell].Formula is null && _explained[p] * 2 < evidence && column.IsLong(printed, _places[cell]))) continue;
             var found = new TableSum(cell, printed, IsExact(cell) ? Math.Round(sum, MostPlacesShown) : sum) { Parts = parts, AddsUp = addsUp, IsAcross = isAcross };

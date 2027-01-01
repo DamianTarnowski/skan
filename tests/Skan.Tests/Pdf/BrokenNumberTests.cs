@@ -29,6 +29,13 @@ public sealed class BrokenNumberTests
     [InlineData("(Total 12) Tj /F1 7 Tf (PLN) Tj /F1 12 Tf ( and 1516.) Tj", "Total 12 PLN and 1516.")]
     [InlineData("(Total 1234 and 15 ) Tj 5 Ts (16) Tj 0 Ts ( apart.) Tj", "Total 1234 and 15 16 apart.")]
     [InlineData("(2.) Tj 3 Ts (Lamps and 1516) Tj", "Lamps and 1516")] // an item of a list, and "2." is its mark
+    [InlineData("(2.) Tj 3 Ts (2026 budget) Tj", "2026 budget")]
+    // The number of a note that is hardly raised, a date beside a price, and a space that is drawn and taken back.
+    [InlineData("(Year 2026) Tj /F1 7 Tf 1 Ts (1) Tj", "Year 2026 1")]
+    [InlineData("[(Price 19.99 ) 278] TJ /F1 7 Tf (2026-01-03) Tj", "Price 19.99 2026-01-03")]
+    [InlineData("(Price 19.99) Tj /F1 7 Tf (2026-01-03) Tj", "Price 19.99 2026-01-03")]
+    [InlineData("(Price 19.99) Tj [-75] TJ /F1 9 Tf (2026-01-03) Tj /F1 12 Tf -3 Ts ( payment received) Tj", "Price 19.99 2026-01-03 payment received")]
+    [InlineData("[(Income ) 260] TJ 3 Ts (Tax) Tj", "Income Tax")]
     // What is small and raised against most of the line is joined, also when the line begins higher.
     [InlineData("4 Ts (B.) Tj 0 Ts ( There are [) Tj /F1 9 Tf 3 Ts (*****) Tj /F1 12 Tf 0 Ts (] days) Tj", "B. There are [*****] days")]
     [InlineData("(Total 1234 and 15 ) Tj 5 Ts (16) Tj", "Total 1234 and 15 16")]

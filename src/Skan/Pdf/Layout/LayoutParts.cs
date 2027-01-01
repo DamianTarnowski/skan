@@ -23,12 +23,18 @@ internal sealed class LayoutWord
     /// <summary>Raised or lowered against the rest of its line.</summary>
     public TextStyle Script { get; set; }
 
+    /// <summary>Whether the file has a space before it, or behind it, and not only some white.</summary>
+    public bool IsAfterSpace { get; init; }
+
+    /// <inheritdoc cref="IsAfterSpace"/>
+    public bool IsBeforeSpace { get; init; }
+
     /// <summary>Whether it touches the word before it, as the ² in 109².</summary>
     public bool IsJoined { get; set; }
 
     /// <summary>The same word with something in front of it.</summary>
     public LayoutWord With(string text, double left) =>
-        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link, Confidence = Confidence };
+        new() { Text = text, Left = left, Right = Right, Base = Base, Size = Size, Top = Top, Bottom = Bottom, IsBold = IsBold, IsItalic = IsItalic, IsMono = IsMono, Mark = Mark, Angle = Angle, Link = Link, Confidence = Confidence, IsAfterSpace = IsAfterSpace, IsBeforeSpace = IsBeforeSpace };
 
     public double Middle => (Left + Right) / 2;
     public double Height => Bottom - Top;
@@ -103,46 +109,38 @@ internal sealed class LayoutLine
 
     private static bool IsPageNumber(ReadOnlySpan<char> text) => text.Length is > 0 and < 7 && (!text.ContainsAnyExceptInRange('0', '9') || !text.ContainsAnyExcept("ivxlc"));
 
-    /// <summary>Where most letters of the line stand: the first of them may be set higher.</summary>
-    private double MostlyAt()
-    {
-        var (most, weight) = (Base, 0);
-        foreach (var word in Words)
-        {
-            if (word.Size < 0.85 * Size) continue;
-            var length = word.Text.Length;
-            if (Math.Abs(word.Base - most) <= 0.1 * Size) weight += length;
-            else if (weight >= length) weight -= length;
-            else (most, weight) = (word.Base, length - weight);
-        }
-        return Math.Abs(most - Base) > 0.2 * Size ? most : Base;
-    }
-
     /// <summary>
     /// Whether a word is the rest of the one before it, set higher, lower or smaller, as in 1234 with a small 34 on the same base. Digits go on with digits and letters with letters: a small unit that
-    /// touches its number is a word of its own, and so is what follows "2.".
+    /// touches its number is a word of its own. So is a date beside a price, the small number of a note that is hardly raised, and what follows the "2." of a list.
     /// </summary>
-    private static bool GoesOn(LayoutWord before, LayoutWord word)
+    private static bool GoesOn(LayoutWord before, LayoutWord word, bool isFirst)
     {
-        var (size, largest) = (Math.Min(before.Size, word.Size), Math.Max(before.Size, word.Size));
+        if (before.IsBeforeSpace || word.IsAfterSpace) return false;
+        var (size, largest, moved) = (Math.Min(before.Size, word.Size), Math.Max(before.Size, word.Size), Math.Abs(before.Base - word.Base));
         if (word.Left - before.Right is var gap && !(gap > -0.1 * size && gap < 0.05 * size)) return false;
-        if (IsOfNumber(before.Text[^1]) && IsOfNumber(word.Text[0])) return size < 0.8 * largest || Math.Abs(before.Base - word.Base) > 0.2 * size;
-        return size >= 0.8 * largest && Math.Abs(before.Base - word.Base) > 0.2 * size && char.IsLetter(before.Text[^1]) && char.IsLetter(word.Text[0]);
+        var isMoved = size >= 0.8 * largest && moved > 0.2 * size;
+        if (!IsOfNumber(before.Text[^1]) || !IsOfNumber(word.Text[0])) return isMoved && char.IsLetter(before.Text[^1]) && char.IsLetter(word.Text[0]);
+        if (isFirst && before.Text[^1] == '.' || before.Text.AsSpan(1).ContainsAny(OfDates) || word.Text.AsSpan().ContainsAny(OfDates)) return false;
+        return isMoved || size < 0.8 * largest && moved < 0.04 * largest;
 
         static bool IsOfNumber(char sign) => char.IsAsciiDigit(sign) || sign is ',' or '.';
     }
+
+    private const string OfDates = "-/:\u2013";
 
     /// <summary>Marks what is raised or lowered, once the words are all there, and what touches the word before it.</summary>
     public LayoutLine Finish()
     {
         LeaveOutDots();
-        var most = MostlyAt();
+        // What is small is raised against the large word before it, which may stand higher or lower than the first of the line.
+        var near = Words.Find(w => w.Size >= 0.85 * Size)?.Base ?? Base;
         for (var i = 0; i < Words.Count; i++)
         {
             var word = Words[i];
-            if (word.Size < Size * 0.85 && word.Text.Length <= 12)
+            if (word.Size >= 0.85 * Size) near = word.Base;
+            else if (word.Text.Length <= 12)
             {
-                var rise = (most - word.Base) / Size;
+                var rise = ((Math.Abs(near - Base) > 0.2 * Size ? near : Base) - word.Base) / Size;
                 if (rise > 0.12) word.Script = TextStyle.Superscript;
                 else if (rise < -0.05) word.Script = TextStyle.Subscript;
             }
@@ -157,7 +155,7 @@ internal sealed class LayoutLine
         for (var i = 1; i < Words.Count; i++)
         {
             var word = Words[i];
-            if ((word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size || GoesOn(Words[i - 1], word)) word.IsJoined = true;
+            if ((word.Script != 0 || Words[i - 1].Script != 0) && word.Left - Words[i - 1].Right < 0.12 * Size || GoesOn(Words[i - 1], word, i == 1)) word.IsJoined = true;
         }
         _text = null;
         return this;

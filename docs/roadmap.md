@@ -136,7 +136,7 @@ A mean hides the word that matters most. The number of an invoice, 181301674, ca
 
 Skan has all the others as well, as often as the two see them. Some programs leave out what they take for headers and footers, which is not counted here.
 
-That measure did not see two other ways to lose a number, which were found while 1.0.0 was in use, with small files made to show them. Digits in a smaller font on the same line were set apart, "12 34" for 1234, and digits set five points higher in the same size came before their whole line. Both are repaired. Of 1,748 PDFs the repair changes the text of 4: in a real contract the "th" of "this 5th day of January" had stood in a paragraph of its own, two others are better, and one is a test file with labels strewn over the page. The scores of the benchmark are the same as before; of the tables in papers kept aside one is better, and none worse.
+That measure did not see two other ways to lose a number, which were found while 1.0.0 was in use, with small files made to show them. Digits in a smaller font on the same line were set apart, "12 34" for 1234, and digits set five points higher in the same size came before their whole line. Both are repaired. Of 1,748 PDFs the repair changes the text of 4: in a real contract the "th" of "this 5th day of January" had stood in a paragraph of its own, two others are better, and one is a test file with labels strewn over the page. The scores of the benchmark are the same as before; of the tables in papers kept aside one is better, and none worse. Our first repair was wrong itself: it joined the number of a note to a year, "20261", and a date to the price before it. A test and a reading of the code by another model found that before anybody else did. On one base and without a space, a small digit beside a large one is still taken for a part of the number, as it is for the eye.
 
 These folders are full of files that once broke a program. A few of them Skan still does not read: fonts whose letters have no names that mean anything, and pages where all the text lies outside of what is shown, which it puts into `Hidden`.
 
@@ -343,9 +343,9 @@ Polish and German contracts were only tried on few: 18 public Polish ones and 4 
 
 - We looked up all 12 in the annual reports. None of them adds up as it is printed: one repeats the number of the row above, in one a part has the wrong sign, in one an amount is missing in the table, in one it stands in the row above, in one a part is itself added up wrongly, and in the other seven nothing in the table explains the gap. On the way there were two more, and those were our mistakes. Of the 7 in workbooks, 5 are in one sheet of whole numbers that are off by one to four, and 2 in a sheet that works out prices and keeps no formulas, where we cannot tell.
 - The one in a contract is a real mistake too: 566, 1,195 and 935 are said to be 2,700.
-- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 942 of 1,236 are seen, and 51 more in another total that holds the changed one; in the others 1,875 and 122 of 2,471. The rest stand in tables where too little else adds up to be sure.
+- Does it see mistakes? We changed one digit in the middle of each total in turn. In the reports we used 941 of 1,236 are seen, and 51 more in another total that holds the changed one; in the others 1,872 and 123 of 2,471. The rest stand in tables where too little else adds up to be sure.
 - A table with one column of numbers gives no doubt, for nobody knows whether its last number was meant to be a total. Revenue less costs, and quantity times price, are not looked for.
-- Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 38 in all, nearly all of them right. Among them were a balance of Polish law whose last total was missed, "VAT 23%" taken for a column of shares, and a crash when two threads asked one document for its terms. They are repaired and most are tests now.
+- Two other language models read the code of this and of the terms, and each finding came with an input that went wrong: 38 in all, nearly all of them right. Among them were a balance of Polish law whose last total was missed, "VAT 23%" taken for a column of shares, and a crash when two threads asked one document for its terms. They are repaired and most are tests now. One of them read the last rules once more and found four kinds of right totals that would have been doubted, such as an average price near to the sum because one part is much the largest, and a line that is taken away. These are repaired too, and it cost four of the changed digits above.
 - A sheet of 92,000 cells takes 1 s, all 746 tables of the reports together 2 s. Files made to be slow, with a thousand tables of ones and minus ones, took 94 s before we put a bound on the groups that are tried for one total, and take up to 13 s now. That bound costs 212 of the sums found in workbooks.
 
 ### The same work done by a language model
@@ -445,6 +445,8 @@ The slowest took Skan 2.1 s on the laptop named below, and the largest process h
 
 Damage at random (bytes changed, cut out, doubled) in 6,038 files of all formats, twelve times in each: no exception, no process taken down.
 
+What works on the text of a document was tried in the same way: signs changed, doubled and cut out in contracts and acts, 5,620 times, and then references, terms and totals looked for. That found one exception, for a paragraph that begins with spaces and a reference; it is repaired, and the slowest answer took 0.7 s. Every tool for language models was called on 1,608 files, 21,796 calls: no exception, and the slowest, on a workbook of 646,561 cells, took 1.9 s.
+
 It did find that one damaged scan took 9 seconds when its pictures were asked for. Files built after it did worse: a PDF of 700 bytes with a JBIG2 picture of a thousand million pixels took 17 seconds, and one of 4,882 bytes 74. The decoder went on after the end of the data, and the limit of work counted only one step for 64 pixels. Now a picture ends some time after its data, with a warning, and noise counts for what it costs: the two files are refused after 2 and 7 seconds, the damaged scan takes 0.7, and the worst of 19 such files is refused after 12. All 494 pictures of the 117 files with JBIG2 that we have come out as before.
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
@@ -463,7 +465,7 @@ One thread, a warmed-up process, a laptop with an Intel Core i7-12700H that was 
 
 These times move by a tenth or more from run to run, and by more when the machine is busy. A CSV file of 13.6 MB takes 0.4 s, a book of 352 scanned pages with all its pictures 6.5 s (measured for preview.1).
 
-A program compiled ahead of time (NativeAOT) that reads all the formats, compares and looks for provisions has 13.0 MB on Windows, without a warning from the compiler, and gives the same answers as on the runtime for 5,788 files. The package has 2.1 MB.
+A program compiled ahead of time (NativeAOT) that reads all the formats, compares and looks for provisions has 13.0 MB on Windows, without a warning from the compiler, and gives the same answers as on the runtime for 5,788 files. With references, terms and totals it has 14.0 MB, and the answers are the same for 6,209 files. The package has 2.1 MB.
 
 ## Known gaps
 

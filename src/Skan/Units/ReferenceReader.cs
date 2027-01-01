@@ -102,6 +102,13 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
     private static void Share(string text, List<PrintedReference> to, int first, int count)
     {
         var isSure = TitleEnd(text, to[^1].End) > 0;
+        // "this Section 3 (Fees) and Section 6.10 (Orders) of the Separation Agreement": the first is of this paper, and so is what stands before it.
+        for (var i = count - 1; i >= first; i--)
+        {
+            if (!to[i].IsSelf) continue;
+            for (first = i + 1; first < count && to[first].First == to[i].First;) first++;
+            break;
+        }
         for (var i = first; i < count; i++)
         {
             if (to[i].Whose != Whose.Unsaid) continue;
