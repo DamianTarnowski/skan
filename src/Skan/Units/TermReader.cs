@@ -27,6 +27,9 @@ internal sealed class TermReader
 
     private readonly List<Quoted> _quotes = [];
 
+    /// <summary>Where the words of the text start that was read last, behind "1.1", "(a)" or "Section 3.".</summary>
+    public int First { get; private set; }
+
     /// <param name="text">A paragraph, a list item without its marker, or a cell.</param>
     /// <param name="isInList">Whether it stands in a list of definitions, where "Umowa – niniejsza umowa" is one.</param>
     /// <param name="to">Gets what is found, in the order of the text.</param>
@@ -34,6 +37,7 @@ internal sealed class TermReader
     public void Read(string text, bool isInList, bool isPlain, List<PrintedTerm> to)
     {
         to.Clear();
+        First = AfterNumber(text);
         if (text.Length < 4) return;
         FindQuotes(text);
         for (var i = 0; i < _quotes.Count; i++)
@@ -263,10 +267,10 @@ internal sealed class TermReader
 
     /// <summary>"Affiliate means …" and "Umowa – …" at the start of a paragraph.</summary>
     /// <returns>In a list of definitions the title of the paragraph, "Contractor." before what it is: a term, if there is nothing better.</returns>
-    private static PrintedTerm? AtStart(string text, bool isInList, List<PrintedTerm> to)
+    private PrintedTerm? AtStart(string text, bool isInList, List<PrintedTerm> to)
     {
         PrintedTerm? title = null;
-        var start = AfterNumber(text);
+        var start = First;
         if (start >= text.Length || !char.IsLetterOrDigit(text[start])) return title;
         // "Party A: Lighthouse Ltd."
         if (text.AsSpan(start).StartsWith("Party ") && start + 9 < text.Length && char.IsAsciiLetterUpper(text[start + 6]) && text[start + 7] is ':' or '：' && Spaces(text, start + 8) is var who && who < text.Length)
@@ -571,14 +575,25 @@ internal sealed class TermReader
     // ---- Small things
 
     /// <summary>Whether nothing but a number and a bracket stands before.</summary>
-    private static bool IsStart(string text, int at) => Spaces(text, AfterNumber(text)) >= at || SpeaksOnly(text.AsSpan(0, Math.Min(at, 40)), at);
+    private bool IsStart(string text, int at) => First >= at || SpeaksOnly(text.AsSpan(0, Math.Min(at, 40)), at);
 
     private static bool SpeaksOnly(ReadOnlySpan<char> before, int at) => at <= 40 && before.Trim() is "The term" or "the term" or "Term" or "The terms" or "Pojęcie" or "Der Begriff";
 
-    /// <summary>The place after "1.1", "(a)" or "§ 3." at the start of a paragraph.</summary>
-    public static int AfterNumber(string text)
+    /// <summary>The place after "1.1", "(a)", "§ 3." or "Section 3." at the start of a paragraph.</summary>
+    private static int AfterNumber(string text)
     {
         var at = Spaces(text, 0);
+        if (Word(text, at) is { Length: > 1 and < 14 } label && UnitWords.Starts.ContainsKey(label.ToString().ToUpperInvariant()))
+        {
+            var number = at + label.Length;
+            if (number < text.Length && text[number] == '.') number++;
+            number = Spaces(text, number);
+            var end = number;
+            while (end < text.Length && end - number < 12 && !char.IsWhiteSpace(text[end])) end++;
+            if (end > number && (char.IsAsciiDigit(text[number]) || !text.AsSpan(number, end - number).TrimEnd(".:)").ContainsAnyExcept("IVXLC"))
+                // "Exhibit C sets forth …" is a sentence about the exhibit.
+                && Spaces(text, end) is var behind && !(behind < text.Length && char.IsLower(text[behind]))) at = behind;
+        }
         for (var i = 0; i < 3; i++)
         {
             var (from, digits) = (at, false);

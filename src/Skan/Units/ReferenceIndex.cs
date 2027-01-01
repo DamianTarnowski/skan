@@ -305,11 +305,16 @@ internal sealed class ReferenceIndex
     /// <summary>Whether an annex is a contract of its own, "Exhibit B – Form of License Agreement", so that "this Agreement" in it is that one. "Załącznik nr 1 do umowy" is not.</summary>
     private bool IsPaper(Provision annex)
     {
-        if (_isPaper.TryGetValue(annex, out var known)) return known;
+        if (!_isPaper.TryGetValue(annex, out var known)) _isPaper[annex] = known = IsPaper(_document, _tree.Tongue, annex);
+        return known;
+    }
+
+    internal static bool IsPaper(Document document, Tongue tongue, Provision annex)
+    {
         var last = annex.Children is [var child, ..] ? child.FirstBlock - 1 : annex.LastBlock;
         for (var i = annex.FirstBlock; i <= last && i < annex.FirstBlock + 3; i++)
         {
-            if (_document.Blocks[i] is not TextBlock { Text: var text } || i > annex.FirstBlock && text.Length > LongestTitle) break;
+            if (document.Blocks[i] is not TextBlock { Text: var text } || i > annex.FirstBlock && text.Length > LongestTitle) break;
             var (at, one, two) = (i == annex.FirstBlock ? Math.Min(annex.Start, text.Length) : 0, "", "");
             for (var end = Math.Min(text.Length, at + LongestTitle); at < end;)
             {
@@ -317,16 +322,16 @@ internal sealed class ReferenceIndex
                 var start = at;
                 while (at < text.Length && char.IsLetter(text[at])) at++;
                 var word = text[start..at];
-                if ((char.IsUpper(word[0]) || _tree.Tongue == Tongue.Polish) && PaperOf(word, _tree.Tongue) == Paper.Contract && !IsTo(one) && !IsTo(two)) return _isPaper[annex] = true;
+                if ((char.IsUpper(word[0]) || tongue == Tongue.Polish) && PaperOf(word, tongue) == Paper.Contract && !IsTo(one) && !IsTo(two)) return true;
                 (one, two) = (two, word.ToLowerInvariant());
             }
         }
-        return _isPaper[annex] = false;
+        return false;
 
         static bool IsTo(string word) => word is "do" or "to" or "zu" or "zum" or "zur";
     }
 
-    private static Provision? AnnexOf(Provision? unit)
+    internal static Provision? AnnexOf(Provision? unit)
     {
         for (; unit is not null; unit = unit.Parent)
             if (unit is { Kind: ProvisionKind.Annex, IsWholeDocument: false } and not { Number: "", AnnouncesAct: true }) return unit;

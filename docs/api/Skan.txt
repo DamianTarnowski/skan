@@ -633,6 +633,7 @@ sealed record Skan.TableSum : IEquatable<TableSum>
     IReadOnlyList<int> Parts { get; init; }
     TableSum(int Cell, decimal Printed, decimal Sum)
     bool AddsUp { get; init; }
+    bool IsAcross { get; init; }
     decimal Printed { get; init; }
     decimal Sum { get; init; }
     int Cell { get; init; }

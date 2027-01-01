@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Skan.Extensions.AI;
 
 namespace Skan.Tests.Ai;
@@ -21,6 +22,12 @@ public class TermTests
     [InlineData("Port Ltd. and John Keeper (each, a “Party” and collectively, the “Parties”) agree.", "Party: Port Ltd. and John Keeper | Parties: Port Ltd. and John Keeper")]
     [InlineData("It starts on the day of signing (such date, the “Effective Date”).", "Effective Date: It starts on the day of signing (such date")]
     [InlineData("John Keeper, hereinafter called the Lessor, owns it.", "Lessor: John Keeper")]
+    [InlineData("The program and its text (the SOURCE CODE) belong to the Port (THE PORT AUTHORITY).", "SOURCE CODE: The program and its text")]
+    [InlineData("“Tax” means VAT. The term “Fee” means 7 euros, and “Box” means a box.", "Tax: means VAT. | Fee: means 7 euros, and | Box: means a box.")]
+    [InlineData("Party A: Lighthouse Ltd.", "Party A: Lighthouse Ltd.")]
+    [InlineData("It follows the General Data Protection Regulation (GDPR) and the list (ABC).", "GDPR: General Data Protection Regulation")]
+    [InlineData("Section 1. Affiliate means an entity controlled by a Party.", "Affiliate: means an entity controlled by a Party.")]
+    [InlineData("Section 1. \"Fee\" means 100 euros. \"Tax\" means VAT. \"Term\" means one year.", "Fee: means 100 euros. | Tax: means VAT. | Term: means one year.")]
     public void In_English(string text, string expected) => Assert.Equal(expected, Of(text));
 
     [Theory]
@@ -30,11 +37,18 @@ public class TermTests
     [InlineData("Zgodnie ze specyfikacją warunków zamówienia (dalej: SWZ), a także z umową.", "SWZ: Zgodnie ze specyfikacją warunków zamówienia")]
     [InlineData("Przez siłę wyższą rozumie się zdarzenie, którego nie dało się przewidzieć.", "siłę wyższą: rozumie się zdarzenie, którego nie dało się przewidzieć.")]
     [InlineData("Ilekroć w niniejszym rozdziale jest mowa o najbliższej latarni, należy przez to rozumieć latarnię na tej samej wyspie.", "najbliższej latarni: należy przez to rozumieć latarnię na tej samej wyspie.")]
+    [InlineData("Wykonawca poda numer identyfikacji podatkowej (NIP) i adres (Hel).", "NIP: numer identyfikacji podatkowej")]
+    [InlineData("Za dzień zapłaty uznaje się dzień obciążenia rachunku.", "dzień zapłaty: uznaje się dzień obciążenia rachunku.")]
+    [InlineData("z Janem Latarnikiem, zwanym w treści umowy „Wykonawcą”.", "Wykonawcą: z Janem Latarnikiem")]
+    [InlineData("Siłą wyższą w rozumieniu niniejszej umowy jest sztorm.", "Siłą wyższą: w rozumieniu niniejszej umowy jest sztorm.")]
+    [InlineData("Wykonanie zadania pod nazwą „Budowa nowej latarni morskiej wraz z drogą i z domem latarnika na wyspie, a także z przystanią, z magazynem oleju i z ogrodem” (zwanego dalej „Przedmiotem”).", "Przedmiotem: Wykonanie zadania pod nazwą „Budowa nowej latarni morskiej wraz z drogą i z domem latarnika na wyspie, a także z przystanią, z magazynem oleju i z ogrodem”")]
     [InlineData("[3)] „Robotach” – należy przez to rozumieć roboty opisane w ofercie;", "Robotach: należy przez to rozumieć roboty opisane w ofercie")]
     public void In_Polish(string text, string expected) => Assert.Equal(expected, Of(text));
 
     [Theory]
     [InlineData("Die Hafen GmbH (im Folgenden „Auftraggeber“) und Herr Licht (nachfolgend „Wärter“ genannt) schließen diesen Vertrag.", "Auftraggeber: Die Hafen GmbH | Wärter: und Herr Licht")]
+    [InlineData("Herr Licht, nachstehend Auftragnehmer (AN) genannt, wohnt im Turm.", "Auftragnehmer: Herr Licht | AN: Herr Licht")]
+    [InlineData("Höhere Gewalt im Sinne dieses Vertrages sind Stürme.", "Höhere Gewalt: im Sinne dieses Vertrages sind Stürme.")]
     [InlineData("„Leuchtmittel“ bezeichnet alle Lampen im Turm.", "Leuchtmittel: bezeichnet alle Lampen im Turm.")]
     public void In_German(string text, string expected) => Assert.Equal(expected, Of(text));
 
@@ -82,6 +96,55 @@ public class TermTests
         var document = ProvisionTests.Lines("# AGREEMENT\nSection 1. “Service” means cleaning. “Party” means each of the two.\nSection 2. The Parties order Services.\nSection 3. The Server of the Partner is down.");
         Assert.Equal(["Party", "Service"], document.TermsIn(document.Provisions().Find("Section 2")[0]).Select(t => t.Name));
         Assert.Empty(document.TermsIn(document.Provisions().Find("Section 3")[0]));
+    }
+
+    [Theory]
+    [InlineData("“Party” means either of them.", "Part II applies to all deliveries.", "")]
+    [InlineData("“Party” means either of them. “Parties” means both.", "Each Party has a lamp.", "Party: means either of them.")]
+    [InlineData("“Party” means either of them. “Parties” means both.", "The Parties have a lamp.", "Parties: means both.")]
+    [InlineData("“Party” means either of them. “Parties” means both.", "The Parties and each Party have a lamp.", "Parties: means both. | Party: means either of them.")]
+    [InlineData("“Boxes” means those on the quay.", "One Box is open.", "Boxes: means those on the quay.")]
+    public void The_form_that_is_written_the_same_comes_first(string definitions, string use, string expected)
+    {
+        var document = ProvisionTests.Lines($"# AGREEMENT\nSection 1. {definitions}\nSection 2. {use}\nSection 3. Nothing else is agreed.");
+        Assert.Equal(expected, string.Join(" | ", document.TermsIn(document.Provisions().Find("Section 2")[0]).Select(t => $"{t.Name}: {t.Meaning}")));
+    }
+
+    [Fact]
+    public void In_German_the_tenant_is_not_the_rent()
+    {
+        var document = ProvisionTests.Lines("# MIETVERTRAG\n§ 1. Herr Licht (im Folgenden „Mieter“) wohnt im Turm.\n§ 2. Die Miete beträgt 100 Euro.\n§ 3. Die Pflichten des Mieters sind klein.\n§ 4. Der Hafen gehört der Stadt und dem Land.");
+        Assert.Empty(document.TermsIn(document.Provisions().Find("§ 2")[0]));
+        Assert.Equal("Mieter", Assert.Single(document.TermsIn(document.Provisions().Find("§ 3")[0])).Name);
+    }
+
+    [Fact]
+    public void A_contract_in_an_annex_defines_nothing_for_the_one_before_it()
+    {
+        var document = ProvisionTests.Lines("""
+            # AGREEMENT
+            Section 1. The Fee is payable in May. The Lamp is lit.
+            Section 2. Delivery is due in June.
+            Section 3. “Lamp” means the one in the tower.
+            # EXHIBIT A
+            # MAINTENANCE AGREEMENT
+            Section 1. “Fee” means 7 euros.
+            Section 2. The Fee is payable monthly, for the Lamp too.
+            """);
+        var of = document.Provisions().All.Where(p => p.Kind == ProvisionKind.Section).Select(p => string.Join(", ", document.TermsIn(p).Select(t => t.Name))).ToArray();
+        // A definition that comes later in the same contract holds for what stands before it.
+        Assert.Equal(["Lamp", "", "", "", "Fee, Lamp"], of);
+    }
+
+    [Fact]
+    public void Names_of_one_word_are_found_in_slow_texts_too()
+    {
+        var text = new StringBuilder("# AGREEMENT\n“Fee” means 100 euros.\n");
+        for (var i = 0; i < 2500; i++) text.Append($"“Rate {i}” means {i}.\n");
+        for (var i = 0; i < 10_000; i++) text.Append(i == 0 ? "Section 1. Rate" : " Rate");
+        text.Append(" Fee.\nSection 2. Payment.\nSection 3. Nothing else.");
+        var document = ProvisionTests.Lines(text.ToString());
+        Assert.Equal("Fee", Assert.Single(document.TermsIn(document.Provisions().Find("Section 1")[0])).Name);
     }
 
     [Fact]
@@ -158,6 +221,18 @@ public class TermTests
     [InlineData("\"A\" means a. ")]
     [InlineData("''")]
     [InlineData(",,a")]
+    [InlineData("(AB) ")]
+    [InlineData("(the ")]
+    [InlineData("(the A")]
+    [InlineData("Za ")]
+    [InlineData("uznaje się ")]
+    [InlineData("Za A uznaje się ")]
+    [InlineData("zwanym w ")]
+    [InlineData("zwana razem Strony ")]
+    [InlineData("zusammen Parteien ")]
+    [InlineData("nachstehend A (B) ")]
+    [InlineData("A w rozumieniu niniejszej ")]
+    [InlineData("Party A: ")]
     [InlineData("Aa")]
     [InlineData("\u00AD")]
     public void Texts_made_to_be_slow(string piece)
@@ -167,6 +242,21 @@ public class TermTests
         var clock = Stopwatch.StartNew();
         _ = document.Terms();
         foreach (var provision in document.Provisions().Roots) _ = document.TermsIn(provision);
+        Assert.True(clock.Elapsed < Patience.Seconds(10), $"{clock.Elapsed}");
+    }
+
+    [Fact]
+    public void Long_gaps_and_long_words()
+    {
+        var clock = Stopwatch.StartNew();
+        var gap = new Document { Format = DocumentFormat.Docx, Blocks = [new Paragraph("1." + new string(' ', 200_000) + string.Concat(Enumerable.Repeat("\"A\" means x. ", 100_000)))] };
+        Assert.Equal(100_000, gap.Terms().Count);
+        var rates = new Document
+        {
+            Format = DocumentFormat.Docx,
+            Blocks = [new Heading("AGREEMENT", 1), .. Enumerable.Range(0, 20_000).Select(i => new Paragraph($"\"Rate {i}\" means {i}.")), new Paragraph("Section 1. Rate " + new string('x', 1_000_000)), new Paragraph("Section 2. Rate 7."), new Paragraph("Section 3. Payment.")],
+        };
+        Assert.Equal([0, 1, 0], rates.Provisions().Roots.Select(p => rates.TermsIn(p).Count));
         Assert.True(clock.Elapsed < Patience.Seconds(10), $"{clock.Elapsed}");
     }
 

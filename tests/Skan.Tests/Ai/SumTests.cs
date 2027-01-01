@@ -15,8 +15,8 @@ public class SumTests
 
     private static Document With(params Block[] blocks) => new() { Format = DocumentFormat.Pdf, Blocks = [.. blocks] };
 
-    /// <summary>"row:column" of each sum, with "!" and the right sum where it does not add up.</summary>
-    private static string Of(Table table) => string.Join(" ", With(table).SumsOf(table).Select(s => $"{table.Cells[s.Cell].Row}:{table.Cells[s.Cell].Column}" + (s.AddsUp ? "" : FormattableString.Invariant($"!{s.Sum}"))));
+    /// <summary>"row:column" of each sum, with "a" for one across, and with "!" and the right sum where it does not add up.</summary>
+    private static string Of(Table table) => string.Join(" ", With(table).SumsOf(table).Select(s => $"{table.Cells[s.Cell].Row}:{table.Cells[s.Cell].Column}" + (s.IsAcross ? "a" : "") + (s.AddsUp ? "" : FormattableString.Invariant($"!{s.Sum}"))));
 
     [Fact]
     public void Totals_over_and_across()
@@ -28,10 +28,36 @@ public class SumTests
             Wicks | 99,90 | 22,98 | 122,88
             Razem | 1 650,40 | 379,60 | 2 030,00
             """);
-        Assert.Equal("1:3 2:3 3:3 4:1 4:2 4:3", Of(table));
+        Assert.Equal("1:3a 2:3a 3:3a 4:1 4:2 4:3 4:3a", Of(table));
         var total = With(table).SumsOf(table).Single(s => table.Cells[s.Cell] is { Row: 4, Column: 1 });
         Assert.Equal((1650.40m, 1650.40m, true), (total.Printed, total.Sum, total.AddsUp));
         Assert.Equal(["1 200,00", "350,50", "99,90"], total.Parts.Select(p => table.Cells[p].Text).Order());
+    }
+
+    [Fact]
+    public void A_total_can_be_right_one_way_and_wrong_the_other()
+    {
+        Assert.Equal("1:3a 2:3a 3:3a 4:3a!18450 5:1 5:2 5:3 5:3a!70110", Of(Rows("""
+            Goods | Net | Tax | Gross
+            Oil | 12000 | 2760 | 14760
+            Glass | 20000 | 4600 | 24600
+            Wicks | 10000 | 2300 | 12300
+            Lamps | 15000 | 3450 | 18460
+            Total | 57000 | 13110 | 70120
+            """)));
+    }
+
+    [Fact]
+    public void When_two_groups_of_parts_give_each_one_column_nobody_knows()
+    {
+        // The budget is right, and the actual total should be 10500. The last two rows alone give 10000 in both.
+        Assert.Equal("", Of(Rows("Costs | Budget | Actual\nFreight | 1000 | 500\nParts | 4000 | 6000\nLabour | 6000 | 4000\nTotal | 11000 | 10000")));
+    }
+
+    [Fact]
+    public void A_total_of_nought_is_one_when_others_show_what_it_adds_up()
+    {
+        Assert.Equal("3:1 3:2", Of(Rows("Costs | Pieces | Changes\nOil | 5210 | 6100\nGlass | 1874 | -6100\nTotal | 7084 | 0")));
     }
 
     [Fact]
@@ -77,6 +103,7 @@ public class SumTests
     public void Rounding_is_no_mistake()
     {
         Assert.Equal("4:1 4:2", Of(Rows("in millions | 2030 | 2031\nOil | 120.4 | 131.4\nGlass | 33.4 | 30.4\nWicks | 18.4 | 18.4\nTotal | 172.3 | 180.3")));
+        Assert.Equal("3:1 3:2", Of(Rows("Costs | Pieces | Amount\nOil | 5210 | 120.4\nGlass | 1874 | 30.4\nTotal | 7084 | 151")));
         // A sheet holds the numbers behind what it shows.
         static TableCell Cell(int row, int column, double value) => new(row, column, value.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture)) { Number = value };
         var sheet = new Table(4, 2, [Cell(0, 0, 1200.4), Cell(0, 1, 3100.4), Cell(1, 0, 2300.4), Cell(1, 1, 4200.4), Cell(2, 0, 3400.4), Cell(2, 1, 5300.4), Cell(3, 0, 6901.2), Cell(3, 1, 12601.2)]);
@@ -84,6 +111,7 @@ public class SumTests
         // Whole numbers of a sheet are not rounded, so a difference of one is a difference.
         var whole = new Table(3, 3, [Cell(0, 0, 1200), Cell(0, 1, 3100), Cell(0, 2, 1450), Cell(1, 0, 2300), Cell(1, 1, 4200), Cell(1, 2, 1700), Cell(2, 0, 3500), Cell(2, 1, 7301), Cell(2, 2, 3150)]);
         Assert.Equal("2:0 2:1!7300 2:2", Of(whole));
+        Assert.Equal("", Of(new Table(3, 1, [Cell(0, 0, 600_000_000), Cell(1, 0, 400_000_000), Cell(2, 0, 1_000_000_001)])));
     }
 
     [Theory]
@@ -138,6 +166,10 @@ public class SumTests
     [Fact]
     public void Cells_far_from_each_other_take_no_room()
     {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var slanted = new Table(1414, 1414, [.. Enumerable.Range(0, 1414).Select(i => new TableCell(i, i, "1000"))]);
+        Assert.Empty(With(slanted).SumsOf(slanted));
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 10_000_000);
         var table = new Table(1_000_000, 16_000, [.. Enumerable.Range(0, 10_000).Select(i => new TableCell(i * 100, i, "1 234"))]);
         Assert.Empty(With(table).SumsOf(table));
         Assert.Empty(With().SumsOf(new(0, 0, [])));

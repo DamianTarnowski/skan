@@ -163,7 +163,8 @@ public sealed partial record Document
 
     /// <summary>
     /// The <see cref="Terms"/> that a provision uses and that are defined elsewhere in the document, in the order of its text: what has to be read with it. Words may have other endings ("Wykonawcy" for a term given as
-    /// "Wykonawcą", "Affiliates" for "Affiliate"), and a term with a capital letter is only found with one. Of several with the same name, as where an annex has definitions of its own, the nearest one above is given.
+    /// "Wykonawcą", "Affiliates" for "Affiliate"), and a term with a capital letter is only found with one. Of several with the same name the nearest one above is given, or the first one below when there is none
+    /// above. What an annex defines that is a contract of its own is not given for the provisions outside of it. In a text that repeats thousands of names of several words that start alike, some of those may be missing.
     /// </summary>
     /// <param name="provision">A provision of this document, from <see cref="Provisions"/>.</param>
     public IReadOnlyList<DefinedTerm> TermsIn(Provision provision)
@@ -176,7 +177,9 @@ public sealed partial record Document
     /// The numbers of a table that are the sum of others in the same column or row: totals, subtotals, net and tax that give the gross. Where one does not add up although others in its line do,
     /// <see cref="TableSum.AddsUp"/> is false: a mistake of the document, or of the reading.
     /// <para>It goes by the numbers and not by the word "Total", so it finds sums that are not named, over and under their parts, and a total of totals. A line counts only when enough digits agree that it is no accident;
-    /// when nothing else in the line adds up, nothing is said. Differences that come from rounding are none. Differences such as revenue less costs are not looked for, and columns with a percent sign are left out.</para>
+    /// when nothing else in the line adds up, nothing is said. Differences that come from rounding are none. Differences such as revenue less costs are not looked for, and columns with a percent sign are left out. In a table of more than a million cells
+    /// not all may be found.</para>
+    /// <para>The number in the last corner can be there twice: once as the sum of its column and once as that of its row (<see cref="TableSum.IsAcross"/>).</para>
     /// </summary>
     /// <param name="table">A table of this document.</param>
     public IReadOnlyList<TableSum> SumsOf(Table table)

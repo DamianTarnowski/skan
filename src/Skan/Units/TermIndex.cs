@@ -9,7 +9,7 @@ namespace Skan.Units;
 /// <summary>The defined terms of a document, and where they are used. Made once for a document.</summary>
 internal sealed class TermIndex
 {
-    private const int LongestMeaning = 2_000, MostMisses = 6, ShortestStem = 3, LongestEnd = 4, MostOfAll = 2_000_000;
+    private const int LongestMeaning = 2_000, MostMisses = 6, ShortestStem = 3, MostBetween = 3, LongestKey = TermReader.LongestName + 1 + ShortestStem, LongestEnd = 4, MostOfAll = 2_000_000;
     private const long MostWork = 50_000_000;
     private static readonly ConditionalWeakTable<Document, TermIndex> Known = [];
 
@@ -68,13 +68,15 @@ internal sealed class TermIndex
                     // “Lamp” or “Light” means: both have the meaning that follows.
                     var other = next[i];
                     while (other < found.Count && found[other].Start < from) other = next[other];
-                    to = other < found.Count ? SentenceStart(text, from, found[other].Start) : text.Length;
+                    to = text.Length;
+                    // "… means VAT. “Term” means": after a word so short the point tells nothing, but the next term does.
+                    if (other < found.Count) to = SentenceStart(text, from, found[other].Start) is var start && start > from ? start : Before(text, from, found[other].Start);
                     if (!term.IsFirst) to = SentenceEnd(text, from, to);
                 }
                 else if (term.From >= 0) (from, to) = (term.From, term.Edge);
                 else if (term.IsOfAll && wholeLeft > 0)
                 {
-                    from = SentenceStart(text, Math.Clamp(term.Edge - LongestMeaning, Math.Min(TermReader.AfterNumber(text), term.Edge), term.Edge), term.Edge);
+                    from = SentenceStart(text, Math.Clamp(term.Edge - LongestMeaning, Math.Min(reader.First, term.Edge), term.Edge), term.Edge);
                     to = term.Edge;
                     wholeLeft -= LongestMeaning;
                     // Parties that stand in paragraphs of their own: none is better than the last of them alone.
@@ -83,9 +85,11 @@ internal sealed class TermIndex
                 else
                 {
                     // Names that are given one after the other part the sentence among them.
-                    from = SentenceStart(text, i > 0 ? Math.Min(found[i - 1].End, term.Edge) : Math.Clamp(term.Edge - LongestMeaning, Math.Min(TermReader.AfterNumber(text), term.Edge), term.Edge), term.Edge);
+                    from = SentenceStart(text, i > 0 ? Math.Min(found[i - 1].End, term.Edge) : Math.Clamp(term.Edge - LongestMeaning, Math.Min(reader.First, term.Edge), term.Edge), term.Edge);
                     to = term.Edge;
                 }
+                // Only names that are given one after the other are names of the same thing.
+                if (i > 0 && known != (from, to) && (term.IsAhead || found[i - 1].IsAhead)) last = "";
                 if (known != (from, to) && InOneLine(text, from, Math.Min(to, from + LongestMeaning)) is { Length: > 2 } meaning) last = meaning;
                 known = (from, to);
                 var match = places.At(QuoteMatchKind.Exact, place, term.Start, term.End);
@@ -130,6 +134,15 @@ internal sealed class TermIndex
         return first;
     }
 
+    /// <summary>The end of what stands before a term that is known to be the next one: "… means VAT. The term “Term”".</summary>
+    private static int Before(string text, int from, int term)
+    {
+        for (var i = term - 1; i > from && term - i < 24; i--)
+            if (text[i - 1] is '.' or ';' && char.IsWhiteSpace(text[i])) return i;
+        while (term > from && (char.IsWhiteSpace(text[term - 1]) || text[term - 1] is '"' or '“' or '„' or '”' or '\'' or '‘' or '’' or '«' or '»')) term--;
+        return term;
+    }
+
     private static int SentenceEnd(string text, int from, int last)
     {
         for (var i = from; i < last - 1; i++)
@@ -162,16 +175,32 @@ internal sealed class TermIndex
 
     // ---- Where they are used
 
+    /// <param name="Words">The words of the name that came first.</param>
+    /// <param name="Terms">The terms with this name, in the order of the text, and with other forms of it.</param>
     private sealed record Form(string[] Words, List<DefinedTerm> Terms);
 
     private Dictionary<string, List<Form>>? _forms;
+    private readonly Dictionary<string, (Form Form, List<DefinedTerm> Terms)> _byName = new(StringComparer.Ordinal); // with the terms that are written just so
+    private readonly Dictionary<Provision, Provision?> _paper = [];
+
+    /// <summary>The annex that is a contract of its own and holds a provision: what it calls "the Fee" is that of no other.</summary>
+    private Provision? PaperOf(Provision? provision)
+    {
+        for (var annex = ReferenceIndex.AnnexOf(provision); annex is not null; annex = ReferenceIndex.AnnexOf(annex.Parent))
+        {
+            if (!_paper.TryGetValue(annex, out var own)) _paper[annex] = own = ReferenceIndex.IsPaper(_document, _tree.Tongue, annex) ? annex : null;
+            if (own is not null) return own;
+        }
+        return null;
+    }
 
     /// <summary>The terms that the words of a provision use and that are defined outside of it, in the order of the text. Of several with the same name the nearest one above.</summary>
     public IReadOnlyList<DefinedTerm> UsedIn(Provision provision)
     {
         var forms = _forms ??= Forms();
         if (forms.Count == 0) return [];
-        var (used, seen, left) = (new List<DefinedTerm>(), new HashSet<Form>(), MostWork);
+        var (used, given, seen, left, paper) = (new List<DefinedTerm>(), new HashSet<DefinedTerm>(ReferenceEqualityComparer.Instance), new HashSet<object>(ReferenceEqualityComparer.Instance), MostWork, PaperOf(provision));
+        var none = new HashSet<object>(ReferenceEqualityComparer.Instance);
         for (var i = provision.FirstBlock; i <= provision.LastBlock && i < _document.Blocks.Count; i++)
         {
             var block = _document.Blocks[i];
@@ -182,17 +211,27 @@ internal sealed class TermIndex
         }
         return Listed<DefinedTerm>.Of(used);
 
+        // Whether there is none that holds here, so that another form of the name has to do.
+        bool Use(List<DefinedTerm> terms)
+        {
+            if (!seen.Add(terms)) return none.Contains(terms);
+            if (Nearest(terms, provision, paper) is not { } term) return none.Add(terms);
+            if (given.Add(term)) used.Add(term);
+            return false;
+        }
+
         void Look(string text, int at, int end)
         {
-            Span<char> key = stackalloc char[TermReader.LongestName];
-            while (at < end && left > 0)
+            Span<char> key = stackalloc char[LongestKey];
+            while (at < end)
             {
                 if (!char.IsLetterOrDigit(text[at])) { at++; continue; }
                 var next = WordEnd(text, at, end);
                 // The longest one that stands here: "Initial Term" and not "Term".
                 var (best, bestEnd) = ((Form?)null, next);
                 Longest(forms, text, at, next, end, key, ref left, ref best, ref bestEnd);
-                if (best is not null && seen.Add(best) && Nearest(best.Terms, provision) is { } term) used.Add(term);
+                // "Party" and "Parties" may both be defined: the one that is written the same comes first.
+                if (best is not null && !(_byName.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text.AsSpan(at, bestEnd - at), out var same) && ReferenceEquals(same.Form, best) && !Use(same.Terms))) Use(best.Terms);
                 at = bestEnd;
             }
         }
@@ -201,24 +240,42 @@ internal sealed class TermIndex
     private void Longest(Dictionary<string, List<Form>> forms, string text, int at, int next, int end, Span<char> key, ref long left, ref Form? best, ref int bestEnd)
     {
         var word = text.AsSpan(at, next - at);
+        var second = next;
+        while (second < end && second - next < MostBetween && !char.IsLetterOrDigit(text[second])) second++;
+        var secondEnd = second > next ? WordEnd(text, second, Math.Min(end, second + ShortestStem)) : second;
         for (var stem = word.Length; IsStem(word, stem); stem--)
         {
-            if (!Ends.Contains(Low(word[stem..], key)) || !forms.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Low(word[..stem], key), out var candidates)) continue;
+            if (!Ends.Contains(Low(word[stem..], key))) continue;
+            Low(word[..stem], key);
+            if (forms.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(key[..stem], out var alone))
+                foreach (var form in alone)
+                    if (Matches(form, text, at, end) is > 0 and var stop && (best is null || stop > bestEnd)) (best, bestEnd) = (form, stop);
+            if (second == secondEnd) continue;
+            // In a text made to be slow names of several words are no longer looked for. Those of one word are few that start alike.
+            if (left <= 0 || !forms.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Key(key, stem, text.AsSpan(second, secondEnd - second)), out var candidates)) continue;
             foreach (var form in candidates)
             {
-                left -= form.Words.Length;
-                if (left <= 0) return;
+                if ((left -= form.Words.Length) <= 0) break;
                 if (Matches(form, text, at, end) is > 0 and var stop && (best is null || stop > bestEnd)) (best, bestEnd) = (form, stop);
             }
         }
     }
 
-    private static DefinedTerm? Nearest(List<DefinedTerm> terms, Provision provision)
+    /// <summary>Under what a name of several words is found: the stem of the first one, and the letters of the second that two forms of it have in common.</summary>
+    private static ReadOnlySpan<char> Key(Span<char> key, int stem, ReadOnlySpan<char> second)
+    {
+        var length = Math.Min(second.Length, ShortestStem);
+        key[stem] = ' ';
+        Low(second[..length], key[(stem + 1)..]);
+        return key[..(stem + 1 + length)];
+    }
+
+    private DefinedTerm? Nearest(List<DefinedTerm> terms, Provision provision, Provision? paper)
     {
         DefinedTerm? nearest = null;
         foreach (var term in terms)
         {
-            if (term.Place.Ranges is not [var range, ..]) continue;
+            if (term.Place.Ranges is not [var range, ..] || PaperOf(term.From) is { } other && other != paper) continue;
             if (range.Block > provision.FirstBlock || range.Block == provision.FirstBlock && range.Start >= provision.Start)
             {
                 // What it defines itself needs no explaining.
@@ -232,13 +289,12 @@ internal sealed class TermIndex
 
     private Dictionary<string, List<Form>> Forms()
     {
-        var byName = new Dictionary<string, Form>(StringComparer.Ordinal);
         var forms = new Dictionary<string, List<Form>>(StringComparer.Ordinal);
-        Span<char> key = stackalloc char[TermReader.LongestName];
+        Span<char> key = stackalloc char[LongestKey];
         var left = MostWork;
         foreach (var term in _all)
         {
-            if (byName.TryGetValue(term.Name, out var known)) { known.Terms.Add(term); continue; }
+            if (_byName.TryGetValue(term.Name, out var known)) { known.Form.Terms.Add(term); known.Terms.Add(term); continue; }
             var words = new List<string>();
             for (var at = 0; at < term.Name.Length;)
             {
@@ -251,13 +307,15 @@ internal sealed class TermIndex
             // "zwanym dalej „Wykonawcą”" here and "obowiązki „Wykonawcy”" there are one term.
             var (first, other, stop) = (term.Name.AsSpan().IndexOf(words[0], StringComparison.Ordinal), (Form?)null, 0);
             Longest(forms, term.Name, first, first + words[0].Length, term.Name.Length, key, ref left, ref other, ref stop);
-            if (other is not null && other.Words.Length == words.Count) { other.Terms.Add(term); byName[term.Name] = other; continue; }
-            var form = byName[term.Name] = new([.. words], [term]);
+            if (other is not null && other.Words.Length == words.Count) { other.Terms.Add(term); _byName[term.Name] = (other, [term]); continue; }
+            var form = new Form([.. words], [term]);
+            _byName[term.Name] = (form, [term]);
             // Under the word without each of the ends that it may have.
             for (var stem = words[0].Length; IsStem(words[0], stem); stem--)
             {
                 if (!Ends.Contains(Low(words[0].AsSpan(stem), key))) continue;
-                var start = Low(words[0].AsSpan(0, stem), key).ToString();
+                Low(words[0].AsSpan(0, stem), key);
+                var start = (words.Count == 1 ? key[..stem] : Key(key, stem, words[1])).ToString();
                 if (!forms.TryGetValue(start, out var same)) forms[start] = same = [];
                 same.Add(form);
             }
@@ -290,18 +348,18 @@ internal sealed class TermIndex
             if (i > 0)
             {
                 var from = at;
-                while (at < end && at - from < 3 && !char.IsLetterOrDigit(text[at])) at++;
+                while (at < end && at - from < MostBetween && !char.IsLetterOrDigit(text[at])) at++;
                 if (at == from) return 0;
             }
-            var next = WordEnd(text, at, end);
-            if (next == at || !IsSameWord(form.Words[i], text.AsSpan(at, next - at))) return 0;
+            var next = WordEnd(text, at, Math.Min(end, at + form.Words[i].Length + LongestEnd + 1));
+            if (next == at || !IsSameWord(form.Words[i], text.AsSpan(at, next - at), i == form.Words.Length - 1)) return 0;
             at = next;
         }
         return at;
     }
 
     /// <summary>Whether two words are the same but for the ending: "Wykonawcą" and "Wykonawcy". A term with a capital letter is not meant by a word without one.</summary>
-    private bool IsSameWord(string term, ReadOnlySpan<char> word)
+    private bool IsSameWord(string term, ReadOnlySpan<char> word, bool isLast)
     {
         if (word.SequenceEqual(term)) return true;
         if (char.IsUpper(term[0]) && !char.IsUpper(word[0])) return false;
@@ -311,7 +369,27 @@ internal sealed class TermIndex
         // The ends may start with the same letter: "Umową" and "Umowa", but also "Stronami" and "Stronach".
         Span<char> end = stackalloc char[LongestEnd];
         for (var stem = same; stem >= ShortestStem && IsStem(term, stem) && IsStem(word, stem); stem--)
-            if (Ends.Contains(Low(term.AsSpan(stem), end)) && Ends.Contains(Low(word[stem..], end))) return true;
+            if (Ends.Contains(Low(term.AsSpan(stem), end)) && Ends.Contains(Low(word[stem..], end)) && GoTogether(term.AsSpan(stem), word[stem..], isLast)) return true;
         return false;
+    }
+
+    /// <summary>Whether two ends may be those of one word. "Party" and "Part" have both an end that an English word may have, and so have "Mieter" and "Miete" in German.</summary>
+    private bool GoTogether(ReadOnlySpan<char> one, ReadOnlySpan<char> two, bool isNoun)
+    {
+        return _tree.Tongue switch
+        {
+            Tongue.Polish => true,
+            Tongue.German => !isNoun || !(IsOfPerson(one) && IsOther(two) || IsOfPerson(two) && IsOther(one)),
+            _ => IsPair(one, two) || IsPair(two, one),
+        };
+
+        static bool IsPair(ReadOnlySpan<char> one, ReadOnlySpan<char> many) => one.Length == 0 && Is(many, "", "s", "es") || Is(one, "y", "Y") && Is(many, "y", "ies", "IES");
+        static bool IsOfPerson(ReadOnlySpan<char> end) => Is(end, "er", "ern");
+        static bool IsOther(ReadOnlySpan<char> end) => Is(end, "e", "en", "n", "em");
+        static bool Is(ReadOnlySpan<char> end, params ReadOnlySpan<string> of)
+        {
+            foreach (var one in of) if (end.Equals(one, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
     }
 }
