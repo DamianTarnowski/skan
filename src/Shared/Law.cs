@@ -120,32 +120,33 @@ internal static class Law
     /// <summary>What a provision refers to and what refers to it, in this document: to be read too, since a law says "subject to art. 9" and a contract "except as provided in Section 5".</summary>
     private static void References(Utf8JsonWriter to, Document document, Provision provision)
     {
-        List<string> refersTo = [], toNothing = [], referredToBy = [];
+        // Each provision once: to find out how it is cited takes a search, and a contract may name its price section a thousand times.
+        HashSet<Provision> refersTo = [], referredToBy = [];
+        List<string> toNothing = [];
         foreach (var reference in document.References())
         {
             if (reference.From is not { } from) continue;
             var isInside = Holds(provision, from);
             if (reference.State == ReferenceState.Missing && isInside) toNothing.Add(reference.Address);
             if (reference.State != ReferenceState.Found) continue;
-            var isOfThis = reference.To.Any(u => Holds(provision, u));
-            if (isInside && !isOfThis) refersTo.Add(reference.To is [var one] ? Cited(one) : reference.Address);
-            else if (isOfThis && !isInside) referredToBy.Add(Cited(from));
+            foreach (var unit in reference.To)
+                if (Holds(provision, unit)) { if (!isInside) referredToBy.Add(from); } else if (isInside) refersTo.Add(unit);
         }
-        Write("refersTo", refersTo);
-        Write("refersToWhatIsNotHere", toNothing);
-        Write("referredToBy", referredToBy);
+        Write("refersTo", refersTo.Count, refersTo.Take(MostReferences).Select(Cited));
+        var missing = toNothing.Distinct().ToArray();
+        Write("refersToWhatIsNotHere", missing.Length, missing.Take(MostReferences));
+        Write("referredToBy", referredToBy.Count, referredToBy.Take(MostReferences).Select(Cited));
 
         // An annex may have a § 3 of its own.
         string Cited(Provision unit) => unit.Path != unit.Address && document.Provisions().Find(unit.Address).Count > 1 ? unit.Path : unit.Address;
 
-        void Write(string name, List<string> addresses)
+        void Write(string name, int count, IEnumerable<string> addresses)
         {
-            if (addresses.Count == 0) return;
-            string[] different = [.. addresses.Distinct()];
+            if (count == 0) return;
             to.WriteStartArray(name);
-            foreach (var address in different.Take(MostReferences)) to.WriteStringValue(Json.Short(address, 2 * Answers.TitleLength));
+            foreach (var address in addresses) to.WriteStringValue(Json.Short(address, 2 * Answers.TitleLength));
             to.WriteEndArray();
-            if (different.Length > MostReferences) to.WriteNumber(name + "LeftOut", different.Length - MostReferences);
+            if (count > MostReferences) to.WriteNumber(name + "LeftOut", count - MostReferences);
         }
 
         static bool Holds(Provision outer, Provision? inner)

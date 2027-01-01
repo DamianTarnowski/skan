@@ -47,8 +47,9 @@ internal static class InlineLists
             if (Read(text, at) is not { } token) continue;
             // "(a)(i) the lamp": the second starts a list, and nothing is cut between the two.
             var isGlued = end == at;
-            var isReference = end >= 0 && wasReference && IsJoin(text.AsSpan(end, at - end)) || at > 0 && !isGlued && text[at - 1] != ' ' || IsNamed(text, at, token.Form) || IsListed(text, token.End);
-            (end, wasReference, wasStart) = (token.End, isReference, at == 0 || isGlued && wasStart);
+            var isStart = at == 0 || isGlued && wasStart || IsAfterNumber(text, at);
+            var isReference = end >= 0 && wasReference && IsJoin(text.AsSpan(end, at - end)) || at > 0 && !isGlued && text[at - 1] != ' ' || !isStart && IsNamed(text, at, token.Form) || IsListed(text, token.End);
+            (end, wasReference, wasStart) = (token.End, isReference, isStart);
             if (!isReference) Put(token, wasStart);
         }
         // Two lists (a), (b) under the same number cannot be told apart by an address, so neither is one.
@@ -87,6 +88,16 @@ internal static class InlineLists
             open.Add(new(form, value, parent, place, open.Count + 1 - starts));
             all.Add(open[^1]);
         }
+    }
+
+    /// <summary>"Section 1. (a) The Seller shall …": nothing but the number of the provision stands before, so the mark is a part of what the paragraph starts with.</summary>
+    private static bool IsAfterNumber(string text, int at)
+    {
+        if (at is 0 or > 24) return false;
+        var before = text.AsSpan(0, at).TrimEnd();
+        if (before.Length < 2 || before[^1] != '.' || before.IndexOfAnyInRange('0', '9') is not (>= 0 and var digit)) return false;
+        foreach (var letter in before[..digit]) if (!char.IsLetter(letter) && letter is not (' ' or '.' or '§')) return false;
+        return !before[digit..].ContainsAnyExcept("0123456789.") && before[..digit].TrimEnd().IndexOf(' ') < 0;
     }
 
     /// <summary>"Section 7. Indemnification. (a) The Company shall…": the first mark right after a title, when the paragraphs after this one go on with (b).</summary>

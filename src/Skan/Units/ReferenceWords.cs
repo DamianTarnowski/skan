@@ -131,6 +131,29 @@ internal static class ReferenceWords
         }
     }
 
+    /// <summary>What a Polish contract can be of, by the beginnings of the words: "umowy najmu", "umowy ramowej".</summary>
+    public static readonly string[] ContractKinds =
+    [
+        "najm", "dzierżaw", "sprzedaż", "zleceni", "dzieł", "pożycz", "kredyt", "leasing", "dostaw", "przedwstępn", "ramow", "główn", "spółk", "ubezpieczeni", "konsorcjum", "podwykonawcz", "przewoz", "przewóz", "przechowani", "agencyjn", "licencyjn", "serwisow", "poręczeni",
+        "gwarancj", "cesji", "cesja", "faktoring", "powierzeni", "dewelopersk", "rezerwacyjn", "użyczeni", "darowizn", "zamian", "współprac", "partnersk", "inwestycyjn", "dystrybucyjn", "kompleksow", "abonenck", "rachunk",
+    ];
+
+    /// <summary>The beginning of a word by which contracts are told apart; null for other words.</summary>
+    public static string? KindOfContract(ReadOnlySpan<char> word)
+    {
+        foreach (var kind in ContractKinds)
+            if (word.Length >= kind.Length && word.Length <= kind.Length + 5 && word.StartsWith(kind, StringComparison.OrdinalIgnoreCase)) return kind;
+        return null;
+    }
+
+    /// <summary>"Mietvertrag" of "Mietvertrags"; null for "Vertrag" and for what is no contract.</summary>
+    public static string? CompoundOf(string word)
+    {
+        foreach (var end in (ReadOnlySpan<string>)["vertrag", "vereinbarung"])
+            if (word.LastIndexOf(end, StringComparison.OrdinalIgnoreCase) is > 0 and var at && word.Length <= at + end.Length + 2) return word[..(at + end.Length)];
+        return null;
+    }
+
     /// <summary>Words that say that the paper behind them is this one, or the one that was named before.</summary>
     public static readonly FrozenSet<string> This = FrozenSet.Create(StringComparer.Ordinal, "niniejszej", "niniejszego", "niniejszych", "niniejszym", "this", "these", "dieses", "dieser", "diesem", "diesen", "vorliegenden", "vorstehenden");
 

@@ -17,11 +17,20 @@ internal sealed class PrintedReference
 
     /// <summary>The last number of a range: 7 in "art. 5–7".</summary>
     public string? Upper;
+
+    /// <summary>All of the last one where it lies in another provision than the first: "2(b)" in "Sections 1(a) through 2(b)".</summary>
+    public PrintedStep[]? UpperSteps;
+
+    /// <summary>A bracket that stands apart behind the number, and may belong to it or to the sentence: "Section 1 (b) applies".</summary>
+    public PrintedStep? Loose;
     public Whose Whose;
     public string? Act;
 
     /// <summary>Whether it cannot be told what it lies in: "ust. 1 w art. 5 i 6".</summary>
     public bool IsVague;
+
+    /// <summary>Whether the text says that it is of the paper itself: "of the Agreement", "umowy".</summary>
+    public bool NamesPaper;
 
     /// <summary>Whether it names the place it stands in: "this Section 5.2".</summary>
     public bool IsSelf;
@@ -47,6 +56,10 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
     private readonly List<PrintedStep> _steps = [];
     private UnitWord? _last;
     private bool _isMany; // "Sections", and not "Section"
+    private PrintedStep? _loose;
+
+    // What the words behind a reference told besides whose it is.
+    private bool _namesPaper, _isUncertain;
 
     public void Read(string text, List<PrintedReference> to)
     {
@@ -80,6 +93,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         if (end == 0) return 0;
         var (whose, act) = (Whose.Unsaid, (string?)null);
         var next = end;
+        (_namesPaper, _isUncertain) = (false, false);
         if (Behind(text, at) is { } before) (whose, act) = (Whose.Other, before);
         else if (Spaces(text, end) is var after && after < text.Length) (whose, act, next) = Tail(text, after, end, to, first, depth);
         to[first].IsSelf = IsAfterThis(text, at);
@@ -90,9 +104,11 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         // "pkt 19 części I": a part is hardly ever named in this way but of a treaty.
         const string part = "części ";
         var isOfPart = Spaces(text, end) is var behind && text.AsSpan(behind).StartsWith(part, StringComparison.Ordinal) && behind + part.Length < text.Length && text[behind + part.Length] is ('I' or 'V' or 'X');
-        if (isOfPart) to[^1].IsVague = true;
         for (var i = first; i < to.Count; i++)
-            if (to[i].Whose == Whose.Unsaid) (to[i].Whose, to[i].Act) = (whose, act);
+        {
+            to[i].IsVague |= isOfPart || _isUncertain;
+            if (to[i].Whose == Whose.Unsaid) (to[i].Whose, to[i].Act, to[i].NamesPaper) = (whose, act, whose == Whose.This && _namesPaper);
+        }
         return Math.Max(next, end);
     }
 
@@ -121,12 +137,15 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         var start = at;
         if (!Unit(text, ref at) || _steps.Count == 0) return 0;
         string? upper = null;
+        PrintedStep[]? upperSteps = null;
+        PrintedStep? loose;
         while (true)
         {
             var end = at;
+            loose = _loose;
             var next = Spaces(text, at);
             // "art. 5 ust. 2"
-            if (next < text.Length && Known(text, next) is { } deeper && deeper.Rank > RankOfLast && Unit(text, ref next)) { at = next; continue; }
+            if (next < text.Length && Known(text, next) is { } deeper && deeper.Rank > (deeper.Rank == SentenceRank || _steps.Count == 0 ? RankOfLast : _steps[^1].Rank) && Unit(text, ref next)) { at = next; continue; } // also "Abs. 1 Satz 1 Nr. 2"
             var isComma = next < text.Length && text[next] == ',';
             if (Link(text, ref next) is not { } isRange) break;
             var place = next;
@@ -141,7 +160,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
                 if (isDeeper && isComma) { at = next; continue; }
                 if (isRange && upper is null && !isDeeper && _steps.Count == before.Length && _steps[^1].Rank == before[^1].Rank)
                 {
-                    upper = _steps[^1].Number;
+                    SetUpper(before);
                     Restore(before);
                     at = next;
                     continue;
@@ -154,7 +173,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
                 if (_last is not { } same || !Another(text, ref next, same, text[end - 1] == ')', isComma, isRange, upper)) break;
                 if (isRange && upper is null)
                 {
-                    upper = _steps[^1].Number;
+                    SetUpper(before);
                     Restore(before);
                     at = next;
                     continue;
@@ -165,11 +184,19 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
 
             void Emit(PrintedStep[] steps)
             {
-                to.Add(new() { Start = start, End = end, Steps = steps, Upper = upper });
-                upper = null;
+                to.Add(new() { Start = start, End = end, Steps = steps, Upper = upper, UpperSteps = upperSteps, Loose = loose });
+                (upper, upperSteps) = (null, null);
+            }
+
+            void SetUpper(PrintedStep[] steps)
+            {
+                upper = _steps[^1].Number;
+                var isBeside = _steps.Count == steps.Length;
+                for (var i = 0; isBeside && i < steps.Length - 1; i++) isBeside = _steps[i].Number == steps[i].Number;
+                if (!isBeside) upperSteps = [.. _steps];
             }
         }
-        to.Add(new() { Start = start, End = at, Steps = [.. _steps], Upper = upper });
+        to.Add(new() { Start = start, End = at, Steps = [.. _steps], Upper = upper, UpperSteps = upperSteps, Loose = loose });
         return at;
 
         void Restore(PrintedStep[] steps)
@@ -251,12 +278,17 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
     /// <summary>The paragraphs and letters right behind a number: "5.2(b)(ii)".</summary>
     private void Brackets(string text, ref int at)
     {
+        _loose = null;
         while (_steps.Count < MostSteps)
         {
             var next = at;
             if (tongue == Tongue.English) next = Spaces(text, next);
             if (next >= text.Length || text[next] != '(' || Label(text, ref next) is not { } label) return;
-            if (next > at + label.Length + 2 && !EndsHere(text, next)) return;
+            if (next > at + label.Length + 2 && !EndsHere(text, next))
+            {
+                _loose = new(Bracket, label, BracketRank, "", true);
+                return;
+            }
             _steps.Add(new(Bracket, label, Math.Max(BracketRank, _steps[^1].Rank + 1), "", true));
             at = next;
         }
@@ -598,7 +630,11 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
             if (!isHere && !Filling.Contains(word.ToLowerInvariant())) break;
             if (isHere) isThis = true;
             if (word is "tej" or "tego") isThat = true;
-            if (isHere && tongue == Tongue.English) return (Whose.This, null, next);
+            if (isHere && tongue == Tongue.English)
+            {
+                _namesPaper = PaperOf(Next(text, Spaces(text, next), out _), Tongue.English) is not (Paper.None or Paper.Other); // "this Schedule" is no paper of its own
+                return (Whose.This, null, next);
+            }
             at = Spaces(text, next < text.Length && text[next] is '.' or '/' ? next + 1 : next);
         }
         if (at >= text.Length) return none;
@@ -627,7 +663,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         {
             if (to.Count > count + 1 || outer.Upper is not null || outer.Steps.Length + to[i].Steps.Length > MostSteps) to[i].IsVague = true;
             else to[i].Steps = [.. outer.Steps, .. to[i].Steps];
-            (to[i].Whose, to[i].Act) = (outer.Whose, outer.Act);
+            (to[i].Whose, to[i].Act, to[i].NamesPaper) = (outer.Whose, outer.Act, outer.NamesPaper);
         }
         return end;
     }
@@ -647,12 +683,20 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
                 at = Spaces(text, next);
                 continue;
             }
+            _namesPaper = true;
             if (isThis) return (Whose.This, null, next);
-            var behind = Next(text, Spaces(text, next), out _);
+            var behind = Next(text, Spaces(text, next), out var last);
             // "w przepisach wydanych na podstawie art. 115 § 9 tej ustawy": the one named before. This one would be "niniejszej".
             if (isThat && paper != Paper.Contract) return (Whose.Other, text[from..next], next);
             // "ustawy zmienianej w art. 1", "ustawy, o której mowa w art. 2": the act is told by another reference.
             if (ByReference(text, next) is > 0 and var told) return (Whose.Other, Shorten(text, from, told), told);
+            if (paper == Paper.Contract && KindOfContract(behind) is { } kind && !title.Contains(kind))
+            {
+                // "§ 1 umowy najmu" in a contract of sale is another one. In one that does not say what it is, it may be this one.
+                if (title.Overlaps(ContractKinds)) return (Whose.Other, Shorten(text, from, last), last);
+                _isUncertain = true;
+                return (Whose.This, null, next);
+            }
             if (IsOwn(paper) && behind is not ("z" or "nr" or "o") && !IsNamed(text, next, paper)) return (Whose.This, null, next);
             var end = EndOfName(text, from, isCode: paper == Paper.Other && !word.StartsWith("dyrekt", StringComparison.OrdinalIgnoreCase) || paper == Paper.Contract && behind is not ("z" or "nr" or "o" or "zawartej"));
             return (Whose.Other, Shorten(text, from, end), Math.Max(end, next));
@@ -733,6 +777,14 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
             if (word.Length == 0 || !char.IsUpper(word[0])) return none;
             var paper = PaperOf(word, Tongue.German);
             if (paper == Paper.None) { at = Spaces(text, next); continue; }
+            _namesPaper = true;
+            if (!isThis && paper == Paper.Contract && CompoundOf(word) is { } compound && !title.Contains(compound))
+            {
+                // "§ 1 des Mietvertrags" in a "Kaufvertrag"
+                if (title.Any(t => CompoundOf(t) is not null)) return (Whose.Other, Shorten(text, from, next), next);
+                _isUncertain = true;
+                return (Whose.This, null, next);
+            }
             if (isThis || IsOwn(paper) && Next(text, Spaces(text, next), out _) is not ("vom" or "über" or "zur")) return (Whose.This, null, next);
             var end = Next(text, Spaces(text, next), out _) is "über" or "zur" or "vom" ? EndOfName(text, from, isCode: false) : next;
             return (Whose.Other, Shorten(text, from, end), Math.Max(end, next));
@@ -748,6 +800,7 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         for (var words = 0; words < MostPhrase && next < text.Length; words++)
         {
             var start = next;
+            if (count > 0 && Known(text, start) is not null) break; // "the Lease and Section 2 of this Agreement"
             while (next < text.Length && next - start < 40 && !char.IsWhiteSpace(text[next]) && text[next] is not (',' or ';' or '(' or ')' or ':' or '”' or '"' or '“')) next++;
             var word = text[start..next];
             if (word.Length == 0) break;
@@ -770,7 +823,10 @@ internal sealed class ReferenceReader(Tongue tongue, Paper own, bool isContract,
         if (paper == Paper.None) return none;
         // "the Agreement" is this one, and "the Indenture" only where that is what the document calls itself.
         if (count == 1 && (IsOwn(paper) || paper == Paper.Contract && own is Paper.Contract or Paper.None && isContract) && (title.Contains(name) || name.Equals("Agreement", StringComparison.OrdinalIgnoreCase) || name.Equals("Contract", StringComparison.OrdinalIgnoreCase)))
+        {
+            _namesPaper = true;
             return (Whose.This, null, end);
+        }
         return (Whose.Other, Shorten(text, from, end), end);
     }
 

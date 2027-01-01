@@ -93,6 +93,9 @@ internal static class Lists
         var from = at;
         while (at < text.Length && at - from < 8 && (char.IsAsciiDigit(text[at]) || "IVXLC".Contains(text[at]))) at++;
         if (at == from) return null;
+        // "Section 1.2"
+        while (at + 1 < text.Length && at - from < 12 && text[at] == '.' && char.IsAsciiDigit(text[at + 1]))
+            for (at++; at < text.Length && at - from < 14 && char.IsAsciiDigit(text[at]);) at++;
         if (at < text.Length && char.IsAsciiLetterLower(text[at]) && char.IsAsciiDigit(text[at - 1])) at++;
         var number = text[from..at];
         if (at < text.Length && text[at] is '.' or ':') at++;

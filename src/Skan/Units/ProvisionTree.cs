@@ -258,7 +258,7 @@ public sealed partial class ProvisionTree
         return within;
     }
 
-    internal string TextOf(Provision unit) => MarkdownWriter.Plain([.. BlocksOf(unit)], new()).TrimEnd('\n');
+    internal string TextOf(Provision unit) => MarkdownWriter.Plain([.. BlocksOf(unit)], new()).TrimEnd('\n', ' ');
 
     internal int? PageOf(Provision unit, bool last)
     {

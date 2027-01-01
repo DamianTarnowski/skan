@@ -533,9 +533,9 @@ sealed record Skan.RecognizedPage : IEquatable<RecognizedPage>
 
 enum Skan.ReferenceState
     Elsewhere = 3
-    Found = 0
-    Missing = 1
-    Unclear = 2
+    Found = 1
+    Missing = 2
+    Unclear = 0
 
 sealed record Skan.SignatureClaim : IEquatable<SignatureClaim>
     DateTimeOffset? ClaimedDate { get; init; }

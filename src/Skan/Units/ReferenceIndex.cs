@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Skan.Quotes;
+using Skan.Reading;
 using Skan.Values;
 using static Skan.Units.ReferenceWords;
 
@@ -17,11 +18,10 @@ internal sealed class ReferenceIndex
 
     public static ReferenceIndex Of(Document document) => Known.GetValue(document, d => new(d));
 
-    public IReadOnlyList<ProvisionReference> All => _all;
+    public IReadOnlyList<ProvisionReference> All { get; }
 
     private readonly Document _document;
     private readonly ProvisionTree _tree;
-    private readonly List<ProvisionReference> _all = [];
     private readonly Dictionary<string, IReadOnlyList<Provision>> _known = new(StringComparer.Ordinal);
 
     /// <summary>What the introduction of a list refers to last, by the provision that has the list.</summary>
@@ -29,6 +29,8 @@ internal sealed class ReferenceIndex
     private readonly Dictionary<Provision, string?> _changed = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<int, bool> _isOfAnother = [], _hasGroup = [];
     private readonly Dictionary<int, List<Provision>> _tops = [];
+    private readonly Dictionary<(IReadOnlyList<Provision> All, Provision? Annex, bool NamesPaper), (IReadOnlyList<Provision> Found, bool IsSure)> _nearest = [];
+    private readonly Dictionary<Provision, bool> _isPaper = [];
     private readonly Paper _own;
     private bool _isAmending;
 
@@ -47,6 +49,7 @@ internal sealed class ReferenceIndex
         (_document, _tree) = (document, document.Provisions());
         (_, var isContract) = UnitWords.Look(document.Blocks);
         _own = OwnPaper();
+        var all = new List<ProvisionReference>();
         var waiting = new List<(ValueIndex.Place Place, PrintedReference Printed, Provision? From)>();
         var (reader, places, found) = (new ReferenceReader(_tree.Tongue, _own, isContract, _title), new PlaceMaker(document), new List<PrintedReference>());
         for (var i = 0; i < document.Blocks.Count; i++)
@@ -65,8 +68,9 @@ internal sealed class ReferenceIndex
         {
             var (state, address, to, act) = Resolve(printed, from);
             if (printed.OpensList && from is not null) _opening[from] = state == ReferenceState.Found && to is [var one] ? one : null;
-            _all.Add(new(address, places.At(QuoteMatchKind.Exact, place, printed.Start, printed.End)) { State = state, From = from, To = to, Act = act });
+            all.Add(new(address, places.At(QuoteMatchKind.Exact, place, printed.Start, printed.End)) { State = state, From = from, To = to, Act = act });
         }
+        All = Listed<ProvisionReference>.Of(all);
 
         void Read(ValueIndex.Place place, string text)
         {
@@ -146,21 +150,21 @@ internal sealed class ReferenceIndex
             foreach (var step in steps) found = [.. found.SelectMany(u => Children(u, step))];
         }
         if (isRelative && from is not null && found.Count == 0) found = Climb(steps, from, out inside);
-        if (found.Count == 0) (found, isSure) = Top(steps, from, isRelative);
+        if (found.Count == 0) (found, isSure) = Top(steps, from, isRelative, printed.NamesPaper);
         if (found.Count == 0 && _tree.Tongue == Tongue.English && steps[^1] is { InBrackets: false, Number: { Length: > 1 } number } lettered && char.IsAsciiDigit(number[0]) && char.IsAsciiLetter(number[^1]))
         {
             // "Section 8A" is paragraph A of Section 8, where no section has that number.
             steps = [.. steps[..^1], lettered with { Number = number[..^1] }, new(Bracket, number[^1..], BracketRank, "", true)];
-            (found, isSure) = Top(steps, from, false);
+            (found, isSure) = Top(steps, from, false, printed.NamesPaper);
             if (found.Count == 0) return (ReferenceState.Unclear, Written(printed.Steps, printed.Upper), [], null);
         }
         if (found.Count == 0 && !isRelative && steps.Length > 1 && steps[^1] is { Rank: (int)ProvisionKind.Point or (int)ProvisionKind.Paragraph, InBrackets: false })
         {
             // Many a contract calls the paragraphs of its sections points: "§ 12 pkt 2", where § 12 has paragraphs and no points.
             PrintedStep[] other = [.. steps[..^1], steps[^1] with { Kinds = 1 << (int)ProvisionKind.Point | 1 << (int)ProvisionKind.Paragraph }];
-            if (Top(steps[..^1], from, false) is { Found: [var whole], IsSure: true } && !whole.Inside.Exists(u => (steps[^1].Kinds & 1 << (int)u.Kind) != 0))
+            if (Top(steps[..^1], from, false, printed.NamesPaper) is { Found: [var whole], IsSure: true } && !whole.Inside.Exists(u => (steps[^1].Kinds & 1 << (int)u.Kind) != 0))
             {
-                (found, isSure) = Top(other, from, false);
+                (found, isSure) = Top(other, from, false, printed.NamesPaper);
                 if (found.Count == 0) steps = other;
             }
         }
@@ -168,7 +172,16 @@ internal sealed class ReferenceIndex
         {
             // Point 1 that says "the condition of point 1", without "this", means something else: in the contract where we saw it, ust. 1. English papers do speak so of the clause they are in.
             if (_tree.Tongue != Tongue.English && isRelative && !printed.IsSelf && printed.Whose == Whose.Unsaid && printed.Upper is null && found[0] == from) return (ReferenceState.Unclear, found[0].Address, found, null);
+            // "Section 1 (b) applies" may be Section 1(b), or Section 1 before an item (b) of the sentence.
+            if (printed.Loose is { } loose && Children(found[0], loose) is [var part]) return (ReferenceState.Unclear, found[0].Address, [found[0], part], null);
             if (printed.Upper is null) return (ReferenceState.Found, found[0].Address, found, null);
+            if (printed.UpperSteps is { } upper)
+            {
+                // "Sections 1(a) through 2(b)"
+                var written = $"{found[0].Address}–{Written(upper, null)[(upper[0].Label.Length > 0 ? upper[0].Label.Length + 1 : 0)..]}";
+                return Top(upper, from, false, printed.NamesPaper) is { Found: [var end], IsSure: true } && end.Kind == found[0].Kind && AnnexOf(end) == AnnexOf(found[0])
+                    ? (ReferenceState.Found, written, Between(_tree.All, found[0], end), null) : (ReferenceState.Unclear, written, [found[0]], null);
+            }
             var (range, isWhole) = Range(found[0], printed.Upper, steps[^1]);
             return (isWhole ? ReferenceState.Found : ReferenceState.Unclear, $"{found[0].Address}–{printed.Upper}", range, null);
         }
@@ -262,19 +275,55 @@ internal sealed class ReferenceIndex
     }
 
     /// <summary>Finds by the whole address, first in the annex that the reference stands in and then in the document itself.</summary>
-    private (IReadOnlyList<Provision> Found, bool IsSure) Top(PrintedStep[] steps, Provision? from, bool isRelative)
+    /// <param name="steps">The address.</param>
+    /// <param name="from">The provision that the reference stands in.</param>
+    /// <param name="isRelative">Whether the address starts with something that may lie in many places, such as "ust. 2".</param>
+    /// <param name="namesPaper">Whether the text says "of the Agreement", which in an annex is the paper that it is an annex of.</param>
+    private (IReadOnlyList<Provision> Found, bool IsSure) Top(PrintedStep[] steps, Provision? from, bool isRelative, bool namesPaper = false)
     {
         if (isRelative && from is not null) steps = [.. steps.Select((s, i) => i > 0 ? s : s with { Kinds = s.Kinds & 1 << (int)ProvisionKind.Clause })];
         if (steps[0].Kinds == 0) return ([], false);
-        IReadOnlyList<Provision> all = [.. Find(steps).Where(u => !u.IsQuoted)];
-        if (all.Count == 0 || steps[0].Rank == (int)ProvisionKind.Annex) return (all, true);
-        var annex = AnnexOf(from);
+        // A long contract names its most important section thousands of times.
+        var (all, annex) = (Find(steps), AnnexOf(from));
+        if (_nearest.TryGetValue((all, annex, namesPaper), out var known)) return known;
+        if (!Worked(all.Count)) return ([], false);
+        return _nearest[(all, annex, namesPaper)] = Nearest([.. all.Where(u => !u.IsQuoted)], steps[0], annex, namesPaper);
+    }
+
+    private (IReadOnlyList<Provision> Found, bool IsSure) Nearest(List<Provision> all, PrintedStep first, Provision? annex, bool namesPaper)
+    {
+        if (all.Count == 0 || first.Rank == (int)ProvisionKind.Annex) return (all, true);
+        List<Provision> main = [.. all.Where(u => AnnexOf(u) is null)];
+        if (namesPaper && annex is not null && main.Count > 0 && !IsPaper(annex)) return (main, true);
         List<Provision> near = [.. all.Where(u => AnnexOf(u) == annex)];
         if (near.Count > 0) return (near, true);
-        List<Provision> main = [.. all.Where(u => AnnexOf(u) is null)];
         // An annex with sections of its own speaks of those.
         if (main.Count > 0) return (main, annex is null || !annex.Inside.Exists(u => u.Mark.IsMain));
         return (all, false);
+    }
+
+    /// <summary>Whether an annex is a contract of its own, "Exhibit B – Form of License Agreement", so that "this Agreement" in it is that one. "Załącznik nr 1 do umowy" is not.</summary>
+    private bool IsPaper(Provision annex)
+    {
+        if (_isPaper.TryGetValue(annex, out var known)) return known;
+        var last = annex.Children is [var child, ..] ? child.FirstBlock - 1 : annex.LastBlock;
+        for (var i = annex.FirstBlock; i <= last && i < annex.FirstBlock + 3; i++)
+        {
+            if (_document.Blocks[i] is not TextBlock { Text: var text } || i > annex.FirstBlock && text.Length > LongestTitle) break;
+            var (at, one, two) = (i == annex.FirstBlock ? Math.Min(annex.Start, text.Length) : 0, "", "");
+            for (var end = Math.Min(text.Length, at + LongestTitle); at < end;)
+            {
+                if (!char.IsLetter(text[at])) { at++; continue; }
+                var start = at;
+                while (at < text.Length && char.IsLetter(text[at])) at++;
+                var word = text[start..at];
+                if ((char.IsUpper(word[0]) || _tree.Tongue == Tongue.Polish) && PaperOf(word, _tree.Tongue) == Paper.Contract && !IsTo(one) && !IsTo(two)) return _isPaper[annex] = true;
+                (one, two) = (two, word.ToLowerInvariant());
+            }
+        }
+        return _isPaper[annex] = false;
+
+        static bool IsTo(string word) => word is "do" or "to" or "zu" or "zum" or "zur";
     }
 
     private static Provision? AnnexOf(Provision? unit)
@@ -298,7 +347,7 @@ internal sealed class ReferenceIndex
         }
         // "art. 41–43" that was repealed is one. And articles of two chapters are no siblings.
         if (first.Mark.Upper is not null && Citation.Agrees(first, last)) return ([first], true);
-        return first.Mark.IsMain && Find([step with { Number = upper }]) is [{ IsQuoted: false } end] && _tree.All is var all ? (Between(all, first, end), true) : ([first], false);
+        return first.Mark.IsMain && Top([step with { Number = upper }], first, false) is { Found: [var end], IsSure: true } && AnnexOf(end) == AnnexOf(first) ? (Between(_tree.All, first, end), true) : ([first], false);
     }
 
     private List<Provision> Between(IReadOnlyList<Provision> all, Provision first, Provision last)
@@ -482,6 +531,8 @@ internal sealed class ReferenceIndex
             while (at < text.Length && at - from < 16 && (char.IsAsciiDigit(text[at]) || char.IsAsciiLetterLower(text[at]) || text[at] == '.' && at + 1 < text.Length && char.IsAsciiDigit(text[at + 1]))) at++;
             if (isNamed && !ReferenceReader.IsUnitWord(text.AsSpan(0, from).Trim(" .\t\u00A0"), _tree.Tongue)) return;
             if (at > from) starts.Add(text[from..at]);
+            // "§ 4.1. Wynagrodzenie …" is § 4 as much as § 4.1.
+            if (text.AsSpan(from, at - from).IndexOf('.') is > 0 and var dot) starts.Add(text[from..(from + dot)]);
             if (isNamed) return;
             // "… of the Company 4.4 Non-Circumvention. …": two clauses that were read as one paragraph.
             for (at = text.IndexOf(' '); at >= 0 && at + 5 < text.Length; at = text.IndexOf(' ', at + 1))
@@ -492,7 +543,7 @@ internal sealed class ReferenceIndex
                 if (!text.AsSpan(start, end - start).Contains('.')) continue;
                 var (next, before) = (end < text.Length && text[end] == '.' ? end + 1 : end, at);
                 while (before > 0 && at - before < 16 && char.IsLetter(text[before - 1])) before--;
-                if (next + 1 < text.Length && text[next] == ' ' && char.IsUpper(text[next + 1]) && !ReferenceReader.IsUnitWord(text.AsSpan(before, at - before), _tree.Tongue) && !Links.ContainsKey(text[before..at])) starts.Add(text[start..end]);
+                if (next + 1 < text.Length && text[next] == ' ' && char.IsUpper(text[next + 1]) && !ReferenceReader.IsUnitWord(text.AsSpan(before, at - before), _tree.Tongue) && !ReferenceWords.Links.ContainsKey(text[before..at])) starts.Add(text[start..end]);
             }
         }
     }
@@ -509,7 +560,7 @@ internal sealed class ReferenceIndex
             if (++seen > OpeningBlocks) break;
             if (text.Length > LongestTitle && own != Paper.None) break;
             if (own is Paper.Act or Paper.Ordinance or Paper.Resolution && (text.StartsWith("o zmianie ", StringComparison.Ordinal) || text.StartsWith("zmieniając", StringComparison.Ordinal) || text.Contains(" o zmianie ustawy", StringComparison.Ordinal) || text.StartsWith("zur Änderung", StringComparison.Ordinal))) _isAmending = true;
-            var isFirst = true;
+            var (isFirst, since) = (true, 9); // how many words ago it was that a title said "UMOWA"
             for (var at = 0; at < text.Length && at < LongestTitle;)
             {
                 if (!char.IsLetter(text[at])) { at++; continue; }
@@ -522,9 +573,11 @@ internal sealed class ReferenceIndex
                 // "PROJEKTOWANE POSTANOWIENIA UMOWY" is a contract, and no "POSTANOWIENIE" of a court.
                 if (paper == Paper.Decision && word.StartsWith("postanowieni", StringComparison.OrdinalIgnoreCase) && !word.EndsWith("e", StringComparison.OrdinalIgnoreCase)) continue;
                 if (paper == Paper.Amendment) return paper;
+                if (paper == Paper.Contract) since = 0; else since++;
+                if (since is > 0 and < 5 && KindOfContract(word) is { } kind) _title.Add(kind);
                 if (paper is Paper.None or Paper.Other) continue;
                 if (own == Paper.None) own = paper;
-                if (_title.Count == 0 || isLoud) _title.Add(word.ToString());
+                if (_title.Count == 0 || isLoud) _title.Add(CompoundOf(word.ToString()) ?? word.ToString());
             }
         }
         return own;
