@@ -112,10 +112,12 @@ public sealed partial record Document
 
     /// <summary>
     /// Finds where a number stands in the document, however it is written there: 1234.5 is found in "1 234,50 zł", "1.234,50", "$1,234.50" and "1'234.5", and -5 also in "(5,00)" and "5,00-".
-    /// It is never found in a part of a longer number, of a date or of the number of an account, nor where the sign is another. An empty list means that the number is not there,
-    /// at least not in digits. "1.2 million", "1,2 mln" and "1,2 Mrd." are found by their full value, and by 1.2 only as <see cref="QuoteMatchKind.Uncertain"/>; an amount in two parts,
+    /// It is never found in a part of a longer number, of a date or of the number of an account, nor where the sign is another. An empty list means that the number is not there.
+    /// "1.2 million", "1,2 mln" and "1,2 Mrd." are found by their full value, and by 1.2 only as <see cref="QuoteMatchKind.Uncertain"/>; an amount in two parts,
     /// "1 mln 200 tys.", is not put together.
     /// <para>A table "in thousands" or "w mln zł" is understood: its 1 234 is found both as printed and as 1234000, and <see cref="QuoteMatch.Scale"/> says 1000 each time.</para>
+    /// <para>Numbers in words are found as <see cref="QuoteMatchKind.Normalized"/>, in Polish, English and German: 30 in "within thirty days". Not when the same number stands in digits beside them, for that one
+    /// is found already, and not a lone "one", which is a number too seldom. <see cref="NumbersInWords"/> lists those that are written both ways.</para>
     /// <para><see cref="QuoteMatchKind.Exact"/> says this value and no other. A percentage is found by both of its values, 12 and 0.12. <see cref="QuoteMatchKind.Normalized"/> is a cell
     /// that holds the value and shows it rounded or in thousands, or one whose heading leaves out the noughts. <see cref="QuoteMatchKind.Uncertain"/> can be read in two ways, and neither the table nor the
     /// rest of the document tells in which, or only a sentence for the whole document says that its amounts are in thousands. <see cref="QuoteMatch.Text"/> is the number as printed, with its sign, its
@@ -128,6 +130,14 @@ public sealed partial record Document
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
         return ValueIndex.Of(this).Locate(value, maxMatches);
     }
+
+    /// <summary>
+    /// Gives the numbers that are written in words and in digits, as contracts, invoices and resolutions do: "thirty (30) days", "1 230,00 zł (słownie: jeden tysiąc dwieście trzydzieści złotych 00/100)",
+    /// "EUR 50.000 (in Worten: fünfzigtausend)". <see cref="NumberInWords.Agrees"/> is false where the two differ, which is a mistake that somebody will have to settle; in many laws the words win.
+    /// Words are read in Polish, English and German. Numbers in words without digits beside them are given too when a currency follows or "in words" stands before them; all others, such as
+    /// "within three years", are found by <see cref="LocateNumber"/>.
+    /// </summary>
+    public IReadOnlyList<NumberInWords> NumbersInWords() => ValueIndex.Of(this).InWords();
 
     /// <summary>
     /// What the numbers of a table are to be multiplied by, one for each of its <see cref="Table.Cells"/>: 1000 under "w tys. zł", "in thousands of euros", "TEUR" or "$'000", 1000000 under "in millions". It may be

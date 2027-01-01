@@ -170,6 +170,7 @@ sealed record Skan.Document : IEquatable<Document>
     IReadOnlyList<Document> ByPage()
     IReadOnlyList<DocumentPage> Pages { get; init; }
     IReadOnlyList<HiddenText> Hidden { get; init; }
+    IReadOnlyList<NumberInWords> NumbersInWords()
     IReadOnlyList<SignatureClaim> Signatures { get; init; }
     IReadOnlyList<Warning> Warnings { get; init; }
     IReadOnlyList<decimal?> ScalesOf(Table table)
@@ -313,6 +314,15 @@ sealed record Skan.MarkdownOptions : IEquatable<MarkdownOptions>
     bool Signatures { get; init; }
     bool Styles { get; init; }
     static MarkdownOptions Default { get; }
+
+sealed record Skan.NumberInWords : IEquatable<NumberInWords>
+    NumberInWords(decimal Value, QuoteMatch Words)
+    QuoteMatch Words { get; init; }
+    QuoteMatch? DigitsPlace { get; init; }
+    bool? Agrees { get; }
+    decimal Value { get; init; }
+    decimal? Digits { get; init; }
+    void Deconstruct(out decimal Value, out QuoteMatch Words)
 
 readonly struct Skan.PageArea : IEquatable<PageArea>
     Bounds Bounds { get; init; }

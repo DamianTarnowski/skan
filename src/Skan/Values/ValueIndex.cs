@@ -6,12 +6,16 @@ namespace Skan.Values;
 /// <summary>All numbers and dates of a document. Made at the first question about one and kept as long as the document is.</summary>
 internal sealed class ValueIndex
 {
-    private const int Name = -2, Whole = -1, Times = 10;
+    public const int Name = -2, Whole = -1;
+    private const int Times = 10;
     private static readonly ConditionalWeakTable<Document, ValueIndex> Known = [];
 
     public static ValueIndex Of(Document document) => Known.GetValue(document, d => new(d));
 
-    private readonly record struct Place(int Block, int Cell);
+    /// <summary>A block, or one cell of a table.</summary>
+    internal readonly record struct Place(int Block, int Cell);
+
+    public IReadOnlyList<(Place Place, PrintedNumber Number)> Numbers => _numbers;
 
     private readonly Document _document;
     private readonly List<(Place Place, PrintedNumber Number)> _numbers = [];
@@ -111,7 +115,30 @@ internal sealed class ValueIndex
             }
             found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number);
         }
+        foreach (var pair in SpelledIndex.Of(_document).Alone)
+            if (pair.Words.Value == value) found.Add(QuoteMatchKind.Normalized, pair.Place, pair.Words.Start, pair.Words.End);
         return found.Matches;
+    }
+
+    /// <summary>The numbers in words that have digits beside them, a currency, or "in words" before them.</summary>
+    public IReadOnlyList<NumberInWords> InWords()
+    {
+        var all = new List<NumberInWords>();
+        foreach (var pair in SpelledIndex.Of(_document).Pairs)
+        {
+            var words = One(pair.Place, pair.Words.Start, pair.Words.End, 1);
+            if (pair.Digits is not { } digits) { all.Add(new(pair.Words.Value, words)); continue; }
+            var value = pair.Agrees == true ? pair.Words.Value : SpelledIndex.Size(digits);
+            all.Add(new(pair.Words.Value, words) { Digits = value, DigitsPlace = One(pair.DigitsPlace, digits.Start, digits.End + digits.Word, digits.Under.Times) });
+        }
+        return all;
+
+        QuoteMatch One(Place place, int start, int end, decimal scale)
+        {
+            var found = new Found(this, 1);
+            found.Add(QuoteMatchKind.Exact, place, start, end, scale);
+            return found.Matches[0];
+        }
     }
 
     public QuoteMatches LocatePercentage(decimal value, int most)
@@ -125,6 +152,8 @@ internal sealed class ValueIndex
             if (says == 0 && (behind is null || number.Behind != behind)) continue;
             found.Add(says switch { 1 => QuoteMatchKind.Exact, 2 => QuoteMatchKind.Uncertain, _ => QuoteMatchKind.Normalized }, place, number);
         }
+        foreach (var pair in SpelledIndex.Of(_document).Alone)
+            if (pair.Words.IsPercentage && pair.Words.Value == value) found.Add(QuoteMatchKind.Normalized, pair.Place, pair.Words.Start, pair.Words.End);
         return found.Matches;
     }
 
