@@ -277,9 +277,9 @@ What changed between two versions? The same model was asked to list the changes 
 | ExcelDataReader | 1 of 4 |
 | MimeKit | 2 of 2 |
 
-The slowest took Skan 1.2 s on the laptop named below, and the largest process had 541 MB. The tests have well over a hundred more such files, for every loop that a file could keep running. A workbook of 749 bytes (`.ods`) that says it has the same four cells in a million rows is refused in 0.1 seconds with 31 MB; in preview.1 that took 4 to 6 seconds and 1.3 GB. XML of 1 to 2 MB with millions of attributes, levels, names or styles, which used up all the memory, stops after 0.2 to 3.3 seconds and at most 571 MB. Still open: a CSV with 25 million cells takes more than 1.5 GB, a workbook with 4.8 million cells about 1 GB.
+The slowest took Skan 1.2 s on the laptop named below, and the largest process had 541 MB. Twelve more files came with the reading of XML in preview.3: elements a million deep or side by side, millions of names, attributes and entities, a file in a file in a file. Skan ends with a document or a refusal for all twelve; the slowest, of elements in each other, takes 3.3 s and, with 940 MB, comes close to the limit. The tests have well over a hundred more such files, for every loop that a file could keep running. A workbook of 749 bytes (`.ods`) that says it has the same four cells in a million rows is refused in 0.1 seconds with 31 MB; in preview.1 that took 4 to 6 seconds and 1.3 GB. XML of 1 to 2 MB with millions of attributes, levels, names or styles, which used up all the memory, stops after 0.2 to 3.3 seconds and at most 571 MB. Still open: a CSV with 25 million cells takes more than 1.5 GB, a workbook with 4.8 million cells about 1 GB.
 
-Damage at random (bytes changed, cut out, doubled) in 5,238 files of all formats, twelve times in each: no exception, no process taken down.
+Damage at random (bytes changed, cut out, doubled) in 6,038 files of all formats, twelve times in each: no exception, no process taken down.
 
 Before preview.2 a language model of another maker, which had not written any of it, read the changes since preview.1 and made 42 remarks. We looked each of them up in the code: 39 were right and are mended, most of them with a test that fails without the mending. Among them were text under a frame that was called visible, an exception for a number format with a hundred percent signs, and new text of a mail that was called old.
 
@@ -287,9 +287,17 @@ Before preview.3 the same was done with 14 parts of the changes since preview.2,
 
 ## Speed and size
 
-One thread, a warmed-up process, a laptop with an Intel Core i7-12700H: an act of parliament of 203 pages takes 0.48 s, a report of 343 pages 0.6 s (a fifth more than in preview.1, which is what the tables and the true shape of what covers a text cost), a book of 352 scanned pages with all its pictures 6.5 s, a web page of 4.7 MB 0.14 s, a CSV file of 13.6 MB 1.0 s.
+One thread, a warmed-up process, a laptop with an Intel Core i7-12700H, preview.2 and preview.3 in turn on the same evening:
 
-A program compiled ahead of time (NativeAOT) that reads all the formats has 11.0 MB, without a warning from the compiler, and gives the same answers for 3,968 files. The package has 1.6 MB.
+| | preview.2 | preview.3 |
+|---|---|---|
+| An act of parliament, PDF of 203 pages | 0.52 s | 0.46 s |
+| A report, PDF of 343 pages | 0.61 s | 0.42 s |
+| The same act as a web page of 4.7 MB | 0.04 s | 0.04 s |
+
+These times move by a tenth or more from run to run. A CSV file of 13.6 MB takes 0.4 s, a book of 352 scanned pages with all its pictures 6.5 s (measured for preview.1).
+
+A program compiled ahead of time (NativeAOT) that reads all the formats, compares and looks for provisions has 12.7 MB on Windows, without a warning from the compiler, and gives the same answers as on the runtime for 5,788 files. The package has 2.1 MB.
 
 ## Known gaps
 

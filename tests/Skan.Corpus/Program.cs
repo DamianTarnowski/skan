@@ -32,6 +32,9 @@ Readers.Strict = !args.Contains("--net");
 var seconds = double.Parse(Value("--seconds", "1e9"), CultureInfo.InvariantCulture);
 if (mode is not ("glyphs" or "tagged" or "two")) Directory.CreateDirectory(output);
 var files = File.Exists(input) ? [input] : Directory.EnumerateFiles(input, Value("--pattern", "*"), SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
+// A file whose name comes more than once gets its folders in the name of its result, or one result would quietly take the place of another.
+var twice = files.GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+string NameOf(string path) => Path.GetFileNameWithoutExtension(path) is var name && twice.Contains(name) ? Path.GetRelativePath(input, path).Replace('\\', '_').Replace('/', '_') : name;
 if (mode == "ai")
 {
     AiChecks.Run(files, output, int.Parse(Value("--threads", "4"), CultureInfo.InvariantCulture), seconds);
@@ -273,7 +276,7 @@ Parallel.ForEach(files, new() { MaxDegreeOfParallelism = int.Parse(Value("--thre
         detail += $" {e.GetType().Name} {(e.StackTrace ?? "").Split('\n')[0].Trim()} {e.Message}";
     }
     var time = watch.Elapsed.TotalMilliseconds;
-    File.WriteAllText(Path.Combine(output, Path.GetFileNameWithoutExtension(file) + (mode switch { "md" => ".md", "chunks" => ".json", _ => ".txt" })), text, new UTF8Encoding(false));
+    File.WriteAllText(Path.Combine(output, NameOf(file) + (mode switch { "md" => ".md", "chunks" => ".json", _ => ".txt" })), text, new UTF8Encoding(false));
     lines.Add(string.Create(CultureInfo.InvariantCulture, $"{Path.GetFileName(file)}\t{outcome}\t{time:F1}\t{pages}\t{text.Length}\t0\t\t{detail.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ')}"));
 });
 File.WriteAllLines(Path.Combine(output, "stats-0.tsv"), lines.Order(StringComparer.Ordinal));
