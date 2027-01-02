@@ -1,6 +1,6 @@
 # Skan
 
-[![NuGet](https://img.shields.io/nuget/vpre/Skan)](https://www.nuget.org/packages/Skan) [![Downloads](https://img.shields.io/nuget/dt/Skan)](https://www.nuget.org/packages/Skan) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/skan/blob/main/LICENSE)
+[![NuGet](https://img.shields.io/nuget/vpre/Skan)](https://www.nuget.org/packages/Skan) [![Downloads](https://img.shields.io/nuget/dt/Skan)](https://www.nuget.org/packages/Skan) [![Tests](https://github.com/DamianTarnowski/skan/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DamianTarnowski/skan/actions/workflows/tests.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/skan/blob/main/LICENSE)
 
 Text, tables and structure out of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, HTML, CSV, XML and mail, for programs and for language models. .NET 10 and 11. *Skan* is Polish for "scan".
 

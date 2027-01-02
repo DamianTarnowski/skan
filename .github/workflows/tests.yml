@@ -25,6 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        net: [net10.0, net11.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -36,12 +37,8 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
-      - run: dotnet build tests/Skan.Tests -c Release
-      - name: Tests on .NET 11
-        run: dotnet tests/Skan.Tests/bin/Release/net11.0/Skan.Tests.dll -noLogo -noColor
-      - name: Tests on .NET 10
-        if: success() || failure()
-        run: dotnet tests/Skan.Tests/bin/Release/net10.0/Skan.Tests.dll -noLogo -noColor
+      - run: dotnet build tests/Skan.Tests -c Release -f ${{ matrix.net }}
+      - run: dotnet tests/Skan.Tests/bin/Release/${{ matrix.net }}/Skan.Tests.dll -noLogo -noColor
 
   # The packages as users get them, and every C# example of the READMEs and of the skill compiled against them.
   packages:
