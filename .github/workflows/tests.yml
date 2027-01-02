@@ -18,6 +18,7 @@ concurrency:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
+  SKAN_TESTS_PATIENCE: 5 # limits of time catch work without end, and these machines are slow and busy
 
 jobs:
   tests:
