@@ -16,7 +16,17 @@ internal sealed class WordsThatCount
         "nicht", "kein", "keine", "keiner", "keinen", "keinem", "keines", "niemals", "ohne", "weder");
 
     /// <summary>What turns a word into its opposite when it is put in front: nieważna, unlawful, invalid, unwirksam.</summary>
-    private static readonly string[] Opposites = ["nie", "un", "in", "im", "ir", "il", "non", "dis"];
+    private static readonly string[] Opposites = ["nie", "un", "in", "im", "ir", "il", "non", "dis", "nicht"];
+
+    /// <summary>Beginnings of words that look like the opposite of another and are not: niektóre, unless, income, disclose.</summary>
+    private static readonly string[] NoOpposites =
+    [
+        "niektór", "niekied", "unless", "until", "unter", "income", "incoming", "inland", "inform", "inhalt", "input", "inside", "insight", "install", "insur", "intend", "invest", "invoic", "increas", "inhouse", "in-house",
+        "impart", "import", "impos", "impress", "improv", "disclos", "discover", "display", "dispos", "distribut",
+    ];
+
+    /// <summary>Words on each side among which opposites are looked for wherever they stand. In longer stretches they have to stand in the same place.</summary>
+    private const int FewWords = 24;
 
     private readonly SpelledReader _reader = new() { Fractions = true };
     private readonly List<SpelledNumber> _numbers = [];
@@ -56,9 +66,9 @@ internal sealed class WordsThatCount
         if (list.Words.Length == 0) return all;
         if (from == to)
         {
-            // The words on both sides, when they are of one text.
+            // The words on both sides. Between two texts nothing stands beside it.
             int left = Math.Max(0, from - 1), right = Math.Min(from, list.Words.Length - 1);
-            Look(list, left, list.Words[left].Segment == list.Words[right].Segment ? right : left, true, all);
+            if (list.Words[left].Segment == list.Words[right].Segment) Look(list, left, right, true, all);
             return all;
         }
         for (var i = from; i < to;)
@@ -85,28 +95,68 @@ internal sealed class WordsThatCount
         {
             int from = number.Start + left, until = number.End + left;
             if (isBeside ? from <= between.To && until >= between.From : from < end && until > start)
-                to.Add((number.Value, number.IsAmbiguous || number is { Words: 1, Value: 0 or 1, HasMoney: false, IsPercentage: false }));
+                to.Add((number.Value, IsWeak(number, text.AsSpan(from, until - from))));
         }
     }
+
+    /// <summary>Whether a word is a number only when something else says so: "one of them", the Polish "ten", the German "elf" in a text that is not German, "null and void".</summary>
+    private bool IsWeak(in SpelledNumber number, ReadOnlySpan<char> text) =>
+        number.IsAmbiguous ? !(number.Value == 10 ? _reader.IsTenNumber : _reader.IsElfNumber)
+            : number is { Words: 1, HasMoney: false, IsPercentage: false } && (number.Value == 1 || number.Value == 0 && !text.Equals("zero", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether only one side says "not", within a paragraph that both have.</summary>
     public static bool NegationDiffers(WordList a, WordList b, in Edit edit)
     {
         if (!IsInside(a, edit.A0, edit.A1) || !IsInside(b, edit.B0, edit.B1)) return false;
+        int notA = Count(a, edit.A0, edit.A1), notB = Count(b, edit.B0, edit.B1);
         // "Nie zależne" and "niezależne" are two ways to write one word.
-        if (Count(a, edit.A0, edit.A1) != Count(b, edit.B0, edit.B1)) return edit.A0 == edit.A1 || edit.B0 == edit.B1 || !Joined(a, edit.A0, edit.A1).Equals(Joined(b, edit.B0, edit.B1), StringComparison.OrdinalIgnoreCase);
-        if (edit.A1 - edit.A0 != edit.B1 - edit.B0) return false;
-        for (var i = 0; i < edit.A1 - edit.A0; i++)
-        {
-            ReadOnlySpan<char> one = Word(a, edit.A0 + i), other = Word(b, edit.B0 + i);
-            if (one.Length != other.Length && (one.Length > other.Length ? IsOpposite(one, other) : IsOpposite(other, one))) return true;
-        }
-        return false;
+        if (notA != notB && edit.A0 < edit.A1 && edit.B0 < edit.B1 && Joined(a, edit.A0, edit.A1).Equals(Joined(b, edit.B0, edit.B1), StringComparison.OrdinalIgnoreCase)) return false;
+        // "Not valid" and "invalid" say the same.
+        return notA + Opposed(a, edit.A0, edit.A1, b, edit.B0, edit.B1) != notB + Opposed(b, edit.B0, edit.B1, a, edit.A0, edit.A1);
     }
 
-    /// <summary>Whether a stretch is a part of one paragraph and not the whole of it, whose "not" comes with all the rest.</summary>
-    private static bool IsInside(WordList list, int from, int to) =>
-        from == to || list.Part(from) == list.Part(to - 1) && (from > 0 && list.Part(from - 1) == list.Part(from) || to < list.Words.Length && list.Part(to) == list.Part(to - 1));
+    /// <summary>How many words of a stretch are the opposite of a word that only the other one has.</summary>
+    private static int Opposed(WordList list, int from, int to, WordList others, int first, int last)
+    {
+        var count = 0;
+        var few = to - from <= FewWords && last - first <= FewWords;
+        if (!few && to - from != last - first) return 0;
+        for (var i = from; i < to; i++)
+        {
+            var word = Word(list, i);
+            if (word.Length < 6) continue;
+            if (!few)
+            {
+                if (IsOpposite(word, Word(others, first + i - from))) count++;
+                continue;
+            }
+            for (var j = first; j < last; j++)
+                if (IsOpposite(word, Word(others, j)) && !Has(others, first, last, word) && !Has(list, from, to, Word(others, j)))
+                {
+                    count++;
+                    break;
+                }
+        }
+        return count;
+
+        static bool Has(WordList list, int from, int to, ReadOnlySpan<char> word)
+        {
+            for (var i = from; i < to; i++) if (Word(list, i).Equals(word, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+    }
+
+    /// <summary>Whether a stretch is a part of one paragraph and not the whole of it, whose "not" comes with all the rest. The number in front of a paragraph is no part of its text.</summary>
+    private static bool IsInside(WordList list, int from, int to)
+    {
+        if (from == to) return true;
+        if (list.Part(from) != list.Part(to - 1)) return false;
+        var before = from - 1;
+        while (before >= 0 && list.Words[before].IsLabel) before--;
+        var after = to;
+        while (after < list.Words.Length && list.Words[after].IsLabel) after++;
+        return before >= 0 && list.Part(before) == list.Part(from) || after < list.Words.Length && list.Part(after) == list.Part(from);
+    }
 
     private static string Joined(WordList list, int from, int to)
     {
@@ -122,8 +172,8 @@ internal sealed class WordsThatCount
         {
             var word = Word(list, i);
             if (IsShortNot(list, i)) count++;
-            // "No. 5" is a number.
-            else if (Negations.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word) && !(word.Equals("no", StringComparison.OrdinalIgnoreCase) && IsNumberNext(list, i + 1))) count++;
+            // "No. 5" and "Order No 5" are numbers, "no 30 days" is not.
+            else if (Negations.GetAlternateLookup<ReadOnlySpan<char>>().Contains(word) && !(word.Equals("no", StringComparison.OrdinalIgnoreCase) && IsNumberNext(list, i))) count++;
         }
         return count;
     }
@@ -137,11 +187,19 @@ internal sealed class WordsThatCount
         return text is [_, .., 'n' or 'N', '\'' or '\u2019', 't' or 'T'];
     }
 
-    private static bool IsNumberNext(WordList list, int at) => at < list.Words.Length && Word(list, at) is { Length: > 0 } next && (next[0] == '.' || char.IsDigit(next[0]));
+    private static bool IsNumberNext(WordList list, int no)
+    {
+        var at = no + 1;
+        var hasPoint = at < list.Words.Length && Word(list, at) is ".";
+        if (hasPoint) at++;
+        else if (Word(list, no)[0] != 'N') return false;
+        return at < list.Words.Length && list.Words[at].Segment == list.Words[no].Segment && Word(list, at) is [>= '0' and <= '9', ..];
+    }
 
     private static bool IsOpposite(ReadOnlySpan<char> longer, ReadOnlySpan<char> shorter)
     {
         if (shorter.Length < 4 || !longer.EndsWith(shorter, StringComparison.OrdinalIgnoreCase)) return false;
+        foreach (var other in NoOpposites) if (longer.StartsWith(other, StringComparison.OrdinalIgnoreCase)) return false;
         foreach (var opposite in Opposites) if (longer[..^shorter.Length].TrimEnd('-').Equals(opposite, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }

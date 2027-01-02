@@ -113,6 +113,8 @@ internal sealed class SpelledReader
         ["half"] = 2, ["halves"] = 2, ["third"] = 3, ["thirds"] = 3, ["quarter"] = 4, ["quarters"] = 4, ["fourth"] = 4, ["fourths"] = 4, ["fifth"] = 5, ["fifths"] = 5, ["eighth"] = 8, ["eighths"] = 8,
         ["tenth"] = 10, ["tenths"] = 10, ["hundredth"] = 100, ["hundredths"] = 100, ["thousandth"] = 1000, ["thousandths"] = 1000,
         ["druga"] = 2, ["trzecia"] = 3, ["trzecie"] = 3, ["trzecich"] = 3, ["czwarta"] = 4, ["czwarte"] = 4, ["czwartych"] = 4, ["piata"] = 5, ["piate"] = 5, ["piatych"] = 5, ["osma"] = 8, ["osme"] = 8, ["osmych"] = 8,
+        ["drugiej"] = 2, ["trzeciej"] = 3, ["trzecimi"] = 3, ["czwartej"] = 4, ["czwartymi"] = 4, ["piatej"] = 5, ["osmej"] = 8, ["dziesiatej"] = 10, ["setnej"] = 100, ["tysiecznej"] = 1000,
+        ["halfte"] = 2, ["drittel"] = 3, ["dritteln"] = 3, ["viertel"] = 4, ["vierteln"] = 4, ["funftel"] = 5, ["funfteln"] = 5, ["achtel"] = 8, ["zehntel"] = 10, ["hundertstel"] = 100, ["tausendstel"] = 1000,
         ["dziesiata"] = 10, ["dziesiate"] = 10, ["dziesiatych"] = 10, ["setna"] = 100, ["setne"] = 100, ["setnych"] = 100, ["tysieczna"] = 1000, ["tysieczne"] = 1000, ["tysiecznych"] = 1000,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -170,13 +172,13 @@ internal sealed class SpelledReader
             at = end;
             if (_places.Count > MostWords || Value() is not { } value) continue;
             var (start, words, isAmbiguous) = (_places[0].Start, _places.Count, _places.Count == 1 && _places[0].Word is { Language: Language.English, Value: 10 } or { Language: Language.German, Value: 11 });
-            if (Fractions && words == 1 && Denominator(text, end, out var behind) is > 0 and var whole && value > 0 && value < whole)
+            if (Fractions && words <= 4 && Denominator(text, end, out var behind) is > 0 and var whole && value > 0 && value < whole)
             {
-                to.Add(new(start, behind, value / whole, 2, false));
+                to.Add(new(start, behind, value / whole, words + 1, false));
                 at = behind;
                 continue;
             }
-            if (IsOrdinal(text, end) || IsPartOf(text, start)) continue;
+            if (IsOrdinal(text, end) || !Fractions && IsPartOf(text, start)) continue; // where all is compared, the amount that a part is of counts too
             if (!Part(text, ref end, first.Language, out var part, out var hasPart)) continue;
             value += part;
             if (hasPart && value < 1_000 && Next(text, end, first.Language) is { Word.Role: Role.Scale } scale) (value, end) = (value * scale.Word.Value, scale.End); // two and a half million
@@ -293,7 +295,7 @@ internal sealed class SpelledReader
         at = Skip(text, stop);
         stop = EndOfWord(text, at);
         if (stop == at || stop - at > LongestWord || !Parts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Plain(text[at..stop]), out var of)) return true;
-        if (of == 3 || many >= of) return false;
+        if (of == 3 && !Fractions || many >= of) return false;
         (end, part, isAny) = (stop, (decimal)many / of, true);
         return true;
 

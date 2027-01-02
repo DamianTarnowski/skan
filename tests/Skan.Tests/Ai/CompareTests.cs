@@ -46,6 +46,14 @@ public class CompareTests
     [InlineData("większością trzech czwartych głosów", "większością dwóch czwartych głosów")]
     [InlineData("a majority of two thirds of votes", "a majority of three quarters of votes")]
     [InlineData("zysk 20 zł po dziesięciu dniach", "zysk 20 zł po siedmiu dniach")]
+    [InlineData("The Buyer shall cure any breach promptly.", "The Buyer shall cure any breach within ten days.")]
+    [InlineData("Liability is capped at market value.", "Liability is capped at zero.")]
+    [InlineData("kara w wysokości jednej trzeciej wynagrodzenia", "kara w wysokości jednej czwartej wynagrodzenia")]
+    [InlineData("mit einer Mehrheit von einem Drittel der Stimmen", "mit einer Mehrheit von einem Viertel der Stimmen")]
+    [InlineData("a majority of two and one third percent", "a majority of three and one third percent")]
+    [InlineData("w wysokości dwudziestu pięciu setnych procenta", "w wysokości trzydziestu pięciu setnych procenta")]
+    [InlineData("The penalty is one third of five hundred dollars.", "The penalty is one third of two thousand dollars.")]
+    [InlineData("pursuant to point three of Annex I", "pursuant to point five of Annex I")]
     public void A_number_in_words_counts_as_a_number(string older, string newer) => Assert.Contains(Compare(older, newer).Differences, d => d.NumbersDiffer);
 
     [Theory]
@@ -56,6 +64,7 @@ public class CompareTests
     [InlineData("the party shall pay", "the one party shall pay")]
     [InlineData("ten dokument", "dokument")]
     [InlineData("pays thirty dollars soon", "paid thirty dollars soon")]
+    [InlineData("the lease is void after that", "the lease is null and void after that")]
     public void The_same_number_in_words_or_none_does_not(string older, string newer)
     {
         Assert.NotEmpty(Compare(older, newer).Differences);
@@ -74,6 +83,16 @@ public class CompareTests
     [InlineData("stated in Annex 5 to it", "stated in Annex No. 5 to it", false)]
     [InlineData("Najemca płaci czynsz", "Najemca uiszcza czynsz", false)]
     [InlineData("nie płaci czynszu", "nie uiszcza czynszu", false)]
+    [InlineData("There shall be a 30-day grace period.", "There shall be no 30-day grace period.", true)]
+    [InlineData("Renewal applies: Yes.", "Renewal applies: No.", true)]
+    [InlineData("under the Order of 1999", "under the Order No 5 of 1999", false)]
+    [InlineData("Czynność prawna jest ważna.", "Czynność prawna jest bezwzględnie nieważna.", true)]
+    [InlineData("Vertragsstrafe bei Erfüllung der Pflicht", "Vertragsstrafe bei Nichterfüllung der Pflicht", true)]
+    [InlineData("The provision is not valid here.", "The provision is invalid here.", false)]
+    [InlineData("Die Klausel ist nicht wirksam.", "Die Klausel ist unwirksam.", false)]
+    [InlineData("Der Sitz liegt im Land.", "Der Sitz liegt im Inland.", false)]
+    [InlineData("prior to closing the transaction", "prior to disclosing the transaction", false)]
+    [InlineData("warunki, które strony uzgodniły", "warunki, niektóre strony uzgodniły", false)]
     public void A_word_that_turns_a_sentence_round_is_marked(string older, string newer, bool expected)
     {
         Assert.Equal(expected, Compare(older, newer).Differences.Any(d => d.NegationDiffers));
@@ -87,7 +106,15 @@ public class CompareTests
     {
         var comparison = DocumentComparison.Compare(Text("Najemca płaci czynsz."), Text("Najemca płaci czynsz.", "Kaucja nie podlega zwrotowi w żadnym przypadku."));
         Assert.False(Assert.Single(comparison.Differences).NegationDiffers);
+        // Nor when the numbers of the paragraphs around it move.
+        var between = DocumentComparison.Compare(Text("1. Delivery is due on Monday.", "2. Payment is due on Friday."),
+            Text("1. Delivery is due on Monday.", "2. No assignment without prior written consent.", "3. Payment is due on Friday."));
+        Assert.DoesNotContain(between.Differences, d => d.NegationDiffers);
     }
+
+    [Fact]
+    public void A_number_at_the_end_of_the_cell_before_is_another() =>
+        Assert.True(Assert.Single(DocumentComparison.Compare(Text("Notice period: thirty", "thirty days"), Text("Notice period: thirty", "days")).Differences).NumbersDiffer);
 
     // Each of these was once taken for the same, or could be.
     [Theory]

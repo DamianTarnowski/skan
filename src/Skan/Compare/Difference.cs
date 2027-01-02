@@ -24,7 +24,7 @@ public sealed record Difference(DifferenceKind Kind, DifferenceSide Before, Diff
     /// <summary>
     /// Whether a number or a date differs: an amount, a day, a count of days, the number of an account. Read by value, so 1.234,50 in place of 1 234,50 or 31 December 2026 in place of
     /// 31.12.2026 does not count, and what can be read in two ways does. A text with a number that was added or removed counts too. Numbers written as words in Polish, English and German are read as well: "ten days" in place of
-    /// "thirty days" counts, and "thirty days" in place of "30 days" does not. The word "one" counts only where the other document has another number.
+    /// "thirty days" counts, and "thirty days" in place of "30 days" does not. Words that are numbers only at times, such as "one", count only where the other document has another number.
     /// </summary>
     public bool NumbersDiffer { get; init; }
 
