@@ -5,13 +5,20 @@ using Skan.Reading;
 namespace Skan.Office;
 
 /// <summary>
-/// Writes the formulas of an old Excel file as text. The file keeps them as a list of steps for a machine with a stack ([MS-XLS], 2.5.198), so they are written anew, without the spaces somebody
+/// Writes the formulas of an old or a binary Excel file as text. The file keeps them as a list of steps for a machine with a stack ([MS-XLS], 2.5.198, and [MS-XLSB], 2.5.98), so they are written anew, without the spaces somebody
 /// may have put in. A formula with a step that is not known here, or that reaches into another file, gives null: no formula is better than a wrong one.
 /// </summary>
-internal sealed class XlsFormula(XlsBook book, ReadContext context)
+internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
 {
+    // The binary files of Excel 2007 have room for more rows and columns; otherwise the steps are the same.
+    private readonly bool _isWide = book.IsWide;
+    private readonly int _place = book.IsWide ? 6 : 4, _area = book.IsWide ? 12 : 8, _lastRow = book.IsWide ? 0xFFFFF : 0xFFFF, _lastColumn = book.IsWide ? 0x3FFF : 0xFF;
+
     /// <summary>The longest formula Excel takes.</summary>
     private const int Longest = 8_192;
+
+    /// <summary>The longest name of a table or of a column of it.</summary>
+    private const int LongestName = 255;
 
     private static readonly string[] Signs = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>", " ", ",", ":"]; // steps 3 to 17
 
@@ -29,7 +36,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     /// <param name="sheet">Number of its sheet, from 1.</param>
     public string? Text(ReadOnlySpan<byte> steps, ReadOnlySpan<byte> after, int row, int column, int sheet)
     {
-        if (book.IsOld || steps.IsEmpty) return null;
+        if (!book.CanRead || steps.IsEmpty) return null;
         _starts.Clear();
         (_length, _isFull) = (0, false);
         for (var at = 0; at < steps.Length;)
@@ -48,10 +55,15 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                 case 0x16: size = 0; break; // nothing, between two commas
                 case 0x17:
                     if (rest.Length < 2) return null;
-                    var wide = (rest[1] & 1) != 0;
-                    size = 2 + rest[0] * (wide ? 2 : 1);
+                    var wide = _isWide || (rest[1] & 1) != 0;
+                    size = 2 + (_isWide ? XlsRecords.U16At(rest, 0) : rest[0]) * (wide ? 2 : 1);
                     if (rest.Length < size) return null;
                     Add(Quoted((wide ? Encoding.Unicode : Encoding.Latin1).GetString(rest[2..size])));
+                    break;
+                case 0x18 when _isWide:
+                    if (rest.Length < 13 || rest[0] != 0x19) return null;
+                    size = 13;
+                    isRight = Add(List(rest));
                     break;
                 case 0x19:
                     if (rest.Length < 3) return null;
@@ -68,7 +80,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                     size = 8;
                     Add(Number(rest));
                     break;
-                case 0x20: size = 7; isRight = Add(Array(ref after)); break;
+                case 0x20: size = _isWide ? 14 : 7; isRight = Add(Array(ref after)); break;
                 case 0x21:
                     var fix = Function(XlsRecords.U16At(rest, 0));
                     (size, isNew, isRight) = (2, false, fix.Arguments >= 0 && Call(fix.Arguments, fix.Name));
@@ -80,28 +92,28 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
                     isRight = number == 255 ? Call(count) : Function(number).Name is { Length: > 0 } known && Call(count, known);
                     break;
                 case 0x23: size = 4; isRight = Add(NameOf(XlsRecords.U32At(rest, 0), sheet)); break;
-                case 0x24 or 0x2C: size = 4; Place(XlsRecords.U16At(rest, 0), XlsRecords.U16At(rest, 2), step == 0x2C); break;
-                case 0x25 or 0x2D: size = 8; Area(rest, step == 0x2D); break;
+                case 0x24 or 0x2C: size = _place; Place(RowAt(rest, 0), XlsRecords.U16At(rest, _place - 2), step == 0x2C); break;
+                case 0x25 or 0x2D: size = _area; Area(rest, step == 0x2D); break;
                 case 0x26 or 0x27 or 0x28:
                     // Says that the steps after it make an area that was worked out before; the rectangles stand after the steps.
-                    if (step == 0x26) after = after[Math.Min(after.Length, 2 + XlsRecords.U16At(after, 0) * 8)..];
+                    if (step == 0x26) after = after[(int)Math.Min(after.Length, _isWide ? 4 + XlsRecords.U32At(after, 0) * 16L : 2 + XlsRecords.U16At(after, 0) * 8)..];
                     (size, isNew) = (6, false);
                     break;
                 case 0x29: (size, isNew) = (2, false); break;
-                case 0x2A: size = 4; Add("#REF!"); break;
-                case 0x2B: size = 8; Add("#REF!"); break;
+                case 0x2A: size = _place; Add("#REF!"); break;
+                case 0x2B: size = _area; Add("#REF!"); break;
                 case 0x39: size = 6; isRight = Add(Outside(rest)); break;
                 case 0x3A:
-                    size = 6;
+                    size = 2 + _place;
                     isRight = Add(Sheet(rest));
-                    Place(XlsRecords.U16At(rest, 2), XlsRecords.U16At(rest, 4), false);
+                    Place(RowAt(rest, 2), XlsRecords.U16At(rest, _place), false);
                     break;
                 case 0x3B:
-                    size = 10;
+                    size = 2 + _area;
                     isRight = Add(Sheet(rest));
                     if (rest.Length >= size) Area(rest[2..], false);
                     break;
-                case 0x3C or 0x3D: size = step == 0x3C ? 6 : 10; isRight = Add(Sheet(rest)); Add("#REF!"); break;
+                case 0x3C or 0x3D: size = 2 + (step == 0x3C ? _place : _area); isRight = Add(Sheet(rest)); Add("#REF!"); break;
                 default: return null;
             }
             if (!isRight || _isFull || rest.Length < size) return null;
@@ -115,8 +127,8 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
             var (at, to) = (r, c & 0x3FFF);
             if (isShared)
             {
-                if ((c & 0x8000) != 0) at = row + r & 0xFFFF;
-                if ((c & 0x4000) != 0) to = column + c & 0xFF;
+                if ((c & 0x8000) != 0) at = row + r & _lastRow;
+                if ((c & 0x4000) != 0) to = column + c & _lastColumn;
             }
             Column(to, c);
             Row(at, c);
@@ -124,14 +136,14 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
 
         void Area(ReadOnlySpan<byte> rest, bool isShared)
         {
-            int top = XlsRecords.U16At(rest, 0), bottom = XlsRecords.U16At(rest, 2), left = XlsRecords.U16At(rest, 4), right = XlsRecords.U16At(rest, 6);
-            if (!isShared && top == 0 && bottom == 0xFFFF)
+            int top = RowAt(rest, 0), bottom = RowAt(rest, _area / 2 - 2), left = XlsRecords.U16At(rest, _area - 4), right = XlsRecords.U16At(rest, _area - 2);
+            if (!isShared && top == 0 && bottom == _lastRow)
             {
                 Column(left & 0x3FFF, left);
                 Add(":");
                 Column(right & 0x3FFF, right);
             }
-            else if (!isShared && (left & 0x3FFF) == 0 && (right & 0x3FFF) == 0xFF)
+            else if (!isShared && (left & 0x3FFF) == 0 && (right & 0x3FFF) == _lastColumn)
             {
                 Row(top, left);
                 Add(":");
@@ -145,6 +157,8 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
             }
         }
     }
+
+    private int RowAt(ReadOnlySpan<byte> rest, int at) => _isWide ? (int)Math.Min(XlsRecords.U32At(rest, at), int.MaxValue) : XlsRecords.U16At(rest, at);
 
     // Two bits beside the column say whether the row and the column move with the cell.
     private void Row(int row, int flags)
@@ -215,13 +229,22 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
         if (count == 1) Add("()");
         else if (!Around(count - 1, "(", ",", ")")) return false;
         if (count > 1) _starts.RemoveAt(at + 1);
-        if (!_text.AsSpan(start, end - start).StartsWith("_xlfn.")) return true;
-        System.Array.Copy(_text, start + 6, _text, start, _length - start - 6);
-        _length -= 6;
+        foreach (var mark in (ReadOnlySpan<string>)["_xlfn.", "_xlws."])
+        {
+            if (!_text.AsSpan(start, _length - start).StartsWith(mark)) continue;
+            System.Array.Copy(_text, start + 6, _text, start, _length - start - 6);
+            _length -= 6;
+        }
         return true;
     }
 
-    private static string Number(ReadOnlySpan<byte> bytes) => System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes).ToString("R", CultureInfo.InvariantCulture);
+    private static string Number(ReadOnlySpan<byte> bytes)
+    {
+        var number = System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes);
+        var text = number.ToString("R", CultureInfo.InvariantCulture);
+        // 0.000015 and not 1.5E-05, as Excel has it.
+        return Math.Abs(number) is > 1e-10 and < 1e-4 ? number.ToString("0.###########################", CultureInfo.InvariantCulture) : text;
+    }
 
     private static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
 
@@ -229,7 +252,7 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     private string? NameOf(uint number, int sheet)
     {
         if (number < 1 || number > (uint)book.Names.Count || book.Names[(int)number - 1] is not ({ Length: > 0 } name, var own)) return null;
-        return own == 0 || own == sheet || own > book.Sheets.Count ? name : Quoted(own - 1, own - 1) + name;
+        return own == 0 || own == sheet || own > book.SheetCount ? name : Quoted(own - 1, own - 1) + name;
     }
 
     /// <summary>The name of a sheet in front of a place, or null when it lies in another file.</summary>
@@ -239,13 +262,13 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
         var (source, first, last) = book.Reaches[number];
         if (source >= book.Sources.Count || !book.Sources[source].IsOwn) return null;
         if (first == 0xFFFF) return "#REF!";
-        return first >= book.Sheets.Count || last >= book.Sheets.Count ? null : Quoted(first, last);
+        return first >= book.SheetCount || last >= book.SheetCount ? null : Quoted(first, last);
     }
 
     private string Quoted(int first, int last)
     {
-        var name = first == last ? book.Sheets[first].Name : book.Sheets[first].Name + ":" + book.Sheets[last].Name;
-        return (first == last ? IsPlain(name) : IsPlain(book.Sheets[first].Name) && IsPlain(book.Sheets[last].Name)) ? name + "!" : "'" + name.Replace("'", "''") + "'!";
+        var name = first == last ? book.SheetName(first) : book.SheetName(first) + ":" + book.SheetName(last);
+        return (first == last ? IsPlain(name) : IsPlain(book.SheetName(first)) && IsPlain(book.SheetName(last))) ? name + "!" : "'" + name.Replace("'", "''") + "'!";
     }
 
     /// <summary>Whether a name of a sheet needs no quotes, because nothing else could be meant by it.</summary>
@@ -256,6 +279,37 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
         if (!name.AsSpan().ContainsAnyExcept("RCrc0123456789")) return false; // R1C1, the other way to write a place
         var letters = name.AsSpan().IndexOfAnyInRange('0', '9');
         return letters is < 0 or > 3 || name.AsSpan(letters).ContainsAnyExceptInRange('0', '9') || name.AsSpan(0, letters).ContainsAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+    }
+
+    /// <summary>A part of a table made as such in Excel ([MS-XLSB], 2.5.98.52): Sales[Amount], Sales[[#This Row],[Amount]].</summary>
+    private string? List(ReadOnlySpan<byte> rest)
+    {
+        var bits = XlsRecords.U16At(rest, 3);
+        if ((bits & 0x1000) != 0) return "#REF!";
+        if ((bits & 0x2000) != 0 || book.Table(XlsRecords.U32At(rest, 5)) is not var (name, columns)) return null;
+        string? rows = (bits >> 2 & 31) switch
+        {
+            0 or 4 => "", 1 => "[#All]", 2 => "[#Headers]", 6 => "[#Headers],[#Data]", 8 => "[#Totals]", 12 => "[#Data],[#Totals]", 16 => "[#This Row]", _ => null,
+        };
+        if (rows is null) return null;
+        var count = bits & 3;
+        if (count == 0) return name + (rows.Length == 0 ? "[]" : rows.Contains(',') ? "[" + rows + "]" : rows);
+        int first = XlsRecords.U16At(rest, 9), last = count == 1 ? first : XlsRecords.U16At(rest, 11);
+        if (count == 3 || first >= columns.Count || last >= columns.Count || columns[first].Length > LongestName || columns[last].Length > LongestName || name.Length > LongestName) return null;
+        var range = count == 1 ? Column(columns[first]) : Column(columns[first]) + ":" + Column(columns[last]);
+        // A name with a space at its end keeps brackets of its own.
+        return rows.Length > 0 ? $"{name}[{rows},{range}]" : count == 1 && columns[first].AsSpan().Trim().Length == columns[first].Length ? name + range : $"{name}[{range}]";
+
+        static string Column(string name)
+        {
+            var text = new StringBuilder("[");
+            foreach (var c in name)
+            {
+                if (c is '[' or ']' or '#' or '\'') text.Append('\'');
+                text.Append(c);
+            }
+            return text.Append(']').ToString();
+        }
     }
 
     /// <summary>A name that belongs to one sheet, or a function of an add-in.</summary>
@@ -270,13 +324,20 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
     /// <summary>An array written into the formula, such as {1,2;3,4}.</summary>
     private string? Array(ref ReadOnlySpan<byte> after)
     {
-        if (after.Length < 3) return null;
-        int columns = after[0] + 1, rows = XlsRecords.U16At(after, 1) + 1;
-        after = after[3..];
+        if (after.Length < (_isWide ? 8 : 3)) return null;
+        long columns = _isWide ? XlsRecords.U32At(after, 4) : after[0] + 1, rows = _isWide ? XlsRecords.U32At(after, 0) : XlsRecords.U16At(after, 1) + 1;
+        if (columns is 0 or > 16_384) return null;
+        after = after[(_isWide ? 8 : 3)..];
         var text = new StringBuilder("{");
-        for (var i = 0; i < (long)rows * columns; i++)
+        for (long i = 0; i < rows * columns; i++)
         {
             context.Work();
+            if (i > 0 && _isWide) text.Append(i % columns == 0 ? ';' : ',');
+            if (_isWide)
+            {
+                if (text.Length > Longest || !Member(ref after, text)) return null;
+                continue;
+            }
             if (after.Length < 9 && !(after.Length >= 4 && after[0] == 2) || text.Length > Longest) return null;
             if (i > 0) text.Append(i % columns == 0 ? ';' : ',');
             var size = 9;
@@ -297,6 +358,23 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
             after = after[size..];
         }
         return text.Append('}').ToString();
+    }
+
+    /// <summary>A member of an array in a binary file, where each takes only the room it needs (2.5.98.85).</summary>
+    private static bool Member(ref ReadOnlySpan<byte> after, StringBuilder text)
+    {
+        if (after.Length < 2) return false;
+        var size = after[0] switch { 0 => 9, 1 => 3 + XlsRecords.U16At(after, 1) * 2, 2 => 2, 4 => 5, _ => int.MaxValue };
+        if (size > after.Length) return false;
+        switch (after[0])
+        {
+            case 0: text.Append(Number(after[1..])); break;
+            case 1: text.Append(Quoted(Encoding.Unicode.GetString(after[3..size]))); break;
+            case 2: text.Append(after[1] != 0 ? "TRUE" : "FALSE"); break;
+            default: text.Append(Error(after[1])); break;
+        }
+        after = after[size..];
+        return true;
     }
 
     /// <summary>What a cell shows for the number of an error.</summary>
@@ -324,9 +402,14 @@ internal sealed class XlsFormula(XlsBook book, ReadContext context)
             HYPGEOMDIST:4 LOGNORMDIST:3 LOGINV:3 NEGBINOMDIST:3 NORMDIST:4 NORMSDIST:1 NORMINV:3 NORMSINV:1 STANDARDIZE:3 ODD:1 PERMUT:2 POISSON:3 TDIST:3 WEIBULL:4 SUMXMY2:2 SUMX2MY2:2 SUMX2PY2:2 CHITEST:2 CORREL:2 COVAR:2
             FORECAST:3 FTEST:2 INTERCEPT:2 PEARSON:2 RSQ:2 STEYX:2 SLOPE:2 TTEST:4 PROB DEVSQ GEOMEAN HARMEAN SUMSQ KURT SKEW ZTEST LARGE:2 SMALL:2 QUARTILE:2 PERCENTILE:2 PERCENTRANK MODE TRIMMEAN:2 TINV:2
             @336 CONCATENATE POWER:2 @342 RADIANS:1 DEGREES:1 SUBTOTAL SUMIF COUNTIF:2 COUNTBLANK:1 @350 ISPMT:4 DATEDIF:3 DATESTRING:1 NUMBERSTRING:2 ROMAN @358 GETPIVOTDATA HYPERLINK PHONETIC:1 AVERAGEA MAXA MINA STDEVPA VARPA STDEVA VARA
-            BAHTTEXT:1
+            BAHTTEXT:1 THAIDAYOFWEEK:1 THAIDIGIT:1 THAIMONTHOFYEAR:1 THAINUMSOUND:1 THAINUMSTRING:1 THAISTRINGLENGTH:1 ISTHAIDIGIT:1 ROUNDBAHTDOWN:1 ROUNDBAHTUP:1 THAIYEAR:1 RTD CUBEVALUE CUBEMEMBER CUBEMEMBERPROPERTY:3
+            CUBERANKEDMEMBER HEX2BIN HEX2DEC:1 HEX2OCT DEC2BIN DEC2HEX DEC2OCT OCT2BIN OCT2HEX OCT2DEC:1 BIN2DEC:1 BIN2OCT BIN2HEX IMSUB:2 IMDIV:2 IMPOWER:2 IMABS:1 IMSQRT:1 IMLN:1 IMLOG2:1 IMLOG10:1 IMSIN:1 IMCOS:1 IMEXP:1
+            IMARGUMENT:1 IMCONJUGATE:1 IMAGINARY:1 IMREAL:1 COMPLEX IMSUM IMPRODUCT SERIESSUM:4 FACTDOUBLE:1 SQRTPI:1 QUOTIENT:2 DELTA GESTEP ISEVEN:1 ISODD:1 MROUND:2 ERF ERFC:1 BESSELJ:2 BESSELK:2 BESSELY:2 BESSELI:2 XIRR XNPV:3
+            PRICEMAT YIELDMAT INTRATE RECEIVED DISC PRICEDISC YIELDDISC TBILLEQ:3 TBILLPRICE:3 TBILLYIELD:3 PRICE YIELD DOLLARDE:2 DOLLARFR:2 NOMINAL:2 EFFECT:2 CUMPRINC:6 CUMIPMT:6 EDATE:2 EOMONTH:2 YEARFRAC COUPDAYBS COUPDAYS
+            COUPDAYSNC COUPNCD COUPNUM COUPPCD DURATION MDURATION ODDLPRICE ODDLYIELD ODDFPRICE ODDFYIELD RANDBETWEEN:2 WEEKNUM AMORDEGRC AMORLINC @469 ACCRINT ACCRINTM WORKDAY NETWORKDAYS GCD MULTINOMIAL LCM FVSCHEDULE:2
+            CUBEKPIMEMBER CUBESET CUBESETCOUNT:1 IFERROR:2 COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS
             """;
-        var functions = new (string, int)[369];
+        var functions = new (string, int)[485];
         var number = 0;
         foreach (var word in list.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
         {

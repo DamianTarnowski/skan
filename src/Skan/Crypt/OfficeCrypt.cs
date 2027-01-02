@@ -29,7 +29,7 @@ internal static class OfficeCrypt
             yield return Encoding.Unicode.GetBytes(attempt.Length > MostLetters ? attempt[..MostLetters] : attempt);
     }
 
-    /// <summary>The package inside an encrypted .docx, .xlsx or .pptx.</summary>
+    /// <summary>The package inside an encrypted .docx, .xlsx, .xlsb or .pptx.</summary>
     public static ReadOnlyMemory<byte> Package(ReadOnlyMemory<byte> data, ReadContext context)
     {
         var file = new CompoundFile(data, context);

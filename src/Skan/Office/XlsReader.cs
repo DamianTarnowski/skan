@@ -79,6 +79,13 @@ internal sealed class XlsReader
         return number <= _pictures.Count && _pictures[number - 1] is var (bytes, from, size) ? DocDrawings.Bytes(bytes.AsSpan(from, size), _context) : null;
     }
 
+    /// <summary>A number in four bytes: a whole one, or the upper half of a double, and perhaps a hundred times too large.</summary>
+    public static double Short(uint bits)
+    {
+        var value = (bits & 2) != 0 ? (int)bits >> 2 : BitConverter.Int64BitsToDouble((long)(bits & ~3u) << 32);
+        return (bits & 1) != 0 ? value / 100 : value;
+    }
+
     /// <summary>One sheet of cells while it is being read.</summary>
     private sealed class Grid(XlsReader book, XlsBook.Sheet sheet, int number)
     {
@@ -187,13 +194,6 @@ internal sealed class XlsReader
                 comments.Add(new Paragraph($"{address}: {text}") { Role = BlockRole.Comment, Page = number });
             }
             return [.. _headers, .. _cells.Tables(sheet.Name), .. _footers, .. _shapes, .. comments];
-        }
-
-        /// <summary>A number in four bytes: a whole one, or the upper half of a double, and perhaps a hundred times too large.</summary>
-        private static double Short(uint bits)
-        {
-            var value = (bits & 2) != 0 ? (int)bits >> 2 : BitConverter.Int64BitsToDouble((long)(bits & ~3u) << 32);
-            return (bits & 1) != 0 ? value / 100 : value;
         }
 
         private SheetTables.Area Area()

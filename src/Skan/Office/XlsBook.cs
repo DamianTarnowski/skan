@@ -6,7 +6,7 @@ using Skan.Reading;
 namespace Skan.Office;
 
 /// <summary>What the sheets of an old Excel file share, which stands before them: their names and places, texts, fonts, formats and colours, and the names formulas use.</summary>
-internal sealed class XlsBook
+internal sealed class XlsBook : IFormulaBook
 {
     // Kinds of records ([MS-XLS], 2.3.1).
     private const int Eof = 0x0A, ExternName = 0x23, ExternSheet = 0x17, Name = 0x18, Date1904 = 0x22, FilePass = 0x2F, Font = 0x31, CodePage = 0x42, BoundSheet = 0x85, Palette = 0x92, Xf = 0xE0,
@@ -90,6 +90,12 @@ internal sealed class XlsBook
     public List<(string Text, int Sheet)> Names { get; } = [];
 
     public List<Source> Sources { get; } = [];
+
+    public bool IsWide => false;
+    public bool CanRead => !IsOld;
+    public int SheetCount => Sheets.Count;
+    public string SheetName(int index) => Sheets[index].Name;
+    public (string Name, List<string> Columns)? Table(uint number) => null;
 
     /// <summary>For each number that formulas use for sheets: the source, and the first and the last sheet in it.</summary>
     public List<(int Source, int First, int Last)> Reaches { get; } = [];
@@ -256,37 +262,17 @@ internal sealed class XlsBook
     /// <summary>A text whose fonts change at the places that are written after it. Its parts are only given when one of them says a colour or is too small to read.</summary>
     public (string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts) Rich(StringBuilder letters, int runs, bool isShort)
     {
-        var text = new TextBuilder();
-        var from = 0;
-        var look = default(Look); // up to the first change the letters are those of the cell
-        List<TextPart>? parts = null;
-        var judged = false;
+        var changes = new List<(int, Look)>();
         for (var i = 0; i < runs && !Records.Ended; i++)
         {
-            _context.Work();
             int place = isShort ? Records.U8() : Records.U16(), font = isShort ? Records.U8() : Records.U16();
             if (Records.Ended) break;
-            Upto(place);
-            look = FontAt(font);
+            var look = FontAt(font);
             if (FontIndex(font) is var at && at < _fonts.Count) look.Colour = _fontColours[at] == 0x7FFF ? Look.Unknown : Colour(_fontColours[at]);
+            _context.Held(64);
+            changes.Add((place, look));
         }
-        Upto(letters.Length);
-        var (all, spans) = text.Take(out var begin);
-        if (!judged || all.Length == 0) return (all, spans, null);
-        return (all, spans, TextPart.Moved(parts!, begin, all.Length));
-
-        void Upto(int place)
-        {
-            place = Math.Min(place, letters.Length);
-            if (place <= from) return;
-            var start = text.Length;
-            text.Text.Append(letters, from, place - from);
-            text.Mark(start, look.Style);
-            _context.Held(TextPart.SizeWhileRead); // a change of the font has four bytes
-            (parts ??= []).Add(new(start, text.Length - start, look));
-            judged |= look.Colour is not null || look.Size is <= 2;
-            from = place;
-        }
+        return TextRuns.Make(letters, changes, _context);
     }
 
     public (string Text, IReadOnlyList<TextSpan> Spans, List<TextPart>? Parts)? Text(uint index) => index < (uint)_texts.Count ? _texts[(int)index] : null;

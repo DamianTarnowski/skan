@@ -343,12 +343,12 @@ internal sealed class XmlFileReader(ReadContext context)
     /// <summary>Those whose files say what they are in their first bytes.</summary>
     private static readonly HashSet<string> Recognised =
     [
-        ".pdf", ".doc", ".docx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".ods", ".ppt", ".pptx", ".odp", ".epub", ".msg", ".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".zip", ".asice", ".asics", ".sce",
+        ".pdf", ".doc", ".docx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ods", ".ppt", ".pptx", ".odp", ".epub", ".msg", ".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".zip", ".asice", ".asics", ".sce",
     ];
 
     private static readonly HashSet<string> Endings =
     [
-        ".pdf", ".doc", ".docx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".ods", ".ppt", ".pptx", ".odp", ".txt", ".csv", ".xml", ".html", ".htm", ".eml", ".msg", ".epub", ".md",
+        ".pdf", ".doc", ".docx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ods", ".ppt", ".pptx", ".odp", ".txt", ".csv", ".xml", ".html", ".htm", ".eml", ".msg", ".epub", ".md",
         ".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".bmp", ".svg", ".webp", ".zip", ".7z", ".rar", ".p7m", ".p7s", ".asice", ".asics", ".sce", ".xades", ".dwg", ".json",
     ];
 

@@ -85,7 +85,12 @@ internal sealed class SheetCells(ReadContext context, int number)
         _merged.Add(area);
     }
 
-    public void Link(SheetTables.Area area, string link) => _links.Add((area, link));
+    public void Link(SheetTables.Area area, string link)
+    {
+        // An address that was completed is a text of its own in each place.
+        context.Held(40 + (_links.Count > 0 && ReferenceEquals(_links[^1].Link, link) ? 0 : 2L * link.Length));
+        _links.Add((area, link));
+    }
 
     /// <summary>Names rows that the file says are the header of a table.</summary>
     public void Header(SheetTables.Area area) => _headers.Add(area);

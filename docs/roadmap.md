@@ -204,6 +204,12 @@ Of the 1,700 cells of XLS that look otherwise, 1,352 are in one file of fraction
 
 Files that could not be read, of those that are neither encrypted nor broken on purpose: 5 of 2,214 PDFs, 2 of 248 DOCX, 2 of 391 XLSX, none of 127 PPTX, 264 EML and 58 MSG. Of 226 DOC, 24, most of them of Word 95 and older; of 454 XLS, 25, most of them with a password or of Excel 4 and older; of 789 RTF, 45, most of them scrambled on purpose; of 349 EPUB, 2, with a password.
 
+### Binary workbooks
+
+Excel opened 90 workbooks from the tests of Apache POI and one made for this, with formulas of every kind, and saved 84 of them both as `.xlsx` and as `.xlsb`; the others it would not open. Of the 64,440 cells all have the same text and the same number in both. Of 21,776 formulas all but one are the same, spaces aside; that one calls a function of another file and is left out. 74 documents are the same to the last character of their JSON; the others differ by spaces in formulas, and one by a drawing that Excel itself writes in another way. The 84 binary files take 0.4 seconds, a third of the time of the others.
+
+Nine `.xlsb` from the same tests were held against pyxlsb: 462 cells agree, and the five others are errors, which pyxlsb gives as numbers ("0x7" for `#DIV/0!`). A tenth has a password, which pyxlsb does not open and Skan does. An eleventh comes from a trial version of Excel 2007 with records of another shape, and neither program reads it.
+
 ### Office files with a password
 
 20 files: 11 saved by Word, Excel and PowerPoint of Microsoft 365 in each way of encryption they still offer, the others from the tests of msoffcrypto-tool and Apache POI (MIT and Apache licences; none of them is in this repository). Each was opened by Skan with its password, and by msoffcrypto-tool, whose result was then read by Skan without one. All 20 documents are the same to the last character, with their places. Without the password and with a wrong one all are refused, but for the two that Excel opens by itself.
@@ -492,8 +498,8 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
-- Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
-- Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` that refers to another file is not given, only its result.
+- Word 95 and older, Excel 4 and older, `.ppt`, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
+- Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` or `.xlsb` that refers to another file is not given, only its result.
 - RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.
 - EPUB: links from one part of the book to another keep only their text.
 - Mail: a signature without a mark in front of it, or under two hyphens without the name of the sender, and legal notices stay in the text; in a mail that answers another, everything under a line such as "On 29 December 2026 the auditor wrote:" counts as old; a wrapped line of a quotation that lost its `>` counts as new, and answers written inside a quotation of Outlook that has no marks count as old. Digital signatures and encrypted content are not opened, UTF-7 is not read.

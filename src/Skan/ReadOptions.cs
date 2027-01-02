@@ -72,7 +72,7 @@ public sealed record ReadLimits
     [
         DocumentFormat.Pdf, DocumentFormat.Docx, DocumentFormat.Xlsx, DocumentFormat.Xls, DocumentFormat.Pptx, DocumentFormat.Odt, DocumentFormat.Ods, DocumentFormat.Odp, DocumentFormat.Doc,
         DocumentFormat.Rtf, DocumentFormat.Epub,
-        DocumentFormat.Html, DocumentFormat.Csv, DocumentFormat.Eml, DocumentFormat.Msg, DocumentFormat.Text, DocumentFormat.Xml, DocumentFormat.Signed,
+        DocumentFormat.Html, DocumentFormat.Csv, DocumentFormat.Eml, DocumentFormat.Msg, DocumentFormat.Text, DocumentFormat.Xml, DocumentFormat.Signed, DocumentFormat.Xlsb,
     ];
 
     /// <summary>The defaults: a file of 100 MB, 5,000 pages, 512 MB unpacked, 20 million characters, every format.</summary>

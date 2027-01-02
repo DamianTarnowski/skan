@@ -194,7 +194,7 @@ internal static class Formats
         if (names.Contains("word/document.xml")) return (DocumentFormat.Docx, null);
         if (names.Contains("ppt/presentation.xml")) return (DocumentFormat.Pptx, null);
         if (names.Contains("xl/workbook.xml")) return (DocumentFormat.Xlsx, null);
-        if (names.Contains("xl/workbook.bin")) return (null, "The binary .xlsb is not read; save it as .xlsx.");
+        if (names.Contains("xl/workbook.bin")) return (DocumentFormat.Xlsb, null);
         // A main part may have any name, but its folder is the same in every file seen so far.
         foreach (var (folder, format) in (ReadOnlySpan<(string, DocumentFormat)>)[("word/", DocumentFormat.Docx), ("ppt/", DocumentFormat.Pptx), ("xl/", DocumentFormat.Xlsx)])
             if (names.Any(n => n.StartsWith(folder, StringComparison.Ordinal))) return (format, null);

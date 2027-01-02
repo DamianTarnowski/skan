@@ -31,7 +31,7 @@ internal static class FileNames
             "text/plain" or "message/delivery-status" or "message/disposition-notification" or "text/rfc822-headers" => ".txt", "text/html" => ".html", "text/csv" => ".csv", "text/calendar" => ".ics", "text/vcard" or "text/x-vcard" => ".vcf",
             "message/rfc822" or "message/global" => ".eml", "application/vnd.ms-outlook" => ".msg", "application/zip" => ".zip", "application/json" => ".json", "text/xml" or "application/xml" => ".xml",
             "application/pgp-signature" => ".asc", "application/pkcs7-signature" or "application/x-pkcs7-signature" => ".p7s", "application/pkcs7-mime" or "application/x-pkcs7-mime" => ".p7m",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => ".docx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx", "application/msword" => ".doc", "application/vnd.ms-excel" => ".xls",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => ".docx", "application/vnd.ms-excel.sheet.binary.macroenabled.12" => ".xlsb", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx", "application/msword" => ".doc", "application/vnd.ms-excel" => ".xls",
             _ => ".bin",
         };
         return string.Create(CultureInfo.InvariantCulture, $"attachment-{number}{extension}");

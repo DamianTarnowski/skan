@@ -7,7 +7,7 @@ using Skan.Values;
 namespace Skan.Office;
 
 /// <summary>Reads Excel workbooks (ECMA-376, SpreadsheetML): a sheet is a page, and its cells come as tables with the texts, numbers and formulas behind them.</summary>
-internal sealed class XlsxReader
+internal sealed partial class XlsxReader
 {
     private readonly Package _package;
     private readonly ReadContext _context;
@@ -43,7 +43,8 @@ internal sealed class XlsxReader
     private Document Read()
     {
         var sheets = new List<SheetName>();
-        using (var xml = _package.Xml(_main) ?? throw ReadStopped.Damaged("The part with the list of sheets is missing."))
+        if (IsBinaryBook(_package.Start(_main))) ReadBinaryBook(sheets);
+        else using (var xml = _package.Xml(_main) ?? throw ReadStopped.Damaged("The part with the list of sheets is missing."))
         {
             if (!xml.Root()) throw ReadStopped.Damaged("The list of sheets is not valid XML.");
             for (var at = xml.Enter(); xml.Next(at);)
@@ -58,13 +59,14 @@ internal sealed class XlsxReader
                         }
         }
         _context.Pages(sheets.Count);
-        using (var xml = _package.Xml(PathOf("styles"))) _styles = XlsxStyles.Read(xml, _context);
+        if (IsBinary) _styles = XlsxStyles.Read(Records(PathOf("styles")), _context);
+        else using (var xml = _package.Xml(PathOf("styles"))) _styles = XlsxStyles.Read(xml, _context);
         for (var number = _context.Options.FirstPage; number <= sheets.Count && _context.Options.Wants(number); number++) Sheet(sheets[number - 1], number);
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The sheets are damaged.");
-        return MarkCollector.Collect(new() { Format = DocumentFormat.Xlsx, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _package.Info() }, _context);
+        return MarkCollector.Collect(new() { Format = IsBinary ? DocumentFormat.Xlsb : DocumentFormat.Xlsx, Blocks = _blocks, Pages = _pages, PageCount = sheets.Count, Info = _package.Info() }, _context);
     }
 
-    private string PathOf(string type) => _relations.Values.FirstOrDefault(r => r.Type == type && !r.External).Target ?? "xl/" + type + ".xml";
+    private string PathOf(string type) => _relations.Values.FirstOrDefault(r => r.Type == type && !r.External).Target ?? "xl/" + type + (IsBinary ? ".bin" : ".xml");
 
     private void Sheet(SheetName sheet, int number)
     {
@@ -122,6 +124,11 @@ internal sealed class XlsxReader
                     }
         }
         if (relations.Values.FirstOrDefault(r => r is { Type: "comments", External: false }).Target is not { } path) return;
+        if (IsBinary)
+        {
+            ReadBinaryComments(path, seen.Contains, (address, author, words) => Add(address, Seen(words), new() { Author = author, Address = Cell(address) }));
+            return;
+        }
         using var old = _package.Xml(path);
         if (old is null || !old.Root()) return;
         var authors = new List<string?>();
@@ -189,6 +196,11 @@ internal sealed class XlsxReader
     {
         if (_strings is not null) return _strings;
         _strings = [];
+        if (IsBinary)
+        {
+            ReadBinaryStrings(_strings);
+            return _strings;
+        }
         using var xml = _package.Xml(PathOf("sharedStrings"));
         if (xml is null || !xml.Root()) return _strings;
         for (var at = xml.Enter(); xml.Next(at);)
@@ -285,7 +297,7 @@ internal sealed class XlsxReader
     public static bool IsZero(string? text) => text is not null && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value == 0;
 
     /// <summary>One sheet of cells while it is being read.</summary>
-    private sealed class Grid(XlsxReader book, SheetName sheet, int number, Dictionary<string, Relation> relations)
+    private sealed partial class Grid(XlsxReader book, SheetName sheet, int number, Dictionary<string, Relation> relations)
     {
         private readonly ReadContext _context = book._context;
         private readonly SheetCells _cells = new(book._context, number);
@@ -294,7 +306,8 @@ internal sealed class XlsxReader
         public List<Block> Read(string path)
         {
             var around = new List<Block>();
-            using (var xml = book._package.Xml(path)!)
+            if (book.IsBinary) ReadBinary(path, around);
+            else using (var xml = book._package.Xml(path)!)
             {
                 if (!xml.Root()) return around;
                 for (var at = xml.Enter(); xml.Next(at);)
@@ -322,9 +335,7 @@ internal sealed class XlsxReader
                             {
                                 var name = xml.Name;
                                 if (!(name is "oddHeader" or "oddFooter" || first && name is "firstHeader" or "firstFooter" || even && name is "evenHeader" or "evenFooter")) continue;
-                                if (xml.Value() is not { } code || SheetCells.Printed(code) is not { Length: > 0 } text) continue;
-                                var role = name.EndsWith("Header", StringComparison.Ordinal) ? BlockRole.PageHeader : BlockRole.PageFooter;
-                                if (around.Count < 6 && !around.Exists(b => b.Role == role && ((Paragraph)b).Text == text)) around.Add(new Paragraph(text) { Page = number, Role = role });
+                                Around(around, xml.Value(), name.EndsWith("Header", StringComparison.Ordinal));
                             }
                             break;
                     }
@@ -337,9 +348,18 @@ internal sealed class XlsxReader
             return blocks;
         }
 
+        /// <summary>Keeps what is printed above or below the sheet, once.</summary>
+        private void Around(List<Block> around, string? code, bool isHeader)
+        {
+            if (code is null || SheetCells.Printed(code) is not { Length: > 0 } text) return;
+            var role = isHeader ? BlockRole.PageHeader : BlockRole.PageFooter;
+            if (around.Count < 6 && !around.Exists(b => b.Role == role && ((Paragraph)b).Text == text)) around.Add(new Paragraph(text) { Page = number, Role = role });
+        }
+
         /// <summary>The rows at the top of a table that was made as such in Excel.</summary>
         private SheetTables.Area? ListHeader(string path)
         {
+            if (book.IsBinary) return BinaryListHeader(path);
             using var xml = book._package.Xml(path);
             if (xml is null || !xml.Root() || SheetCells.Area(xml["ref"]) is not { } area || (xml.Int("headerRowCount") ?? 1) is not (> 0 and var rows)) return null;
             return area with { Bottom = Math.Min(area.Bottom, area.Top + rows - 1) };

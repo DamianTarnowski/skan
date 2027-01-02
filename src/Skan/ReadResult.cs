@@ -42,6 +42,8 @@ public enum DocumentFormat
     /// in <see cref="Document.Signatures"/>.
     /// </summary>
     Signed,
+    /// <summary>A binary workbook of Excel (.xlsb).</summary>
+    Xlsb,
 }
 
 /// <summary>Why a file was turned away.</summary>
@@ -55,7 +57,7 @@ public enum ReadRejection
     UnknownFormat,
     /// <summary>A known format that <see cref="ReadLimits.Formats"/> leaves out.</summary>
     FormatNotAllowed,
-    /// <summary>A known relative of a format Skan reads, such as .xlsb or Word 95. The message says what to save it as.</summary>
+    /// <summary>A known relative of a format Skan reads, such as .ppt or Word 95. The message says what to save it as.</summary>
     Unsupported,
     /// <summary>Encrypted, and the password is missing or wrong.</summary>
     Password,

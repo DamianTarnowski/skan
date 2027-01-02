@@ -11,17 +11,18 @@ internal static class OfficeFile
     public static Document Read(ReadOnlyMemory<byte> data, ReadContext context, DocumentFormat likely)
     {
         var package = Package.Open(data, context);
-        var usual = likely switch { DocumentFormat.Docx => "word/document.xml", DocumentFormat.Xlsx => "xl/workbook.xml", _ => "ppt/presentation.xml" };
+        var usual = likely switch { DocumentFormat.Docx => "word/document.xml", DocumentFormat.Xlsx => "xl/workbook.xml", DocumentFormat.Xlsb => "xl/workbook.bin", _ => "ppt/presentation.xml" };
         var main = package.MainPart(usual);
         var root = "";
-        using (var xml = package.Xml(main)) if (xml is not null && xml.Root()) root = xml.Name;
+        if (XlsxReader.IsBinaryBook(package.Start(main))) root = "workbook.bin";
+        else using (var xml = package.Xml(main)) if (xml is not null && xml.Root()) root = xml.Name;
         // The names of the parts may have promised another format than the main part turns out to be.
-        var format = root switch { "document" => DocumentFormat.Docx, "workbook" => DocumentFormat.Xlsx, "presentation" => DocumentFormat.Pptx, _ => likely };
+        var format = root switch { "document" => DocumentFormat.Docx, "workbook" => DocumentFormat.Xlsx, "workbook.bin" => DocumentFormat.Xlsb, "presentation" => DocumentFormat.Pptx, _ => likely };
         if (!context.Limits.Formats.Contains(format)) throw new ReadStopped(ReadRejection.FormatNotAllowed, $"{format} files are not accepted here.");
         return root switch
         {
             "document" => DocxReader.Read(package, main, context),
-            "workbook" => XlsxReader.Read(package, main, context),
+            "workbook" or "workbook.bin" => XlsxReader.Read(package, main, context),
             "presentation" => PptxReader.Read(package, main, context),
             _ => throw ReadStopped.Damaged("The main part of the file is missing or damaged."),
         };
