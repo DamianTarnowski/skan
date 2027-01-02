@@ -94,7 +94,7 @@ Skan does **not check** signatures: names and dates are what the file claims. Ne
 void Tell(Document older, Document newer)
 {
     var comparison = DocumentComparison.Compare(older, newer);
-    foreach (var d in comparison.Differences.Where(d => d.NumbersDiffer))
+    foreach (var d in comparison.Differences.Where(d => d.NumbersDiffer || d.NegationDiffers))
         Console.WriteLine($"{d.After.Address}, page {d.After.Page}: {d.Lead}[{d.Before.Text} -> {d.After.Text}]{d.Trail}");
     foreach (var warning in comparison.OlderWarnings.Concat(comparison.NewerWarnings))
         Console.WriteLine(warning.Message);              // what could not be read was not compared

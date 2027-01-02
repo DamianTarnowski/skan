@@ -154,7 +154,7 @@ internal sealed class Answers(string? scannedPages = null, string? attachments =
     /// <summary>The tool that takes two documents, without the parameters that name them.</summary>
     public static readonly ToolDefinition Comparison = new("compare_documents", "Compare two versions of a document",
         "Says what changed between two versions of a document, such as a draft in Word and the PDF that came back: a line for each changed place, with its pages and, in a law or a contract, the address of the provision. "
-        + "<del> is only in the older document, <ins> only in the newer one, and **number** marks places where an amount, a date or another number differs. How lines, pages and paragraphs are divided is not a difference. "
+        + "<del> is only in the older document, <ins> only in the newer one, and **number** marks places where an amount, a date or another number differs, **not** those where only one document says \"not\" or the like. How lines, pages and paragraphs are divided is not a difference. "
         + "Use it instead of reading both and looking for changes yourself.",
         [
             new("max_characters", "integer", $"Most text to return. {ComparisonCharacters} when left out; places where numbers differ go first, and the answer says what was left out.", Least: LeastCharacters, Most: MostCharacters),

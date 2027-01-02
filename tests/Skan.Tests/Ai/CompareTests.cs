@@ -32,6 +32,63 @@ public class CompareTests
     [InlineData("pkt 1 2 umowy", "pkt 12 umowy", "~1 2|12!")]
     public void A_changed_word_is_given_alone_and_a_number_whole(string older, string newer, params string[] expected) => Assert.Equal(expected, Short(Compare(older, newer)));
 
+    [Theory]
+    [InlineData("Najemca płaci w terminie trzydziestu dni.", "Najemca płaci w terminie czternastu dni.")]
+    [InlineData("kwota dwadzieścia złotych", "kwota dwadzieścia pięć złotych")]
+    [InlineData("kwota dwadzieścia pięć złotych", "kwota dwadzieścia złotych")]
+    [InlineData("within thirty days of notice", "within ninety days of notice")]
+    [InlineData("for one month after", "for two months after")]
+    [InlineData("for two months after", "for one month after")]
+    [InlineData("within 30 days of notice", "within sixty days of notice")]
+    [InlineData("innerhalb von dreißig Tagen", "innerhalb von vierzig Tagen")]
+    [InlineData("the parties shall pay", "the three parties shall pay")]
+    [InlineData("większością dwóch trzecich głosów", "większością trzech czwartych głosów")]
+    [InlineData("większością trzech czwartych głosów", "większością dwóch czwartych głosów")]
+    [InlineData("a majority of two thirds of votes", "a majority of three quarters of votes")]
+    [InlineData("zysk 20 zł po dziesięciu dniach", "zysk 20 zł po siedmiu dniach")]
+    public void A_number_in_words_counts_as_a_number(string older, string newer) => Assert.Contains(Compare(older, newer).Differences, d => d.NumbersDiffer);
+
+    [Theory]
+    [InlineData("within 30 days of notice", "within thirty days of notice")]
+    [InlineData("w terminie trzydziestu dni", "w terminie 30 dni")]
+    [InlineData("thirty days of notice", "thirty working days of notice")]
+    [InlineData("the party shall pay", "one of the party shall pay")]
+    [InlineData("the party shall pay", "the one party shall pay")]
+    [InlineData("ten dokument", "dokument")]
+    [InlineData("pays thirty dollars soon", "paid thirty dollars soon")]
+    public void The_same_number_in_words_or_none_does_not(string older, string newer)
+    {
+        Assert.NotEmpty(Compare(older, newer).Differences);
+        Assert.DoesNotContain(Compare(older, newer).Differences, d => d.NumbersDiffer);
+    }
+
+    [Theory]
+    [InlineData("Strona może wypowiedzieć umowę.", "Strona nie może wypowiedzieć umowę.", true)]
+    [InlineData("The tenant may sublet the flat.", "The tenant may not sublet the flat.", true)]
+    [InlineData("The tenant doesn't pay for water.", "The tenant does pay for water.", true)]
+    [InlineData("za zgodą Wynajmującego", "bez zgody Wynajmującego", true)]
+    [InlineData("umowa jest ważna od dziś", "umowa jest nieważna od dziś", true)]
+    [InlineData("an unlawful act of a person", "a lawful act of a person", true)]
+    [InlineData("Der Mieter darf untervermieten.", "Der Mieter darf nicht untervermieten.", true)]
+    [InlineData("strony nie zależne od siebie", "strony niezależne od siebie", false)]
+    [InlineData("stated in Annex 5 to it", "stated in Annex No. 5 to it", false)]
+    [InlineData("Najemca płaci czynsz", "Najemca uiszcza czynsz", false)]
+    [InlineData("nie płaci czynszu", "nie uiszcza czynszu", false)]
+    public void A_word_that_turns_a_sentence_round_is_marked(string older, string newer, bool expected)
+    {
+        Assert.Equal(expected, Compare(older, newer).Differences.Any(d => d.NegationDiffers));
+        Assert.Equal(expected, Compare(newer, older).Differences.Any(d => d.NegationDiffers));
+        Assert.Equal(expected, Compare(older, newer).ToMarkdown().Contains("**not** ", StringComparison.Ordinal));
+        Assert.Equal(expected, Compare(older, newer).ToJson().Contains("\"negationDiffers\":true", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_new_paragraph_is_not_marked_for_its_not()
+    {
+        var comparison = DocumentComparison.Compare(Text("Najemca płaci czynsz."), Text("Najemca płaci czynsz.", "Kaucja nie podlega zwrotowi w żadnym przypadku."));
+        Assert.False(Assert.Single(comparison.Differences).NegationDiffers);
+    }
+
     // Each of these was once taken for the same, or could be.
     [Theory]
     [InlineData("Total: 1.234 EUR", "Total: 1,2340 EUR", "~1.234|1,2340!")]

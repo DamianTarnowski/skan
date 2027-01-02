@@ -130,6 +130,17 @@ internal sealed class SpelledReader
     /// <summary>Whether "elf" is one.</summary>
     public bool IsElfNumber => _und > 0 && _und >= _elf;
 
+    /// <summary>Whether "two thirds" and "trzech czwartych" are numbers too. Most have no end in decimals, so they are good to be compared and not to be looked for.</summary>
+    public bool Fractions { get; init; }
+
+    private int Denominator(ReadOnlySpan<char> text, int end, out int stop)
+    {
+        var at = end;
+        while (at < text.Length && at - end < MostBetween && (char.IsWhiteSpace(text[at]) || text[at] is '-')) at++;
+        stop = EndOfWord(text, at);
+        return at > end && stop > at && stop - at <= LongestWord && Parts.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Plain(text[at..stop]), out var parts) ? parts : 0;
+    }
+
     /// <summary>Gives the numbers of a text in their order. A single word comes too, and whoever asks has to decide whether "one" is meant as a number.</summary>
     public void Read(ReadOnlySpan<char> text, List<SpelledNumber> to)
     {
@@ -159,6 +170,12 @@ internal sealed class SpelledReader
             at = end;
             if (_places.Count > MostWords || Value() is not { } value) continue;
             var (start, words, isAmbiguous) = (_places[0].Start, _places.Count, _places.Count == 1 && _places[0].Word is { Language: Language.English, Value: 10 } or { Language: Language.German, Value: 11 });
+            if (Fractions && words == 1 && Denominator(text, end, out var behind) is > 0 and var whole && value > 0 && value < whole)
+            {
+                to.Add(new(start, behind, value / whole, 2, false));
+                at = behind;
+                continue;
+            }
             if (IsOrdinal(text, end) || IsPartOf(text, start)) continue;
             if (!Part(text, ref end, first.Language, out var part, out var hasPart)) continue;
             value += part;

@@ -30,6 +30,7 @@ public sealed partial class DocumentComparison
                 to.WriteStartObject();
                 to.WriteString("kind", NameOf(difference.Kind));
                 if (difference.NumbersDiffer) to.WriteBoolean("numbersDiffer", true);
+                if (difference.NegationDiffers) to.WriteBoolean("negationDiffers", true);
                 if (difference.Lead.Length > 0) to.WriteString("lead", difference.Lead);
                 Write("before", difference.Before);
                 Write("after", difference.After);
@@ -109,22 +110,22 @@ public sealed partial class DocumentComparison
         var head = new StringBuilder();
         Head(head, options.MaxCharacters / 3);
         // Differences close to each other in one paragraph share a line.
-        var groups = new List<(int From, int To, bool Numbers)>();
+        var groups = new List<(int From, int To, int Weight)>();
         var length = 0;
         for (var i = 0; i < Differences.Count; i++)
         {
             var own = Math.Min(Differences[i].Before.Text.Length, options.MaxCharactersOfText) + Math.Min(Differences[i].After.Text.Length, options.MaxCharactersOfText) + (Differences[i].Between?.Length ?? 0);
             // A paragraph with a thousand differences becomes many lines, or one too long for the room would hide them all.
-            if (i > 0 && Differences[i].Between is not null && length + own <= LongestLine) (groups[^1], length) = ((groups[^1].From, i + 1, groups[^1].Numbers | Differences[i].NumbersDiffer), length + own);
-            else { groups.Add((i, i + 1, Differences[i].NumbersDiffer)); length = own; }
+            if (i > 0 && Differences[i].Between is not null && length + own <= LongestLine) (groups[^1], length) = ((groups[^1].From, i + 1, Math.Max(groups[^1].Weight, WeightOf(Differences[i]))), length + own);
+            else { groups.Add((i, i + 1, WeightOf(Differences[i]))); length = own; }
         }
         // The room is given first to what matters most; what is written comes in the order of the document all the same.
         var lines = new string?[groups.Count];
         var room = options.MaxCharacters - head.Length - 200;
-        foreach (var numbers in (ReadOnlySpan<bool>)[true, false])
+        foreach (var weight in (ReadOnlySpan<int>)[2, 1, 0])
             for (var i = 0; i < groups.Count && room > LeastRoom; i++)
             {
-                if (groups[i].Numbers != numbers) continue;
+                if (groups[i].Weight != weight) continue;
                 var line = Line(groups[i].From, groups[i].To, options.MaxCharactersOfText);
                 // One that does not fit is told shorter, and if that does not help either, those after it still have a chance.
                 if (line.Length > room) line = Line(groups[i].From, groups[i].To, Math.Min(ShortText, options.MaxCharactersOfText));
@@ -140,6 +141,8 @@ public sealed partial class DocumentComparison
         return head.ToString();
     }
 
+    private static int WeightOf(Difference difference) => difference.NumbersDiffer ? 2 : difference.NegationDiffers ? 1 : 0;
+
     private void Head(StringBuilder to, int most)
     {
         var all = Differences.Count + Omitted;
@@ -149,6 +152,7 @@ public sealed partial class DocumentComparison
             to.Append(": ").AppendJoin(", ", Enum.GetValues<DifferenceKind>().Select(k => (Kind: k, Count: Kinds[(int)k])).Where(k => k.Count > 0).Select(k => string.Create(CultureInfo.InvariantCulture, $"{k.Count} {NameOf(k.Kind)}")));
             var numbers = Differences.Count(d => d.NumbersDiffer) + OmittedInNumbers;
             to.Append(CultureInfo.InvariantCulture, $". {(numbers == 0 ? "None of them in a number or a date." : $"In {numbers} a number or a date differs, marked **number**.")}");
+            if (Differences.Count(d => d.NegationDiffers) is > 0 and var turned) to.Append(CultureInfo.InvariantCulture, $" In {turned}{(Omitted > 0 ? " or more" : "")} only one of them says \"not\" or the like, marked **not**.");
         }
         to.Append(CultureInfo.InvariantCulture, $" {Math.Floor(Likeness * 1000) / 10}% of the words are the same.\n");
         if (Renumbered > 0) to.Append(CultureInfo.InvariantCulture, $"{Renumbered} paragraphs only have another number in front of them; they are not listed.\n");
@@ -194,6 +198,7 @@ public sealed partial class DocumentComparison
         }
         if (Pages(first.Before, first.After) is { Length: > 0 } pages) line.Append(pages).Append(' ');
         if (Enumerable.Range(from, to - from).Any(i => Differences[i].NumbersDiffer)) line.Append("**number** ");
+        if (Enumerable.Range(from, to - from).Any(i => Differences[i].NegationDiffers)) line.Append("**not** ");
         if (first.Kind == DifferenceKind.Moved)
         {
             line.Append("moved: ");

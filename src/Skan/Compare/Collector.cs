@@ -7,12 +7,17 @@ namespace Skan.Compare;
 internal sealed class Collector
 {
     /// <summary>A difference before its texts are made.</summary>
-    private readonly record struct Found(DifferenceKind Kind, WordList Older, WordList Newer, Edit Edit, bool NumbersDiffer);
+    private readonly record struct Found(DifferenceKind Kind, WordList Older, WordList Newer, Edit Edit, bool NumbersDiffer, bool NegationDiffers = false)
+    {
+        /// <summary>What may be left out last.</summary>
+        public int Weight => NumbersDiffer ? 2 : NegationDiffers ? 1 : 0;
+    }
 
     private readonly List<Found> _found = [];
     private readonly CompareOptions _options;
     private readonly AreaFinder _olderAreas, _newerAreas;
     private readonly SameWords _same;
+    private readonly WordsThatCount _counting = new();
 
     public Collector(Document older, Document newer, CompareOptions options)
     {
@@ -112,7 +117,8 @@ internal sealed class Collector
         for (var i = a0; i < a1; i++) _told.Add((a, a.Part(i)));
         for (var i = b0; i < b1; i++) _told.Add((b, b.Part(i)));
         var kind = a0 == a1 ? DifferenceKind.Added : b0 == b1 ? DifferenceKind.Removed : DifferenceKind.Changed;
-        _found.Add(new(kind, a, b, new(a0, a1, b0, b1), !SameWords.Values(a, a0, a1).SequenceEqual(SameWords.Values(b, b0, b1))));
+        var found = new Edit(a0, a1, b0, b1);
+        _found.Add(new(kind, a, b, found, _counting.NumbersDiffer(a, b, found), WordsThatCount.NegationDiffers(a, b, found)));
     }
 
     /// <summary>The differences in the order of the newer document.</summary>
@@ -124,14 +130,14 @@ internal sealed class Collector
         if (chosen.Count > _options.MaxDifferences)
         {
             Omitted = chosen.Count - _options.MaxDifferences;
-            chosen = [.. chosen.OrderByDescending(c => c.Found.NumbersDiffer).ThenBy(c => c.Index).Take(_options.MaxDifferences)];
+            chosen = [.. chosen.OrderByDescending(c => c.Found.Weight).ThenBy(c => c.Index).Take(_options.MaxDifferences)];
             OmittedInNumbers = _found.Count(f => f.NumbersDiffer) - chosen.Count(c => c.Found.NumbersDiffer);
         }
         var all = new List<Difference>(chosen.Count);
         Found? last = null;
         foreach (var (found, _) in chosen.OrderBy(c => Place(c.Found)).ThenBy(c => c.Index))
         {
-            var (kind, a, b, edit, numbers) = found;
+            var (kind, a, b, edit, numbers, negation) = found;
             var before = Side(a, edit.A0, edit.A1, _olderAreas);
             var after = Side(b, edit.B0, edit.B1, _newerAreas);
             var (list, from, to) = kind == DifferenceKind.Removed ? (a, edit.A0, edit.A1) : (b, edit.B0, edit.B1);
@@ -139,7 +145,7 @@ internal sealed class Collector
             var (trail, isTrailCut) = Trail(list, to);
             all.Add(new(kind, before, after)
             {
-                NumbersDiffer = numbers, Lead = lead, Trail = trail, IsLeadCut = isLeadCut, IsTrailCut = isTrailCut,
+                NumbersDiffer = numbers, NegationDiffers = negation, Lead = lead, Trail = trail, IsLeadCut = isLeadCut, IsTrailCut = isTrailCut,
                 Between = last is { } l && l.Newer == b && l.Kind != DifferenceKind.Moved && kind != DifferenceKind.Moved ? Between(l, found) : null,
             });
             last = found;

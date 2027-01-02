@@ -20,7 +20,7 @@ internal static class CompareChecks
     }
 
 
-    private sealed class Sum { public int Planted, Found, Exact, Flagged, Missed; }
+    private sealed class Sum { public int Planted, Found, Exact, Flagged, Turned, Missed; }
 
     public static void Two(string older, string newer)
     {
@@ -132,18 +132,20 @@ internal static class CompareChecks
                     if (best is not null) sum.Exact++;
                     else notes?.WriteLine($"wider\t{one.What}\t{Path.GetFileName(file)}\t{seed}\t{Flat(one.Before)}\t{Flat(one.After)}\t{hits[0].Kind}\t{Flat(hits[0].Before.Text)}\t{Flat(hits[0].After.Text)}");
                     if ((best ?? hits[0]).NumbersDiffer) sum.Flagged++;
+                    if ((best ?? hits[0]).NegationDiffers) sum.Turned++;
+                    if (one.What is ("spelled" or "not" or "word") && (best ?? hits[0]) is var d0 && (d0.NumbersDiffer != (one.What == "spelled") || d0.NegationDiffers != (one.What == "not"))) notes?.WriteLine($"mark\t{one.What}\t{Path.GetFileName(file)}\t{seed}\t{Flat(d0.Lead)}\t{Flat(d0.Before.Text)}\t{Flat(d0.After.Text)}\t{Flat(d0.Trail)}");
                     used.Add(best ?? hits[0]);
                 }
                 foreach (var d in comparison.Differences.Where(d => !used.Contains(d) && !made.Contains(Key(d))))
                 {
                     extra++;
                     if (d.NumbersDiffer) extraNumbers++;
-                    notes?.WriteLine($"extra\t{d.Kind}\t{Path.GetFileName(file)}\t{seed}\t{Flat(d.Before.Text)}\t{Flat(d.After.Text)}");
+                    notes?.WriteLine($"extra\t{d.Kind}{(d.NumbersDiffer ? " number" : "")}{(d.NegationDiffers ? " not" : "")}\t{Path.GetFileName(file)}\t{seed}\t{Flat(d.Before.Text)}\t{Flat(d.After.Text)}");
                 }
             }
         }
         Console.WriteLine($"{part}: {documents} documents, {self} differ from themselves; {differences} differences, {extra} that nobody made ({extraNumbers} with numbers), {time:F0} ms");
-        foreach (var (what, s) in sums) Console.WriteLine($"  {what,-12} planted {s.Planted,5}, found {s.Found,5}, missed {s.Missed,4}, exactly {s.Exact,5}, flagged {s.Flagged,5}");
+        foreach (var (what, s) in sums) Console.WriteLine($"  {what,-12} planted {s.Planted,5}, found {s.Found,5}, missed {s.Missed,4}, exactly {s.Exact,5}, flagged {s.Flagged,5}, turned {s.Turned,5}");
     }
 
     /// <summary>Writes pairs of versions with known changes, for a question to a language model: both as Markdown, the comparison, and what was changed where.</summary>
@@ -204,7 +206,7 @@ internal static class CompareChecks
         var moves = new List<(int From, Block Block)>();
         var gone = new HashSet<int>();
         var put = new Dictionary<int, Block>();
-        var kinds = new[] { "word", "number", "date", "not", "sentence", "paragraph", "new", "moved", "row", "cell" };
+        var kinds = new[] { "word", "number", "date", "not", "sentence", "paragraph", "new", "moved", "row", "cell", "spelled" };
         for (int n = 0, k = random.Next(kinds.Length); n < plain.Count && planted.Count < Math.Max(2, blocks.Count / every); n++, k++)
         {
             var i = plain[n];
@@ -245,6 +247,11 @@ internal static class CompareChecks
                     var number = numbers[random.Next(numbers.Count)];
                     var other = Other(number.Value, random);
                     Plant(Put(number.Index, number.Length, other), new("number", number.Value, other, i));
+                    break;
+                case "spelled" when Regex.Matches(text.Text, @"(?<=\s)(dwóch|trzech|czterech|pięciu|sześciu|siedmiu|czternastu|trzydziestu|two|three|five|six|ten|thirty|sixty|ninety)(?=\s)") is { Count: > 0 } spelled:
+                    var said = spelled[random.Next(spelled.Count)];
+                    var now = said.Value[0] > 127 || Regex.IsMatch(said.Value, "^(two|three|five|six|ten|thirty|sixty|ninety)$") ? "eleven" : "jedenastu";
+                    Plant(Put(said.Index, said.Length, now), new(kind, said.Value, now, i));
                     break;
                 case "not":
                     if (Regex.Match(text.Text, @"(?<=\s)(nie|not) ") is { Success: true } no) Plant(Put(no.Index, no.Length, ""), new(kind, no.Value, "", i));

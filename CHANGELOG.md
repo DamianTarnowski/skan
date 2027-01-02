@@ -7,6 +7,7 @@
 - `LocateNumber` and `Table.Values` put amounts in parts together, "1 mln 200 tys. zł" and "5 tys. 300 zł", give both ends of "1.2–1.5 million" their millions, and read "£5m", "$300K", "$10MM", "$5-10bn" and "15k zł", where a currency says that the letter is no metre. What is less certain, such as "1 mln 500 zł" or "od 1 do 5 mln zł", is `Uncertain`. Whoever asks for one part of such an amount is shown the whole of it, as `Uncertain`.
 - `.xlsx`: a part of a cell with letters of its own but no colour is black, as Excel shows it, and no longer told to be hidden when the cell itself is white on white.
 - `.xls`: an error that is not known shows as `#UNKNOWN!`, as in Excel, and a formula that uses whole rows or columns and is shared by many cells is `=SUM(B:B)` and not `=SUM(B$1:B$65536)`.
+- `DocumentComparison`: `Difference.NumbersDiffer` knows numbers written in words, "thirty days" in place of "ten days" and "trzech czwartych" in place of "dwóch trzecich", and no longer marks "thirty days" in place of "30 days". The new `Difference.NegationDiffers` marks places where only one document says "not" or the like; they stand as **not** in `ToMarkdown` and as `negationDiffers` in JSON, and are left out last after those in numbers.
 - Formulas of `.xls` with a small number have it as Excel does, `0.000015` and not `1.5E-05`, and know the functions that came with Excel 2007, such as `IFERROR` and `SUMIFS`.
 - In "$5-$10" the dash was taken for a minus behind the 5.
 
