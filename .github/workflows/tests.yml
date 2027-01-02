@@ -1,0 +1,61 @@
+# The tests build their files themselves, so a clean machine has all it needs. The judges that compare Skan with other programs need
+# collections of files that are not in the repository, and are run by hand before a release. Nothing is published from here.
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet build tests/Skan.Tests -c Release
+      - name: Tests on .NET 11
+        run: dotnet tests/Skan.Tests/bin/Release/net11.0/Skan.Tests.dll -noLogo -noColor
+      - name: Tests on .NET 10
+        if: success() || failure()
+        run: dotnet tests/Skan.Tests/bin/Release/net10.0/Skan.Tests.dll -noLogo -noColor
+
+  # The packages as users get them, and every C# example of the READMEs and of the skill compiled against them.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet pack Skan.slnx -c Release -o packages
+      - run: python3 eng/check_packages.py packages
+      - run: python3 eng/check_examples.py packages
