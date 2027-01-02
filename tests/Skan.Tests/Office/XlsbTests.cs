@@ -79,8 +79,16 @@ public class XlsbTests
             ([.. a1, 0x1C, 0x2C, 3], null, null),
             (Ref(0x44, 1_048_576, 0xC000), null, null),
             (Ref(0x44, -1, 0xC000), null, null),
-            ([0x1F, .. F64(-1.2345678901234567E-05)], null, "=-0.000012345678901234568"),
+            ([0x1F, .. F64(-1.2345678901234567E-05)], null, "=-1.2345678901234568E-05"),
             (Wide3(0x3A, 1, 0, 0xC000), null, null),
+            ([0x1F, .. F64(1e-19)], null, "=0.0000000000000000001"),
+            ([0x1F, .. F64(1.5e-19)], null, "=1.5E-19"),
+            ([0x1F, .. F64(-1e20)], null, "=-100000000000000000000"),
+            ([0x1F, .. F64(1e21)], null, "=1E+21"),
+            ([0x1F, .. F64(1234567890123456.8)], null, "=1234567890123456.8"),
+            ([0x20, .. new byte[14]], [.. U32(0), .. U32(2)], null),
+            ([.. one, .. one, .. one, 0x41, .. U16(468)], null, "=CONVERT(1,1,1)"),
+            ([.. one, 0x41, .. U16(244)], null, "=INFO(1)"),
         ];
         var table = (byte[])[.. Part(343, Area(20, 22, 0, 1), U32(0), U32(7), U32(1), U32(0), U32(0), new byte[28], U32(uint.MaxValue), Wide("Sales"), U32(0)),
             .. Part(347, new byte[24], U32(uint.MaxValue), Wide("Code")), .. Part(347, new byte[24], U32(uint.MaxValue), Wide("Net [PLN]"))];
@@ -110,6 +118,46 @@ public class XlsbTests
             Assert.Equal("=A3", One(Strict.Read(new XlsbFile().Sheet("s", Row(4), Formula(0, 1, Points(4, 0), U32(0)), Part(427, Area(4, 5, 0, 0), U32(7), [0x4C, .. U32(up), .. U16(0xC000)], U32(0))).Build())).Cells[0].Formula);
         byte[] column = [0x2D, .. U32(0), .. U32(1_048_575), .. U16(0x4001), .. U16(0x4001), 0x19, 0x10, 0, 0];
         Assert.Equal("=SUM(B:B)", One(Strict.Read(new XlsbFile().Sheet("s", Row(4), Formula(0, 1, Points(4, 0), U32(0)), Part(427, Area(4, 5, 0, 0), U32((uint)column.Length), column, U32(0))).Build())).Cells[0].Formula);
+    }
+
+    [Fact]
+    public void A_cell_behind_another_may_come_without_its_column()
+    {
+        static byte[] Next(int type, params byte[] value) => Part(type, U32(0), value);
+        var document = Strict.Read(new XlsbFile { Strings = Strings }.Sheet("s", Row(0), Real(1, 1), Next(13, U32(2 << 2 | 2)), Next(12), Next(14, 7), Next(15, 1), Next(16, F64(2.5)), Next(17, Wide("in place")), Next(18, U32(1)), Row(1), Next(16, F64(9))).Build());
+        Assert.Equal(["B1 1", "C1 2", "E1 #DIV/0!", "F1 TRUE", "G1 2.5", "H1 in place", "I1 Łódź", "A2 9"], document.Blocks.OfType<Table>().SelectMany(t => t.Cells).Select(c => $"{c.Address} {c.Text}"));
+        Assert.Empty(document.Warnings);
+    }
+
+    [Fact]
+    public void What_is_broken_off_is_told()
+    {
+        foreach (var file in (XlsbFile[])
+        [
+            new XlsbFile { Strings = Part(19, [0], U32(50), new byte[10]) }.Sheet("s", Row(0), Real(0, 1), Shared(1, 0)),
+            new XlsbFile().Sheet("s", Row(0), Real(0, 1), Part(0, [1, 0]), Real(0, 2)),
+        ])
+        {
+            var document = Strict.Read(file.Build());
+            Assert.Equal("1", One(document).Cells[0].Text);
+            Assert.Contains(document.Warnings, w => w.Kind == WarningKind.Damaged);
+        }
+        // An area beside the sheet is no area.
+        Assert.Single(One(Strict.Read(new XlsbFile().Sheet("s", Row(0), Real(0, 1), Part(176, Area(600, 600, 1 << 24, 1 << 24))).Build())).Cells);
+    }
+
+    [Fact]
+    public void The_header_counts_as_text() =>
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(new XlsbFile().Sheet("s", Row(0), Real(0, 1), Part(479, U16(0), Wide("&L" + new string('h', 5_000)), Wide(""), Wide(""), Wide(""), Wide(""), Wide(""))).Build(), null, new() { MaxCharacters = 100 }));
+
+    [Fact]
+    public void A_part_of_a_text_with_letters_of_its_own_does_not_take_the_white_of_its_cell()
+    {
+        // The cell is white on white, the last letters have the usual colour.
+        byte[] white = [5, 0, 0, 0, 255, 255, 255, 255], usual = [0, 0, 0, 0, 0, 0, 0, 255];
+        byte[] styles = [.. Font(), .. Font(colour: white), .. Font(colour: usual), .. Part(45, U32(0), new byte[60]), .. Part(617, U32(2)), .. Style(), .. Style(font: 1), .. Part(618)];
+        var document = Strict.Read(new XlsbFile { Styles = styles, Strings = Part(19, Rich("secret seen", (7, 2))) }.Sheet("s", Row(0), Real(0, 1), Shared(1, 0, 1)).Build());
+        Assert.Equal(("seen", "secret"), (One(document).Cells[1].Text.Trim(), Assert.Single(document.Hidden).Text.Trim()));
     }
 
     [Fact]

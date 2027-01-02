@@ -210,6 +210,16 @@ Excel opened 90 workbooks from the tests of Apache POI and one made for this, wi
 
 Nine `.xlsb` from the same tests were held against pyxlsb: 462 cells agree, and the five others are errors, which pyxlsb gives as numbers ("0x7" for `#DIV/0!`). A tenth has a password, which pyxlsb does not open and Skan does. An eleventh comes from a trial version of Excel 2007 with records of another shape, and neither program reads it.
 
+Two independent reviews of the code then found what the files of Excel could not show:
+
+- SheetJS 0.18.5 writes a cell that stands right behind another in a shorter record, which the specification no longer lists. All but the first cell of each row were lost without a word. They are read now, and its files give the same as its `.xlsx`.
+- A name of a sheet of millions of letters, or a long text in a shared formula, was copied for every cell: 225 KB took more than 50 s. Names over 255 letters and texts over 8,192 give no formula now, and what is copied is counted. Long headers are counted too.
+- The header and the frozen rows of a view that somebody saved for themselves were taken for those of the sheet.
+- `CONVERT` and `INFO` were not given, rows above a shared formula only when they were written as Excel does it, and what was broken off was not always told.
+- In `.xlsx` as well: a part of a text with letters of its own but no colour took the white of its cell and was told to be hidden. Excel shows it in black.
+
+The caption of a button stands only in the old form of drawings (VML) when Excel saves `.xlsb`, and is not read there.
+
 ### Office files with a password
 
 20 files: 11 saved by Word, Excel and PowerPoint of Microsoft 365 in each way of encryption they still offer, the others from the tests of msoffcrypto-tool and Apache POI (MIT and Apache licences; none of them is in this repository). Each was opened by Skan with its password, and by msoffcrypto-tool, whose result was then read by Skan without one. All 20 documents are the same to the last character, with their places. Without the password and with a wrong one all are refused, but for the two that Excel opens by itself.

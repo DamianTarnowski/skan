@@ -7,7 +7,7 @@ namespace Skan.Office;
 internal sealed partial class XlsxReader
 {
     // Kinds of records ([MS-XLSB], 2.3.2).
-    private const int RowInfo = 0, CellRk = 2, CellError = 3, CellBool = 4, CellReal = 5, CellText = 6, CellShared = 7, FormulaText = 8, FormulaNumber = 9, FormulaBool = 10, FormulaError = 11, SharedText = 19, DefinedName = 39,
+    private const int RowInfo = 0, CellBlank = 1, CellRk = 2, CellError = 3, CellBool = 4, CellReal = 5, CellText = 6, CellShared = 7, FormulaText = 8, FormulaNumber = 9, FormulaBool = 10, FormulaError = 11, NextBlank = 12, NextShared = 18, SharedText = 19, DefinedName = 39,
         ColumnInfo = 60, CellRich = 62, BookBegin = 131, Pane = 151, BookProperties = 153, SheetEntry = 156, Merged = 176, ListBegin = 343, ListColumn = 347, OtherBook = 355, OwnBook = 357, SameSheet = 358, AddInName = 361,
         SheetReaches = 362, OwnViewBegin = 423, OwnViewEnd = 424, ArrayFormula = 426, SharedFormula = 427, Rules = 461, PrintedAround = 479, CellLink = 494, CommentAuthor = 632, CommentBegin = 635, CommentWords = 637, ListParts = 660, AddIns = 667;
 
@@ -49,6 +49,7 @@ internal sealed partial class XlsxReader
                     var state = records.U32();
                     records.U32();
                     string relation = records.Text(), name = records.Text().Trim();
+                    if (records.Ended) _context.Warn(WarningKind.Damaged, "The name of a sheet is broken off.");
                     _context.Held(200 + 2L * (name.Length + relation.Length));
                     sheets.Add(new(name, state is 1 or 2, relation));
                     book.SheetNames.Add(name);
@@ -99,7 +100,7 @@ internal sealed partial class XlsxReader
     }
 
     /// <summary>A text whose fonts change at the places that are written after it.</summary>
-    private Words Rich(XlsbRecords records)
+    private Words Rich(XlsbRecords records, int? sheet = null)
     {
         var flags = records.U8();
         var text = records.Text();
@@ -112,6 +113,7 @@ internal sealed partial class XlsxReader
                 _context.Held(64);
                 changes.Add((place, _styles.FontAt(font)));
             }
+        if (records.Ended) _context.Warn(WarningKind.Damaged, "A text is broken off.", sheet);
         if (changes.Count == 0) return new(text.Trim(), [], null);
         var (all, spans, parts) = TextRuns.Make(new(text), changes, _context);
         return new(all, spans, parts);
@@ -181,6 +183,9 @@ internal sealed partial class XlsxReader
     private sealed partial class Grid
     {
         private readonly Dictionary<(int Row, int Column), byte[]> _steps = [];
+        private int _column;
+
+        private static bool IsOnSheet(SheetTables.Area area) => area.Bottom <= SheetCells.LastRow && area.Right <= SheetCells.LastColumn;
 
         // A formula waits for the record after it, which may bring the steps that it shares with others.
         private (int Row, int Column, int Style, CellValue Value, byte[] Steps, byte[] After)? _waiting;
@@ -189,6 +194,7 @@ internal sealed partial class XlsxReader
         {
             if (book.Records(path) is not { } records) return;
             int row = 0, frozen = 0;
+            _column = 0;
             var isOwnView = false; // somebody's own view of the sheet, with a pane and a header that others do not see
             while (records.Next())
             {
@@ -197,13 +203,19 @@ internal sealed partial class XlsxReader
                 {
                     case RowInfo:
                         row = (int)Math.Min(records.U32(), int.MaxValue - 1) + 1;
+                        _column = 0;
+                        if (records.Ended)
+                        {
+                            _context.Warn(WarningKind.Damaged, "A row is broken off.", number);
+                            row = 0; // its cells cannot be placed
+                        }
                         records.Skip(4);
                         var height = records.U16();
                         records.Skip(1);
                         // The height counts only when somebody has set it.
                         if (row <= SheetCells.LastRow && records.U8() is var how && ((how & 0x10) != 0 || height == 0 && (how & 0x20) != 0)) _cells.HideRow(row);
                         break;
-                    case (>= CellRk and <= FormulaError) or CellRich: ReadCell(records, row); break;
+                    case (>= CellBlank and <= FormulaError) or CellRich or (>= NextBlank and <= NextShared): ReadCell(records, row); break;
                     case SharedFormula or ArrayFormula:
                         records.Skip(records.Type == ArrayFormula ? 17 : 16);
                         if (_waiting is not { } cell) break;
@@ -217,7 +229,7 @@ internal sealed partial class XlsxReader
                         records.Skip(4);
                         if (((records.U16() & 1) != 0 || width == 0) && !records.Ended) _cells.HideColumns((int)Math.Min(first, SheetCells.LastColumn) + 1, (int)Math.Min(last, SheetCells.LastColumn) + 1);
                         break;
-                    case Merged: if (records.Area() is var merged && !records.Ended) _cells.Merge(merged); break;
+                    case Merged: if (records.Area() is var merged && !records.Ended && IsOnSheet(merged)) _cells.Merge(merged); break;
                     case OwnViewBegin or OwnViewEnd: isOwnView = records.Type == OwnViewBegin; break;
                     case Pane when !isOwnView:
                         records.Skip(8);
@@ -228,7 +240,7 @@ internal sealed partial class XlsxReader
                     case Rules or ListParts: _cells.PaintedByRules = true; break;
                     case CellLink:
                         var area = records.Area();
-                        if (relations.TryGetValue(records.Text(), out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
+                        if (IsOnSheet(area) && relations.TryGetValue(records.Text(), out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
                         break;
                     case PrintedAround when !isOwnView:
                         var flags = records.U16();
@@ -236,7 +248,9 @@ internal sealed partial class XlsxReader
                         {
                             // Those of even pages, and then those of the first one, count only when the sheet says so.
                             var code = records.Text();
-                            if (i < 2 || (flags & (i < 4 ? 1 : 2)) != 0) Around(around, code, i % 2 == 0);
+                            if (i >= 2 && (flags & (i < 4 ? 1 : 2)) == 0) continue;
+                            _context.Characters(code.Length);
+                            Around(around, code, i % 2 == 0);
                         }
                         break;
                 }
@@ -247,8 +261,12 @@ internal sealed partial class XlsxReader
 
         private void ReadCell(XlsbRecords records, int row)
         {
-            var type = records.Type;
-            var column = (int)Math.Min(records.U32(), int.MaxValue - 1) + 1;
+            // Some programs write a cell that stands right behind another without its column.
+            var isNext = records.Type is >= NextBlank and <= NextShared;
+            var type = isNext ? records.Type - NextBlank + CellBlank : records.Type;
+            var column = isNext ? _column + 1 : (int)Math.Min(records.U32(), int.MaxValue - 1) + 1;
+            _column = Math.Min(column, SheetCells.LastColumn + 1);
+            if (type == CellBlank) return;
             var style = (int)(records.U32() & 0xFFFFFF);
             if (column > SheetCells.LastColumn || row > SheetCells.LastRow || row == 0)
             {
@@ -266,7 +284,7 @@ internal sealed partial class XlsxReader
                     var text = records.Text().Trim();
                     (cell.Text, cell.IsEmptyText) = (text.Length > 0 ? text : null, type == FormulaText);
                     break;
-                case CellRich: (cell.Text, cell.Spans, cell.Parts) = book.Rich(records); break;
+                case CellRich: (cell.Text, cell.Spans, cell.Parts) = book.Rich(records, number); break;
                 default:
                     var strings = book.Strings();
                     if (records.U32() is var shared && !records.Ended && shared < (uint)strings.Count) (cell.Text, cell.Spans, cell.Parts) = strings[(int)shared];
@@ -315,6 +333,7 @@ internal sealed partial class XlsxReader
             {
                 if (records.Type != ListBegin) continue;
                 var area = records.Area();
+                if (!IsOnSheet(area)) return null;
                 records.Skip(8);
                 return records.U32() is > 0 and <= SheetCells.LastRow and var rows && !records.Ended ? area with { Bottom = Math.Min(area.Bottom, area.Top + (int)rows - 1) } : null;
             }

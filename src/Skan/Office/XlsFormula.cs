@@ -143,11 +143,11 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
                 Add(":");
                 Column(isShared && (right & 0x4000) != 0 ? column + right & _lastColumn : right & 0x3FFF, right);
             }
-            else if (!isShared && (left & 0x3FFF) == 0 && (right & 0x3FFF) == _lastColumn)
+            else if ((left & 0x3FFF) == 0 && (right & 0x3FFF) == _lastColumn && (!isShared || ((left | right) & 0x4000) == 0))
             {
-                Row(top, left);
+                Row(isShared && (left & 0x8000) != 0 ? row + top & _lastRow : top, left);
                 Add(":");
-                Row(bottom, right);
+                Row(isShared && (right & 0x8000) != 0 ? row + bottom & _lastRow : bottom, right);
             }
             else
             {
@@ -240,14 +240,18 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         return true;
     }
 
+    /// <summary>A number as Excel has it in formulas: in plain digits as long as they take 21 letters at most, so 0.000015 and not 1.5E-05.</summary>
     private static string Number(ReadOnlySpan<byte> bytes)
     {
-        var number = System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes);
-        var text = number.ToString("R", CultureInfo.InvariantCulture);
-        // 0.000015 and not 1.5E-05, as Excel has it.
-        if (Math.Abs(number) is not (> 1e-10 and < 1e-4) || text.IndexOf("E-", StringComparison.Ordinal) is var e && e < 0) return text;
-        var digits = text.AsSpan(0, e).TrimStart('-').ToString().Replace(".", "");
-        return (number < 0 ? "-0." : "0.") + new string('0', int.Parse(text.AsSpan(e + 2), CultureInfo.InvariantCulture) - 1) + digits;
+        const int longest = 21;
+        var text = System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes).ToString("R", CultureInfo.InvariantCulture);
+        if (text.IndexOf('E') is var e && e < 0) return text;
+        var power = int.Parse(text.AsSpan(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        var sign = text[0] == '-' ? "-" : "";
+        var digits = text[sign.Length..e].Replace(".", "");
+        if (power < 0) return 1 - power + digits.Length <= longest ? sign + "0." + new string('0', -power - 1) + digits : text;
+        if (power >= longest) return text;
+        return sign + (digits.Length > power + 1 ? digits.Insert(power + 1, ".") : digits.PadRight(power + 1, '0'));
     }
 
     private static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
@@ -332,7 +336,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     {
         if (after.Length < (_isWide ? 8 : 3)) return null;
         long columns = _isWide ? XlsRecords.U32At(after, 4) : after[0] + 1, rows = _isWide ? XlsRecords.U32At(after, 0) : XlsRecords.U16At(after, 1) + 1;
-        if (columns is 0 or > 16_384) return null;
+        if (columns is 0 or > 16_384 || rows == 0) return null;
         after = after[(_isWide ? 8 : 3)..];
         var text = new StringBuilder("{");
         for (long i = 0; i < rows * columns; i++)
@@ -408,7 +412,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
             @97 ATAN2:2 ASIN:1 ACOS:1 CHOOSE HLOOKUP VLOOKUP @105 ISREF:1 @109 LOG @111 CHAR:1 LOWER:1 UPPER:1 PROPER:1 LEFT RIGHT EXACT:2 TRIM:1 REPLACE:4 SUBSTITUTE CODE:1
             @124 FIND CELL ISERR:1 ISTEXT:1 ISNUMBER:1 ISBLANK:1 T:1 N:1 @140 DATEVALUE:1 TIMEVALUE:1 SLN:3 SYD:4 DDB @148 INDIRECT @162 CLEAN:1 MDETERM:1 MINVERSE:1 MMULT:2 @167 IPMT PPMT COUNTA
             @183 PRODUCT FACT:1 @189 DPRODUCT:3 ISNONTEXT:1 @193 STDEVP VARP DSTDEVP:3 DVARP:3 TRUNC ISLOGICAL:1 DCOUNTA:3 @204 USDOLLAR FINDB SEARCHB REPLACEB:4 LEFTB RIGHTB MIDB:3 LENB:1 ROUNDUP:2 ROUNDDOWN:2 ASC:1 DBCS:1 RANK
-            @219 ADDRESS DAYS360 TODAY:0 VDB @227 MEDIAN SUMPRODUCT SINH:1 COSH:1 TANH:1 ASINH:1 ACOSH:1 ATANH:1 DGET:3 @244 INFO @247 DB @252 FREQUENCY:2 @261 ERROR.TYPE:1
+            @219 ADDRESS DAYS360 TODAY:0 VDB @227 MEDIAN SUMPRODUCT SINH:1 COSH:1 TANH:1 ASINH:1 ACOSH:1 ATANH:1 DGET:3 @244 INFO:1 @247 DB @252 FREQUENCY:2 @261 ERROR.TYPE:1
             @269 AVEDEV BETADIST GAMMALN:1 BETAINV BINOMDIST:4 CHIDIST:2 CHIINV:2 COMBIN:2 CONFIDENCE:3 CRITBINOM:3 EVEN:1 EXPONDIST:3 FDIST:3 FINV:3 FISHER:1 FISHERINV:1 FLOOR:2 GAMMADIST:4 GAMMAINV:3 CEILING:2
             HYPGEOMDIST:4 LOGNORMDIST:3 LOGINV:3 NEGBINOMDIST:3 NORMDIST:4 NORMSDIST:1 NORMINV:3 NORMSINV:1 STANDARDIZE:3 ODD:1 PERMUT:2 POISSON:3 TDIST:3 WEIBULL:4 SUMXMY2:2 SUMX2MY2:2 SUMX2PY2:2 CHITEST:2 CORREL:2 COVAR:2
             FORECAST:3 FTEST:2 INTERCEPT:2 PEARSON:2 RSQ:2 STEYX:2 SLOPE:2 TTEST:4 PROB DEVSQ GEOMEAN HARMEAN SUMSQ KURT SKEW ZTEST LARGE:2 SMALL:2 QUARTILE:2 PERCENTILE:2 PERCENTRANK MODE TRIMMEAN:2 TINV:2
@@ -417,7 +421,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
             CUBERANKEDMEMBER HEX2BIN HEX2DEC:1 HEX2OCT DEC2BIN DEC2HEX DEC2OCT OCT2BIN OCT2HEX OCT2DEC:1 BIN2DEC:1 BIN2OCT BIN2HEX IMSUB:2 IMDIV:2 IMPOWER:2 IMABS:1 IMSQRT:1 IMLN:1 IMLOG2:1 IMLOG10:1 IMSIN:1 IMCOS:1 IMEXP:1
             IMARGUMENT:1 IMCONJUGATE:1 IMAGINARY:1 IMREAL:1 COMPLEX IMSUM IMPRODUCT SERIESSUM:4 FACTDOUBLE:1 SQRTPI:1 QUOTIENT:2 DELTA GESTEP ISEVEN:1 ISODD:1 MROUND:2 ERF ERFC:1 BESSELJ:2 BESSELK:2 BESSELY:2 BESSELI:2 XIRR XNPV:3
             PRICEMAT YIELDMAT INTRATE RECEIVED DISC PRICEDISC YIELDDISC TBILLEQ:3 TBILLPRICE:3 TBILLYIELD:3 PRICE YIELD DOLLARDE:2 DOLLARFR:2 NOMINAL:2 EFFECT:2 CUMPRINC:6 CUMIPMT:6 EDATE:2 EOMONTH:2 YEARFRAC COUPDAYBS COUPDAYS
-            COUPDAYSNC COUPNCD COUPNUM COUPPCD DURATION MDURATION ODDLPRICE ODDLYIELD ODDFPRICE ODDFYIELD RANDBETWEEN:2 WEEKNUM AMORDEGRC AMORLINC @469 ACCRINT ACCRINTM WORKDAY NETWORKDAYS GCD MULTINOMIAL LCM FVSCHEDULE:2
+            COUPDAYSNC COUPNCD COUPNUM COUPPCD DURATION MDURATION ODDLPRICE ODDLYIELD ODDFPRICE ODDFYIELD RANDBETWEEN:2 WEEKNUM AMORDEGRC AMORLINC CONVERT:3 ACCRINT ACCRINTM WORKDAY NETWORKDAYS GCD MULTINOMIAL LCM FVSCHEDULE:2
             CUBEKPIMEMBER CUBESET CUBESETCOUNT:1 IFERROR:2 COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS
             """;
         var functions = new (string, int)[485];

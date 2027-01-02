@@ -227,7 +227,11 @@ internal sealed partial class XlsxReader
             {
                 var look = default(Look);
                 for (var inner = xml.Enter(); xml.Next(inner);)
-                    if (xml.Name == "rPr") look = XlsxStyles.Font(xml);
+                    if (xml.Name == "rPr")
+                    {
+                        look = XlsxStyles.Font(xml);
+                        look.Colour ??= Look.Unknown; // letters of their own have the usual colour, and not that of the cell
+                    }
                     else if (xml.Name == "t")
                     {
                         var from = text.Length;

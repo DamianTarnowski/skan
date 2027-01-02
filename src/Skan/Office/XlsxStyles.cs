@@ -99,7 +99,7 @@ internal sealed class XlsxStyles
                     break;
                 case FillRecord:
                     context.Held(16);
-                    fills.Add(records.U32() switch { 0 => null, 1 => Colour(records) ?? Look.Unknown, _ => Look.Unknown });
+                    fills.Add(records.U32() switch { 0 => null, 1 => Colour(records), _ => Look.Unknown });
                     break;
                 case CellStyles or CellStylesEnd: ofCells = records.Type == CellStyles; break;
                 case StyleRecord when ofCells:
@@ -122,12 +122,12 @@ internal sealed class XlsxStyles
     /// <summary>A font by its number; only known of binary files.</summary>
     public Look FontAt(int index) => At(_fonts, index);
 
-    /// <summary>A colour in eight bytes ([MS-XLSB], 2.5.15): its kind, its number, a tint, and red, green and blue. Null when it is the usual one.</summary>
-    private static int? Colour(XlsbRecords records)
+    /// <summary>A colour in eight bytes ([MS-XLSB], 2.5.15): its kind, its number, a tint, and red, green and blue. The usual one is ink on paper, whatever the cell around it has.</summary>
+    private static int Colour(XlsbRecords records)
     {
         int kind = records.U8() >> 1, index = records.U8(), tint = (short)records.U16(), red = records.U8(), green = records.U8(), blue = records.U8();
         records.U8();
-        if (records.Ended || kind == 0) return null;
+        if (records.Ended || kind == 0) return Look.Unknown;
         var colour = (kind, index) switch { (2, _) => red << 16 | green << 8 | blue, (3, 0) or (1, 1 or 9) => 0xFFFFFF, (3, 1) or (1, 0 or 8) => 0x000000, _ => Look.Unknown };
         return tint == 0 ? colour : Tinted(colour, tint / 32767.0);
     }
