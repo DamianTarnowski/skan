@@ -33,9 +33,6 @@ internal sealed class PptText
 
     private uint _link;
 
-    /// <summary>A text about which nothing else is known.</summary>
-    public static PptText Plain(string text) => new() { Text = text };
-
     /// <summary>Takes a record that stands behind the header of the text. False when it is none of a text.</summary>
     public void Take(PptFile file, in PptFile.Record record, ReadContext context)
     {

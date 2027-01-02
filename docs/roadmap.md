@@ -220,6 +220,19 @@ Two independent reviews of the code then found what the files of Excel could not
 
 The caption of a button stands only in the old form of drawings (VML) when Excel saves `.xlsb`, and is not read there.
 
+### Old presentations
+
+PowerPoint opened 109 of the `.ppt` files from the tests of Apache POI and saved each as `.pptx` and anew as `.ppt`. Skan finds 9,443 pieces of text in the `.pptx` (paragraphs, cells, hidden texts), and 9,413 of them with the same text in the `.ppt`. Of the 30 others, 28 are dates: a field for the date of today is filled in by PowerPoint when it saves, and Skan leaves it out, because the same file has to give the same answer on every day. The last two are written in capitals in one of the files. With everything else counted, such as the kind of the paragraph, its level and number, bold letters and links, 9,348 are the same. In the files as they were before PowerPoint touched them, 9,148 of the 9,164 pieces that Skan finds are in what PowerPoint made of them; what it adds are numbers of the pages with notes.
+
+What the specification does not say, or says in another way, and PowerPoint showed:
+
+- A title whose place has the position -1 is a title all the same.
+- Letters that are no title, body or notes go by the style in the document and not by the one that the master has for them.
+- The head of an encrypted picture is one field of eight bytes, not three.
+- A diagram, a newer table or a title with new effects stands in the file as a picture, with the shape itself in a small package beside it. Its text is read from there; otherwise it would have been lost without a word.
+
+All 147 files of the same tests, 38 of which are broken on purpose, encrypted or older, take 0.25 s together (40 MB), and none ends in an exception, nor do 12,000 damaged ones. Five locked files open with their passwords.
+
 ### Office files with a password
 
 20 files: 11 saved by Word, Excel and PowerPoint of Microsoft 365 in each way of encryption they still offer, the others from the tests of msoffcrypto-tool and Apache POI (MIT and Apache licences; none of them is in this repository). Each was opened by Skan with its password, and by msoffcrypto-tool, whose result was then read by Skan without one. All 20 documents are the same to the last character, with their places. Without the password and with a wrong one all are refused, but for the two that Excel opens by itself.
@@ -510,7 +523,8 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
-- Word 95 and older, Excel 4 and older, `.ppt`, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
+- Word 95, PowerPoint 95, Excel 4 and everything older, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
+- `.ppt`: a chart is an object of another program and comes as a picture, without its numbers. A field for the date of today is left out, and so are the numbers of pages with notes.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` or `.xlsb` that refers to another file is not given, only its result.
 - RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.
 - EPUB: links from one part of the book to another keep only their text.

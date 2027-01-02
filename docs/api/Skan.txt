@@ -234,6 +234,7 @@ enum Skan.DocumentFormat
     Ods = 6
     Odt = 5
     Pdf = 0
+    Ppt = 19
     Pptx = 4
     Rtf = 9
     Signed = 17

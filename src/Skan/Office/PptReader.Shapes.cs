@@ -178,8 +178,8 @@ internal sealed partial class PptReader
         var unseen = Unseen(shape, sheet);
         int count = sheet.Blocks.Count, titles = sheet.TitleBlocks.Count;
         var text = Text(shape, sheet);
-        if (isPicture && text is not { Text.Length: > 0 } && shape.Newer is { } newer) text = Newer(newer, shape, sheet, unseen);
         if (text is { Text.Length: > 0 }) Put(text, shape, sheet, unseen);
+        else if (isPicture && shape.Newer is { } newer) Newer(newer, shape, sheet, unseen);
         else if (!isPicture && shape.Art is { } art)
         {
             _context.Characters(art.Length);
@@ -246,44 +246,33 @@ internal sealed partial class PptReader
         return text;
     }
 
-    /// <summary>The text of a shape with effects that this format does not know. In its place stands a picture of it, and the shape itself is kept as a small package next to that. The boxes of a diagram are added at once.</summary>
-    private PptText? Newer(in PptFile.Record place, Shape shape, Sheet sheet, HiddenReason? unseen)
+    /// <summary>
+    /// Adds the text of a shape that this format does not know, such as a diagram or a title with new effects. In its place stands a picture of it, and next to that the shape is kept as newer versions
+    /// write it, in a small package.
+    /// </summary>
+    private void Newer(in PptFile.Record place, Shape shape, Sheet sheet, HiddenReason? unseen)
     {
         try
         {
             var package = Package.Open(_file.Bytes(place).ToArray(), _context);
-            if (package.Paths.FirstOrDefault(p => p.StartsWith("drs/diagrams/data", StringComparison.OrdinalIgnoreCase)) is { } diagram)
-            {
-                var embedded = new Embedded(package, _context);
-                var boxes = new List<Block>();
-                embedded.Diagram(new("", diagram, false), boxes, sheet.Page, bounds: shape.Bounds);
-                if (unseen is { } why) embedded.Conceal(boxes, why, sheet.Blocks, sheet.Page, shape.Bounds);
-                else sheet.Blocks.AddRange(boxes);
-                return null;
-            }
-            using var xml = package.Xml("drs/shapexml.xml");
-            if (xml is null || !xml.Root()) return null;
-            var text = new StringBuilder();
-            Words(xml, text, 0);
-            return PptText.Plain(text.ToString().TrimEnd('\r'));
+            var path = package.Has("drs/e2oDoc.xml") ? "drs/e2oDoc.xml" : "drs/shapexml.xml";
+            using var xml = package.Xml(path);
+            if (xml is null || !xml.Root()) return;
+            var embedded = new Embedded(package, _context);
+            var newer = new Shapes(package, embedded, _context);
+            var paper = newer.Open(path, sheet.Page);
+            paper.Background = Look.Unknown;
+            newer.ReadOne(xml, paper);
+            var isTitle = paper.TitleBlocks.Count > 0;
+            List<Block> blocks = [.. paper.TitleBlocks.Concat(paper.Blocks).Where(b => b is not Picture).Select(b => b with { Bounds = shape.Bounds })];
+            var to = isTitle ? sheet.TitleBlocks : sheet.Blocks;
+            if (unseen is { } why) embedded.Conceal(blocks, why, to, sheet.Page, shape.Bounds);
+            else to.AddRange(blocks);
+            if (isTitle && (unseen is null || _context.KeepHidden)) sheet.Title ??= paper.Title;
         }
         catch (ReadStopped stopped) when (stopped.Reason == ReadRejection.Damaged)
         {
-            _context.Warn(WarningKind.Damaged, "The text of a shape that is shown as a picture cannot be read.");
-            return null;
-        }
-
-        static void Words(XmlPart xml, StringBuilder to, int depth)
-        {
-            for (var at = xml.Enter(); xml.Next(at);)
-                if (xml.Name is "t") xml.CopyText(to);
-                else if (xml.Name is "br") to.Append('\v');
-                else if (depth < Deepest)
-                {
-                    var isParagraph = xml.Name == "p";
-                    Words(xml, to, depth + 1);
-                    if (isParagraph) to.Append('\r');
-                }
+            _context.Warn(WarningKind.Damaged, "The text of a shape that is shown as a picture cannot be read.", sheet.Page);
         }
     }
 
@@ -306,6 +295,7 @@ internal sealed partial class PptReader
         var all = from.Text;
         var levels = new (Usual Own, Usual Plain)?[9];
         var numbers = new (int Scheme, int First, int Last)?[9];
+        _context.Work(from.Paragraphs.Count + from.Runs.Count + 4L * (from.Signs.Count + from.Links.Count)); // many shapes may show one text
         from.Signs.Sort();
         from.Links.Sort();
         int paragraph = 0, run = 0, link = 0, sign = 0;
@@ -458,6 +448,7 @@ internal sealed partial class PptReader
         if (cells.Count == 0) return;
         var unseen = hidden ? HiddenReason.Marked : Unseen(table, sheet);
         var built = new TableBuilder(_context);
+        var under = new List<Block>();
         var covered = new int[lefts.Count]; // up to which row each column is taken
         var next = 0;
         for (var row = 0; row < tops.Count; row++)
@@ -465,6 +456,13 @@ internal sealed partial class PptReader
             built.Row();
             for (var column = 0; column < lefts.Count;)
             {
+                if (next < cells.Count && cells[next].Place.Top == tops[row] && cells[next].Place.Left == lefts[column] && covered[column] > row)
+                {
+                    // It lies on another cell.
+                    if (Text(cells[next].Shape, sheet) is { } loose) Body(loose, under, sheet, Look.Unknown, unseen, BlockRole.Body, table.Bounds, false, Frame.Cell);
+                    next++;
+                    continue;
+                }
                 if (covered[column] > row || next == cells.Count || cells[next].Place.Top != tops[row] || cells[next].Place.Left != lefts[column])
                 {
                     built.Skip(1);
@@ -484,9 +482,9 @@ internal sealed partial class PptReader
                 for (var i = 1; i < columns; i++) built.Skip(1);
                 column += columns;
             }
-            while (next < cells.Count && cells[next].Place.Top == tops[row]) next++; // one that lies under another
         }
         if (built.Build(null, 0, sheet.Page, bounds: table.Bounds) is { } made) sheet.Blocks.Add(made);
+        sheet.Blocks.AddRange(under);
 
         List<int> Edges(Func<Box, int> of)
         {

@@ -95,6 +95,13 @@ internal sealed class Shapes(Package package, Embedded embedded, ReadContext con
         Tree(Scale.None, false);
     }
 
+    /// <summary>Reads the shape that the current element is.</summary>
+    public void ReadOne(XmlPart xml, Sheet sheet)
+    {
+        (_xml, _sheet) = (xml, sheet);
+        Single(Scale.None, false);
+    }
+
     /// <summary>Reads the shapes of a layout or a master: their text is only a hint for the author, but the slides take their places and bullets.</summary>
     public void Places(XmlPart xml, Sheet sheet)
     {

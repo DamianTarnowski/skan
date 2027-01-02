@@ -11,7 +11,7 @@ public enum DocumentFormat
     Xlsx,
     /// <summary>Excel 5 to 2003 (.xls).</summary>
     Xls,
-    /// <summary>PowerPoint (.pptx, .pptm, .ppsx).</summary>
+    /// <summary>PowerPoint (.pptx, .pptm, .ppsx). The older .ppt is <see cref="Ppt"/>.</summary>
     Pptx,
     /// <summary>OpenDocument text (.odt).</summary>
     Odt,
