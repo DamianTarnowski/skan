@@ -9,7 +9,7 @@ internal sealed partial class XlsxReader
     // Kinds of records ([MS-XLSB], 2.3.2).
     private const int RowInfo = 0, CellRk = 2, CellError = 3, CellBool = 4, CellReal = 5, CellText = 6, CellShared = 7, FormulaText = 8, FormulaNumber = 9, FormulaBool = 10, FormulaError = 11, SharedText = 19, DefinedName = 39,
         ColumnInfo = 60, CellRich = 62, BookBegin = 131, Pane = 151, BookProperties = 153, SheetEntry = 156, Merged = 176, ListBegin = 343, ListColumn = 347, OtherBook = 355, OwnBook = 357, SameSheet = 358, AddInName = 361,
-        SheetReaches = 362, ArrayFormula = 426, SharedFormula = 427, Rules = 461, PrintedAround = 479, CellLink = 494, CommentAuthor = 632, CommentBegin = 635, CommentWords = 637, ListParts = 660, AddIns = 667;
+        SheetReaches = 362, OwnViewBegin = 423, OwnViewEnd = 424, ArrayFormula = 426, SharedFormula = 427, Rules = 461, PrintedAround = 479, CellLink = 494, CommentAuthor = 632, CommentBegin = 635, CommentWords = 637, ListParts = 660, AddIns = 667;
 
     private sealed class FormulaBook(XlsxReader reader) : IFormulaBook
     {
@@ -73,14 +73,17 @@ internal sealed partial class XlsxReader
                 case SheetReaches:
                     for (var count = records.U32(); count > 0; count--)
                     {
-                        int source = (int)Math.Min(records.U32(), int.MaxValue), first = (int)records.U32(), last = (int)records.U32();
+                        int source = (int)Math.Min(records.U32(), int.MaxValue), first = Sheet(records.U32()), last = Sheet(records.U32());
                         if (records.Ended) break;
                         _context.Held(16);
-                        book.Reaches.Add((source, first & 0xFFFF, last & 0xFFFF));
+                        book.Reaches.Add((source, first, last));
                     }
                     break;
             }
         if (sheets.Count == 0) throw ReadStopped.Damaged("The file has no list of its sheets.");
+
+        // Less than nothing says that the sheet is gone, or that the whole workbook is meant; the old files have room for two bytes.
+        static int Sheet(uint number) => number == uint.MaxValue ? 0xFFFF : (int)Math.Min(number, 0xFFFE);
     }
 
     private void ReadBinaryStrings(List<Words> to)
@@ -186,6 +189,7 @@ internal sealed partial class XlsxReader
         {
             if (book.Records(path) is not { } records) return;
             int row = 0, frozen = 0;
+            var isOwnView = false; // somebody's own view of the sheet, with a pane and a header that others do not see
             while (records.Next())
             {
                 if (_waiting is not null && records.Type is not (SharedFormula or ArrayFormula)) Settle();
@@ -196,7 +200,8 @@ internal sealed partial class XlsxReader
                         records.Skip(4);
                         var height = records.U16();
                         records.Skip(1);
-                        if (row <= SheetCells.LastRow && ((records.U8() & 0x10) != 0 || height == 0 && !records.Ended)) _cells.HideRow(row);
+                        // The height counts only when somebody has set it.
+                        if (row <= SheetCells.LastRow && records.U8() is var how && ((how & 0x10) != 0 || height == 0 && (how & 0x20) != 0)) _cells.HideRow(row);
                         break;
                     case (>= CellRk and <= FormulaError) or CellRich: ReadCell(records, row); break;
                     case SharedFormula or ArrayFormula:
@@ -213,7 +218,8 @@ internal sealed partial class XlsxReader
                         if (((records.U16() & 1) != 0 || width == 0) && !records.Ended) _cells.HideColumns((int)Math.Min(first, SheetCells.LastColumn) + 1, (int)Math.Min(last, SheetCells.LastColumn) + 1);
                         break;
                     case Merged: if (records.Area() is var merged && !records.Ended) _cells.Merge(merged); break;
-                    case Pane:
+                    case OwnViewBegin or OwnViewEnd: isOwnView = records.Type == OwnViewBegin; break;
+                    case Pane when !isOwnView:
                         records.Skip(8);
                         var rows = records.F64();
                         records.Skip(12);
@@ -224,7 +230,7 @@ internal sealed partial class XlsxReader
                         var area = records.Area();
                         if (relations.TryGetValue(records.Text(), out var target) && target.External && Links.Safe(target.Target) is { } link) _cells.Link(area, link);
                         break;
-                    case PrintedAround:
+                    case PrintedAround when !isOwnView:
                         var flags = records.U16();
                         for (var i = 0; i < 6; i++)
                         {
@@ -254,9 +260,12 @@ internal sealed partial class XlsxReader
             {
                 case CellRk: cell.Number = XlsReader.Short(records.U32()); break;
                 case CellReal or FormulaNumber: cell.Number = records.F64(); break;
-                case CellError or FormulaError: (cell.Text, cell.IsShown) = (XlsFormula.Error(records.U8()), true); break;
+                case CellError or FormulaError: (cell.Text, cell.IsShown) = (XlsFormula.ErrorOfCell(records.U8()), true); break;
                 case CellBool or FormulaBool: (cell.Text, cell.IsShown) = (records.U8() != 0 ? "TRUE" : "FALSE", true); break;
-                case CellText or FormulaText: (cell.Text, cell.IsEmptyText) = (records.Text().Trim(), type == FormulaText); break;
+                case CellText or FormulaText:
+                    var text = records.Text().Trim();
+                    (cell.Text, cell.IsEmptyText) = (text.Length > 0 ? text : null, type == FormulaText);
+                    break;
                 case CellRich: (cell.Text, cell.Spans, cell.Parts) = book.Rich(records); break;
                 default:
                     var strings = book.Strings();
@@ -277,7 +286,9 @@ internal sealed partial class XlsxReader
                 return;
             }
             records.Skip(2);
-            _waiting = (row, column, style, cell, records.Counted().ToArray(), records.Counted().ToArray());
+            byte[] steps = records.Counted().ToArray(), after = records.Counted().ToArray();
+            if (records.Ended) _context.Warn(WarningKind.Damaged, "A formula is broken off.", number);
+            _waiting = (row, column, style, cell, steps, after);
         }
 
         /// <summary>Puts the formula that waited into the sheet.</summary>

@@ -223,7 +223,7 @@ internal sealed class XlsReader
                     break;
                 case BoolOrError:
                     int what = _records.U8(), isError = _records.U8();
-                    (value.Text, value.IsShown) = (isError != 0 ? XlsFormula.Error(what) : what != 0 ? "TRUE" : "FALSE", true);
+                    (value.Text, value.IsShown) = (isError != 0 ? XlsFormula.ErrorOfCell(what) : what != 0 ? "TRUE" : "FALSE", true);
                     break;
                 default: value.Text = _records.Text().Trim(); break;
             }
@@ -250,7 +250,7 @@ internal sealed class XlsReader
                 {
                     case 0: isText = true; value.IsEmptyText = true; break;
                     case 1: (value.Text, value.IsShown) = (body[8] != 0 ? "TRUE" : "FALSE", true); break;
-                    case 2: (value.Text, value.IsShown) = (XlsFormula.Error(body[8]), true); break;
+                    case 2: (value.Text, value.IsShown) = (XlsFormula.ErrorOfCell(body[8]), true); break;
                     default: value.IsEmptyText = true; break;
                 }
             byte[] steps = [], after = [];

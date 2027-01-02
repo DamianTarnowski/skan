@@ -17,7 +17,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     /// <summary>The longest formula Excel takes.</summary>
     private const int Longest = 8_192;
 
-    /// <summary>The longest name of a table or of a column of it.</summary>
+    /// <summary>The longest name of a sheet, of a table or of anything else. A file may have longer ones, and a name that stands in every formula is copied for each of them.</summary>
     private const int LongestName = 255;
 
     private static readonly string[] Signs = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>", " ", ",", ":"]; // steps 3 to 17
@@ -57,7 +57,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
                     if (rest.Length < 2) return null;
                     var wide = _isWide || (rest[1] & 1) != 0;
                     size = 2 + (_isWide ? XlsRecords.U16At(rest, 0) : rest[0]) * (wide ? 2 : 1);
-                    if (rest.Length < size) return null;
+                    if (rest.Length < size || size > 2 * Longest + 2) return null;
                     Add(Quoted((wide ? Encoding.Unicode : Encoding.Latin1).GetString(rest[2..size])));
                     break;
                 case 0x18 when _isWide:
@@ -72,7 +72,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
                     isNew = false;
                     if ((rest[0] & 0x10) != 0) isRight = Around(1, "SUM(", "", ")"); // the others are spaces, and hints for the machine
                     break;
-                case 0x1C: size = 1; if (rest.Length > 0) Add(Error(rest[0])); break;
+                case 0x1C: size = 1; isRight = rest.Length > 0 && Add(Error(rest[0])); break;
                 case 0x1D: size = 1; if (rest.Length > 0) Add(rest[0] != 0 ? "TRUE" : "FALSE"); break;
                 case 0x1E: size = 2; Add(XlsRecords.U16At(rest, 0)); break;
                 case 0x1F:
@@ -127,7 +127,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
             var (at, to) = (r, c & 0x3FFF);
             if (isShared)
             {
-                if ((c & 0x8000) != 0) at = row + r & _lastRow;
+                if ((c & 0x8000) != 0) at = row + r & _lastRow; // r may be less than nothing
                 if ((c & 0x4000) != 0) to = column + c & _lastColumn;
             }
             Column(to, c);
@@ -137,11 +137,11 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         void Area(ReadOnlySpan<byte> rest, bool isShared)
         {
             int top = RowAt(rest, 0), bottom = RowAt(rest, _area / 2 - 2), left = XlsRecords.U16At(rest, _area - 4), right = XlsRecords.U16At(rest, _area - 2);
-            if (!isShared && top == 0 && bottom == _lastRow)
+            if (top == 0 && bottom == _lastRow && (!isShared || ((left | right) & 0x8000) == 0))
             {
-                Column(left & 0x3FFF, left);
+                Column(isShared && (left & 0x4000) != 0 ? column + left & _lastColumn : left & 0x3FFF, left);
                 Add(":");
-                Column(right & 0x3FFF, right);
+                Column(isShared && (right & 0x4000) != 0 ? column + right & _lastColumn : right & 0x3FFF, right);
             }
             else if (!isShared && (left & 0x3FFF) == 0 && (right & 0x3FFF) == _lastColumn)
             {
@@ -158,11 +158,12 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         }
     }
 
-    private int RowAt(ReadOnlySpan<byte> rest, int at) => _isWide ? (int)Math.Min(XlsRecords.U32At(rest, at), int.MaxValue) : XlsRecords.U16At(rest, at);
+    private int RowAt(ReadOnlySpan<byte> rest, int at) => _isWide ? (int)XlsRecords.U32At(rest, at) : XlsRecords.U16At(rest, at);
 
     // Two bits beside the column say whether the row and the column move with the cell.
     private void Row(int row, int flags)
     {
+        if ((uint)row > (uint)_lastRow) { _isFull = true; return; } // there is no such row, so there is no formula
         if ((flags & 0x8000) == 0) Add("$");
         Add(row + 1);
     }
@@ -176,6 +177,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     private bool Add(string? text)
     {
         if (text is null) return false;
+        context.Work(text.Length / 16);
         if (text.Length > _text.Length - _length) _isFull = true;
         else
         {
@@ -243,7 +245,9 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         var number = System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes);
         var text = number.ToString("R", CultureInfo.InvariantCulture);
         // 0.000015 and not 1.5E-05, as Excel has it.
-        return Math.Abs(number) is > 1e-10 and < 1e-4 ? number.ToString("0.###########################", CultureInfo.InvariantCulture) : text;
+        if (Math.Abs(number) is not (> 1e-10 and < 1e-4) || text.IndexOf("E-", StringComparison.Ordinal) is var e && e < 0) return text;
+        var digits = text.AsSpan(0, e).TrimStart('-').ToString().Replace(".", "");
+        return (number < 0 ? "-0." : "0.") + new string('0', int.Parse(text.AsSpan(e + 2), CultureInfo.InvariantCulture) - 1) + digits;
     }
 
     private static string Quoted(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
@@ -252,7 +256,8 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     private string? NameOf(uint number, int sheet)
     {
         if (number < 1 || number > (uint)book.Names.Count || book.Names[(int)number - 1] is not ({ Length: > 0 } name, var own)) return null;
-        return own == 0 || own == sheet || own > book.SheetCount ? name : Quoted(own - 1, own - 1) + name;
+        if (name.Length > LongestName) return null;
+        return own == 0 || own == sheet || own > book.SheetCount ? name : Quoted(own - 1, own - 1) is { } before ? before + name : null;
     }
 
     /// <summary>The name of a sheet in front of a place, or null when it lies in another file.</summary>
@@ -265,8 +270,9 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         return first >= book.SheetCount || last >= book.SheetCount ? null : Quoted(first, last);
     }
 
-    private string Quoted(int first, int last)
+    private string? Quoted(int first, int last)
     {
+        if (book.SheetName(first).Length > LongestName || book.SheetName(last).Length > LongestName) return null;
         var name = first == last ? book.SheetName(first) : book.SheetName(first) + ":" + book.SheetName(last);
         return (first == last ? IsPlain(name) : IsPlain(book.SheetName(first)) && IsPlain(book.SheetName(last))) ? name + "!" : "'" + name.Replace("'", "''") + "'!";
     }
@@ -286,7 +292,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     {
         var bits = XlsRecords.U16At(rest, 3);
         if ((bits & 0x1000) != 0) return "#REF!";
-        if ((bits & 0x2000) != 0 || book.Table(XlsRecords.U32At(rest, 5)) is not var (name, columns)) return null;
+        if ((bits & 0x2000) != 0 || book.Table(XlsRecords.U32At(rest, 5)) is not var (name, columns) || name.Length > LongestName) return null;
         string? rows = (bits >> 2 & 31) switch
         {
             0 or 4 => "", 1 => "[#All]", 2 => "[#Headers]", 6 => "[#Headers],[#Data]", 8 => "[#Totals]", 12 => "[#Data],[#Totals]", 16 => "[#This Row]", _ => null,
@@ -295,7 +301,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         var count = bits & 3;
         if (count == 0) return name + (rows.Length == 0 ? "[]" : rows.Contains(',') ? "[" + rows + "]" : rows);
         int first = XlsRecords.U16At(rest, 9), last = count == 1 ? first : XlsRecords.U16At(rest, 11);
-        if (count == 3 || first >= columns.Count || last >= columns.Count || columns[first].Length > LongestName || columns[last].Length > LongestName || name.Length > LongestName) return null;
+        if (count == 3 || first >= columns.Count || last >= columns.Count || columns[first].Length > LongestName || columns[last].Length > LongestName) return null;
         var range = count == 1 ? Column(columns[first]) : Column(columns[first]) + ":" + Column(columns[last]);
         // A name with a space at its end keeps brackets of its own.
         return rows.Length > 0 ? $"{name}[{rows},{range}]" : count == 1 && columns[first].AsSpan().Trim().Length == columns[first].Length ? name + range : $"{name}[{range}]";
@@ -335,6 +341,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
             if (i > 0 && _isWide) text.Append(i % columns == 0 ? ';' : ',');
             if (_isWide)
             {
+                context.Work((after.Length > 2 && after[0] == 1 ? XlsRecords.U16At(after, 1) : 0) / 8);
                 if (text.Length > Longest || !Member(ref after, text)) return null;
                 continue;
             }
@@ -355,6 +362,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
                 case 0x10: text.Append(Error(after[1])); break;
                 default: return null;
             }
+            context.Work(size / 16);
             after = after[size..];
         }
         return text.Append('}').ToString();
@@ -365,7 +373,7 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
     {
         if (after.Length < 2) return false;
         var size = after[0] switch { 0 => 9, 1 => 3 + XlsRecords.U16At(after, 1) * 2, 2 => 2, 4 => 5, _ => int.MaxValue };
-        if (size > after.Length) return false;
+        if (size > after.Length || size > 2 * Longest + 3) return false;
         switch (after[0])
         {
             case 0: text.Append(Number(after[1..])); break;
@@ -377,7 +385,10 @@ internal sealed class XlsFormula(IFormulaBook book, ReadContext context)
         return true;
     }
 
-    /// <summary>What a cell shows for the number of an error.</summary>
+    /// <summary>What a cell shows for the number of an error; Excel has this word for those it does not know itself.</summary>
+    public static string ErrorOfCell(int number) => Error(number) ?? "#UNKNOWN!";
+
+    /// <summary>The errors by their numbers.</summary>
     public static string? Error(int number) => number switch
     {
         0 => "#NULL!", 7 => "#DIV/0!", 0x0F => "#VALUE!", 0x17 => "#REF!", 0x1D => "#NAME?", 0x24 => "#NUM!", 0x2A => "#N/A", 0x2B => "#GETTING_DATA", _ => null,

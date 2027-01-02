@@ -38,7 +38,7 @@ public class XlsbTests
     public void What_people_do_not_see_is_told_apart()
     {
         var document = Strict.Read(new XlsbFile { Styles = Styles, Strings = Strings }
-            .Sheet("s", Part(60, U32(2), U32(3), U32(2000), U32(0), U16(1)), Row(0), Real(0, 1), Real(2, 77), Row(1, hidden: true), Real(0, 88), Row(2, height: 0), Real(0, 99), Row(3), Shared(0, 1, 5), Real(1, 2))
+            .Sheet("s", Part(60, U32(2), U32(3), U32(2000), U32(0), U16(1)), Row(0), Real(0, 1), Real(2, 77), Row(1, hidden: true), Real(0, 88), Row(2, height: 0, own: true), Real(0, 99), Row(3, height: 0), Shared(0, 1, 5), Real(1, 2))
             .Sheet("gone", 1, [], Row(0), Real(0, 55)).Build());
         Assert.Equal(["1", "2"], document.Blocks.OfType<Table>().SelectMany(b => b.Cells).Select(c => c.Text));
         var hidden = string.Join(" ", document.Hidden.Select(h => h.Text));
@@ -76,10 +76,15 @@ public class XlsbTests
             (List(0x1000, 7), null, "=#REF!"),
             ([.. a1, 3], null, null),
             ([0x7F], null, null),
+            ([.. a1, 0x1C, 0x2C, 3], null, null),
+            (Ref(0x44, 1_048_576, 0xC000), null, null),
+            (Ref(0x44, -1, 0xC000), null, null),
+            ([0x1F, .. F64(-1.2345678901234567E-05)], null, "=-0.000012345678901234568"),
+            (Wide3(0x3A, 1, 0, 0xC000), null, null),
         ];
         var table = (byte[])[.. Part(343, Area(20, 22, 0, 1), U32(0), U32(7), U32(1), U32(0), U32(0), new byte[28], U32(uint.MaxValue), Wide("Sales"), U32(0)),
             .. Part(347, new byte[24], U32(uint.MaxValue), Wide("Code")), .. Part(347, new byte[24], U32(uint.MaxValue), Wide("Net [PLN]"))];
-        var file = new XlsbFile { After = [.. Part(357), .. Part(362, U32(1), U32(0), U32(1), U32(1)), .. Part(39, U32(0), [0], U32(uint.MaxValue), Wide("Rate"))] }
+        var file = new XlsbFile { After = [.. Part(357), .. Part(362, U32(2), U32(0), U32(1), U32(1), U32(0), U32(65_536), U32(65_536)), .. Part(39, U32(0), [0], U32(uint.MaxValue), Wide("Rate"))] }
             .Sheet("s", 0, ["t1 table ../tables/table1.bin"], [.. expected.SelectMany((e, i) => (byte[])[.. Row(i), .. Formula(0, i, e.Steps, e.After)]), .. Part(660, U32(1))]).Sheet("Two words");
         file.More.Add(("xl/tables/table1.bin", table));
         Assert.Equal(expected.Select(e => e.Text), Strict.Read(file.Build()).Blocks.OfType<Table>().SelectMany(t => t.Cells).OrderBy(c => c.Number).Select(c => c.Formula));
@@ -94,6 +99,34 @@ public class XlsbTests
             Row(1), Real(0, 2), Formula(1, 4, Points(0, 1), U32(1)), Row(2), Real(0, 3), Formula(1, 6, Points(9, 1), U32(1)),
             Row(3), Formula(0, 8, Points(3, 0), U32(0)), Part(426, Area(3, 3, 0, 1), [0], U32(3), [0x1E, 9, 0], U32(0)), Formula(1, 8, Points(3, 0), U32(0))).Build())).Cells;
         Assert.Equal(["=A1*2", "=A2*2", null, "=9", null], cells.Where(c => c.Number % 2 == 0 && c.Address != "A2").Select(c => c.Formula));
+    }
+
+    [Fact]
+    public void Places_in_a_shared_formula_may_lie_above_it_and_be_whole_columns()
+    {
+        byte[] Points(int row, int column) => [1, .. U32((uint)row)];
+        // Two rows up, as the specification writes it and as Excel does; then a column beside the cell.
+        foreach (var up in (uint[])[0xFFFFFFFE, 0xFFFFE])
+            Assert.Equal("=A3", One(Strict.Read(new XlsbFile().Sheet("s", Row(4), Formula(0, 1, Points(4, 0), U32(0)), Part(427, Area(4, 5, 0, 0), U32(7), [0x4C, .. U32(up), .. U16(0xC000)], U32(0))).Build())).Cells[0].Formula);
+        byte[] column = [0x2D, .. U32(0), .. U32(1_048_575), .. U16(0x4001), .. U16(0x4001), 0x19, 0x10, 0, 0];
+        Assert.Equal("=SUM(B:B)", One(Strict.Read(new XlsbFile().Sheet("s", Row(4), Formula(0, 1, Points(4, 0), U32(0)), Part(427, Area(4, 5, 0, 0), U32((uint)column.Length), column, U32(0))).Build())).Cells[0].Formula);
+    }
+
+    [Fact]
+    public void A_view_that_somebody_keeps_is_not_the_sheet()
+    {
+        byte[] pane = Part(151, F64(0), F64(1), U32(1), U32(0), U32(2), [1]), header = Part(479, U16(0), Wide("&LDraft"), Wide(""), Wide(""), Wide(""), Wide(""), Wide(""));
+        var document = Strict.Read(new XlsbFile().Sheet("s", Row(0), Real(0, 1), Row(1), Real(0, 2), Part(422), Part(423, new byte[40]), pane, header, Part(424), Part(425)).Build());
+        Assert.Equal(0, One(document).HeaderRows);
+    }
+
+    [Fact]
+    public void An_error_without_a_name_and_a_broken_formula_are_told()
+    {
+        Assert.Equal("#UNKNOWN!", One(Strict.Read(new XlsbFile().Sheet("s", Row(0), Cell(3, 0, [0x2C])).Build())).Cells[0].Text);
+        var broken = Strict.Read(new XlsbFile().Sheet("s", Row(0), Cell(9, 0, [.. F64(5), 0, 0, .. U32(50), 0x1E, 1, 0])).Build());
+        Assert.Equal(("5", null), (One(broken).Cells[0].Text, One(broken).Cells[0].Formula));
+        Assert.Equal(WarningKind.Damaged, Assert.Single(broken.Warnings).Kind);
     }
 
     [Fact]
@@ -142,6 +175,21 @@ public class XlsbTests
         var long1 = new XlsbFile().Sheet("s", 0, ["t1 table ../tables/table1.bin"], Row(0), [.. Enumerable.Range(0, 16_000).SelectMany(i => Formula(i, 1, [0x18, 0x19, 0, 0, 1, 0, 7, 0, 0, 0, 0, 0, 0, 0]))]);
         long1.More.Add(("xl/tables/table1.bin", [.. Part(343, Area(0, 1, 0, 1), U32(0), U32(7), new byte[40], U32(0), Wide("T")), .. Part(347, new byte[24], U32(0), Wide(new string('x', 5_000_000)))]));
         Assert.All(One(Strict.Read(long1.Build())).Cells, c => Assert.Null(c.Formula));
+        // Long names and a long text in formulas.
+        var huge = new string('n', 5_000_000);
+        byte[] Cells(byte[] steps) => [.. Enumerable.Range(0, 30).SelectMany(r => (byte[])[.. Row(r), .. Enumerable.Range(0, 1_000).SelectMany(c => Formula(c, 1, steps))])];
+        byte[] own = [.. Part(357), .. Part(362, U32(1), U32(0), U32(1), U32(1))];
+        XlsbFile[] named =
+        [
+            new XlsbFile { After = [.. own, .. Part(39, U32(0), [0], U32(1), Wide(huge))] }.Sheet("s", Cells([0x23, .. U32(1)])).Sheet("Two words"),
+            new XlsbFile { After = own }.Sheet("s", Cells([0x3A, 0, 0, .. U32(0), .. U16(0xC000)])).Sheet(huge),
+            new XlsbFile().Sheet("s", [.. Enumerable.Range(0, 100).SelectMany(r => (byte[])[.. Row(r), .. Enumerable.Range(0, 1_000).SelectMany(c => (byte[])[.. Formula(c, 1, [1, .. U32(0)], U32(0)),
+                .. r + c == 0 ? Part(427, Area(0, 99, 0, 999), U32(131_073), [0x17, 0xFF, 0xFF], new byte[131_070], U32(0)) : []])])]),
+        ];
+        foreach (var file in named) Assert.All(Strict.Read(file.Build()).Blocks.OfType<Table>().SelectMany(t => t.Cells), c => Assert.Null(c.Formula));
+        var table = new XlsbFile().Sheet("s", 0, ["t1 table ../tables/table1.bin"], Cells([0x18, 0x19, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]));
+        table.More.Add(("xl/tables/table1.bin", Part(343, Area(0, 1, 0, 1), U32(0), U32(7), new byte[40], U32(0), Wide(huge))));
+        Assert.All(One(Strict.Read(table.Build())).Cells, c => Assert.Null(c.Formula));
         // One text of a megabyte in a hundred thousand cells.
         var shared = new XlsbFile { Strings = Text(new string('x', 1_000_000)) }.Sheet("s", [.. Enumerable.Range(0, 100).SelectMany(r => (byte[])[.. Row(r), .. Enumerable.Range(0, 1_000).SelectMany(c => Shared(c, 0))])]);
         Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(shared.Build()));

@@ -44,7 +44,7 @@ internal sealed class XlsbFile
 
     public static byte[] Wide(string text) => [.. U32((uint)text.Length), .. Encoding.Unicode.GetBytes(text)];
 
-    public static byte[] Row(int row, int height = 300, bool hidden = false) => Part(0, U32((uint)row), U32(0), U16(height), [0, (byte)(hidden ? 0x10 : 0), 0], U32(0));
+    public static byte[] Row(int row, int height = 300, bool hidden = false, bool own = false) => Part(0, U32((uint)row), U32(0), U16(height), [0, (byte)((hidden ? 0x10 : 0) | (own ? 0x20 : 0)), 0], U32(0));
 
     public static byte[] Cell(int type, int column, byte[] value, int style = 0) => Part(type, U32((uint)column), U32((uint)style), value);
 
