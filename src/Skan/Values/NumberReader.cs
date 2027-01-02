@@ -287,7 +287,10 @@ internal sealed class NumberReader
         }
         // What follows a point is read together with it: 05 is no number, .05 is.
         var number = new PrintedNumber(0, 0, 0, '\0');
-        if (!IsAfterPoint(text, start) && !Value(text[start..end], isSpaced, out number)) return end;
+        var digits = start;
+        // "3 mln 092 tys." keeps the nought of its group.
+        if (end - start == 3 && text[start] == '0' && IsAfterScale(text, start) && (Scale(text, end, out _) > 0 || IsBeforeMoney(text, end))) while (digits < end - 1 && text[digits] == '0') digits++;
+        if (!IsAfterPoint(text, start) && !Value(text[digits..end], isSpaced, out number)) return end;
         var (from, to) = (start, end);
         if (!Before(text, ref from, ref number, ref isLoose)) return end;
         if (ScaleOfMoney(text, from, to, out var letters) is var noughtsOfMoney and > 0 && number.Value < MostScaled)

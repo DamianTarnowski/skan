@@ -119,6 +119,8 @@ public class ValueTests(ITestOutputHelper log)
     [Theory]
     [InlineData("kwota 1 mln 200 tys. zł", "1200000", "1 mln 200 tys.")]
     [InlineData("kwota 2 mld 1 mln 200 tys. 50 zł netto", "2001200050", "2 mld 1 mln 200 tys. 50")]
+    [InlineData("partia miała 3 mln 092 tys. osób", "3092000", "3 mln 092 tys.")]
+    [InlineData("kwota 5 tys. 050 zł", "5050", "5 tys. 050")]
     [InlineData("kwota 5 tys. 300,50 zł", "5300.50", "5 tys. 300,50")]
     [InlineData("strata -1 mln 200 tys. zł", "-1200000", "-1 mln 200 tys.")]
     [InlineData("a range of 1.2–1.5 million", "1200000", "1.2")]
