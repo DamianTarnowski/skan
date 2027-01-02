@@ -10,8 +10,8 @@ namespace Skan.Reading;
 /// <summary>Recognises what a file is, first by its contents, then, among kinds of plain text, by its name.</summary>
 internal static class Formats
 {
-    /// <summary>The sentence for an Office file that only a password opens.</summary>
-    public const string Encrypted = "The Office file is encrypted with a password; save it without one.";
+    /// <summary>Said of an Office file that is encrypted as a whole. What it is shows only when it is open.</summary>
+    public const string Encrypted = "The Office file is encrypted.";
 
     /// <summary>The format, or for a known relative that is not read a sentence that says what to do.</summary>
     public static (DocumentFormat? Format, string? Unsupported) Detect(ReadOnlyMemory<byte> data, string? fileName)

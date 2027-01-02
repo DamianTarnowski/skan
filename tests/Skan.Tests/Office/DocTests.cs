@@ -10,7 +10,13 @@ public class DocTests
     private readonly record struct Run(int End, params byte[] Properties);
 
     /// <summary>Builds the smallest Word 97 file: the text as letters of two bytes, one page of properties for letters and one for paragraphs, and three styles.</summary>
-    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, int comments = 0, int start = 1024, params (int Part, byte[] Bytes)[] more)
+    private static byte[] Doc(string text, Run[]? letters = null, Run[]? paragraphs = null, int flags = 0x200, int version = 0xC1, int notes = 0, int comments = 0, int start = 1024, params (int Part, byte[] Bytes)[] more) =>
+        Doc(text, letters, paragraphs, flags, version, notes, comments, start, null, more);
+
+    /// <summary>A file with nothing but text, encrypted in one of the ways of Word 97 to 2003.</summary>
+    internal static byte[] Doc(string text, (byte[] Info, Func<int, byte[], byte[]> Block) lockedWith) => Doc(text, null, null, 0x300, 0xC1, 0, 0, 1024, lockedWith);
+
+    private static byte[] Doc(string text, Run[]? letters, Run[]? paragraphs, int flags, int version, int notes, int comments, int start, (byte[] Info, Func<int, byte[], byte[]> Block)? lockedWith, params (int Part, byte[] Bytes)[] more)
     {
         var word = new byte[Math.Max(8192, start + text.Length * 2 + 1536) / 512 * 512 + 1024];
         Encoding.Unicode.GetBytes(text, word.AsSpan(start));
@@ -18,7 +24,7 @@ public class DocTests
         Page(letterPage, letters ?? [new(text.Length)], 1);
         Page(paragraphPage, paragraphs ?? [new(text.Length, 0, 0)], 13);
 
-        var table = new List<byte>();
+        var table = new List<byte>(lockedWith?.Info ?? []);
         var parts = new (int At, int Length)[start > 1024 ? 113 : 93]; // the header reaches as far as the text begins
         Part(1, [18, 0, 3, 0, 10, 0, .. new byte[14], .. Style(0), .. Style(1), .. Style(2)]);
         Part(12, [.. I32(start), .. I32(start + text.Length * 2), .. I32(letterPage)]);
@@ -36,7 +42,14 @@ public class DocTests
             BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(154 + i * 8), parts[i].At);
             BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(158 + i * 8), parts[i].Length);
         }
-        return Compound(("WordDocument", word), ("1Table", [.. table, .. new byte[Math.Max(0, 4096 - table.Count)]]));
+        byte[] tables = [.. table, .. new byte[Math.Max(0, 4096 - table.Count)]];
+        if (lockedWith is var (info, block))
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(word.AsSpan(14), info.Length);
+            word = [.. word[..68], .. Locked.Stream(word, 512, block)[68..]];
+            tables = [.. info, .. Locked.Stream(tables, 512, block)[info.Length..]];
+        }
+        return Compound(("WordDocument", word), ("1Table", tables));
 
         void U16(int at, int value) => BinaryPrimitives.WriteUInt16LittleEndian(word.AsSpan(at), (ushort)value);
 
@@ -186,7 +199,8 @@ public class DocTests
     [Fact]
     public void What_is_not_read_is_said_plainly()
     {
-        Assert.Equal(ReadRejection.Password, Refused(Doc("x\r", flags: 0x300)).Reason);
+        Assert.Equal(ReadRejection.Unsupported, Refused(Doc("x\r", flags: 0x8300)).Reason); // the XOR of Word 95
+        Assert.Equal(ReadRejection.Damaged, Refused(Doc("x\r", flags: 0x300)).Reason);
         Assert.Equal((ReadRejection.Unsupported, "Files of Word 95 and older are not read; save it as .docx."), (Refused(Doc("x\r", version: 0x68)).Reason, Refused(Doc("x\r", version: 0x68)).Message));
     }
 

@@ -22,7 +22,7 @@ public sealed partial record Document
     public int? PageCount { get; init; }
 
     /// <summary>
-    /// Whether the file is encrypted, also when it opens without a password, as a PDF does in which only printing or copying is forbidden. A program that looks for viruses or for certain words may
+    /// Whether the file is encrypted, also when it opens without a password, as a PDF does in which only printing or copying is forbidden, and a workbook that is protected against changes. A program that looks for viruses or for certain words may
     /// not have seen what is in it.
     /// </summary>
     public bool IsEncrypted { get; init; }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Files of Word, Excel and PowerPoint with a password are read when `ReadOptions.Password` is given: `.docx`, `.xlsx` and `.pptx` in the encryption of Office 2007 and of Office 2010 and later, `.doc` and `.xls` in both kinds of RC4. Without the password, or with a wrong one, the answer is `ReadRejection.Password` as before. Workbooks that are only protected against changes, which Excel encrypts and opens without asking, were refused and open now. `Document.IsEncrypted` tells that a file was encrypted. Not read: the older protection by XOR and OpenDocument files with a password.
+
 ## 1.1.0 (2027-01-01)
 
 For contracts, acts, reports and invoices: what refers to what, what a word means, and which numbers do not agree with each other. It also repairs how 1.0.0 reads some numbers in PDF files, so programs that check amounts should move to it. Nothing that compiles against 1.0.0 has to be changed.

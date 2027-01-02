@@ -1,3 +1,4 @@
+using Skan.Crypt;
 using Skan.Envelopes;
 using Skan.Mail;
 using Skan.Office;
@@ -24,12 +25,20 @@ internal static class Readers
         try
         {
             var (found, relative) = Formats.Detect(data, options.FileName);
-            if (relative is not null) return new ReadResult.Rejected(relative == Formats.Encrypted ? ReadRejection.Password : ReadRejection.Unsupported, relative);
+            if (relative == Formats.Encrypted)
+            {
+                data = OfficeCrypt.Package(data, context);
+                if (data.IsEmpty) return new ReadResult.Rejected(ReadRejection.Empty, "The file is empty.");
+                (found, relative) = Formats.Detect(data, null);
+                if (relative == Formats.Encrypted) relative = "The file is encrypted twice.";
+                context.WasEncrypted = true;
+            }
+            if (relative is not null) return new ReadResult.Rejected(ReadRejection.Unsupported, relative);
             if (found is not { } format) return new ReadResult.Rejected(ReadRejection.UnknownFormat, "Not a document Skan can read.");
             if (!limits.Formats.Contains(format)) return new ReadResult.Rejected(ReadRejection.FormatNotAllowed, $"{format} files are not accepted here.");
             var document = Read(format, data, context);
             if (!limits.Formats.Contains(document.Format)) return new ReadResult.Rejected(ReadRejection.FormatNotAllowed, $"{document.Format} files are not accepted here."); // the name of a file may say another than what is in it
-            return new ReadResult.Done(document with { Warnings = context.Warnings, Hidden = context.Hidden });
+            return new ReadResult.Done(document with { Warnings = context.Warnings, Hidden = context.Hidden, IsEncrypted = document.IsEncrypted || context.WasEncrypted });
         }
         catch (ReadStopped stop)
         {

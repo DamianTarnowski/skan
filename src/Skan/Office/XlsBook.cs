@@ -1,4 +1,5 @@
 using System.Text;
+using Skan.Crypt;
 using Skan.Mail;
 using Skan.Reading;
 
@@ -43,6 +44,7 @@ internal sealed class XlsBook
     ];
 
     private readonly ReadContext _context;
+    private readonly byte[] _book;
     private readonly List<Look> _fonts = [];
     private readonly List<int> _fontColours = [];
     private readonly List<Written> _written = [];
@@ -60,7 +62,6 @@ internal sealed class XlsBook
         {
             var file = new CompoundFile(data, context);
             var streams = file.Children(file.Root).Where(e => e.IsStream).ToList();
-            if (streams.Exists(e => e.Name is "EncryptedPackage" or "EncryptionInfo")) throw Encrypted();
             // A file for both Excel 95 and 97 has a workbook for each.
             var entry = streams.Find(e => e.Name.Equals("Workbook", StringComparison.OrdinalIgnoreCase)) ?? streams.Find(e => e.Name.Equals("Book", StringComparison.OrdinalIgnoreCase))
                 ?? throw ReadStopped.Unsupported("The file holds no Excel workbook.");
@@ -72,6 +73,7 @@ internal sealed class XlsBook
             context.Unpacked(data.Length);
             book = data.ToArray(); // some programs write the records without a container around them
         }
+        _book = book;
         Records = new(book, context);
         Read();
     }
@@ -95,7 +97,27 @@ internal sealed class XlsBook
     /// <summary>The records with the pictures of the workbook, when they were asked for.</summary>
     public List<byte[]> Drawings { get; } = [];
 
-    private static ReadStopped Encrypted() => new(ReadRejection.Password, "The file is encrypted with a password; save it without one.");
+    /// <summary>
+    /// Opens everything that comes after the record with the encryption ([MS-XLS] 2.2.10). The kind and the length of each record stay readable, and so does the content of a few, but the cipher
+    /// runs on over them.
+    /// </summary>
+    private void Decrypt(XlsRecords records)
+    {
+        if (_context.WasEncrypted) throw ReadStopped.Damaged("The file says twice how it is encrypted.");
+        if (IsOld || XlsRecords.U16At(records.Rest, 0) != 1) throw ReadStopped.Unsupported("The file is protected in the way of Excel 95, which is not read; save it as .xlsx.");
+        var key = OfficeCrypt.Old.Open(records.Rest[2..], 1_024, _context);
+        var walk = new OfficeCrypt.Old.Walk(key, _context);
+        for (var at = records.After; at <= _book.Length - 4;)
+        {
+            _context.Work();
+            int type = XlsRecords.U16At(_book, at), length = Math.Min(XlsRecords.U16At(_book, at + 2), _book.Length - at - 4);
+            // BOF, FilePass, UsrExcl, FileLock, InterfaceHdr, RRDInfo and RRDHead stay as they are, and of a sheet its place in the stream.
+            var clear = type is Begin or FilePass or 0x194 or 0x195 or 0xE1 or 0x196 or 0x138 ? length : type == BoundSheet ? Math.Min(4, length) : 0;
+            if (length > clear) walk.Open(_book, at + 4 + clear, length - clear);
+            at += 4 + length;
+        }
+        _context.WasEncrypted = true;
+    }
 
     private void Read()
     {
@@ -113,7 +135,7 @@ internal sealed class XlsBook
         while (records.Next() && records.Type != Eof)
             switch (records.Type)
             {
-                case FilePass: throw Encrypted();
+                case FilePass: Decrypt(records); break;
                 case CodePage: if (IsOld) records.Old = Letters(records.U16()); break;
                 case Date1904: Since1904 = records.U16() == 1; break;
                 case BoundSheet:

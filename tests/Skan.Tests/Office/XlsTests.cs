@@ -150,7 +150,7 @@ public class XlsTests
     [Fact]
     public void Files_that_cannot_be_read_say_why()
     {
-        Assert.Equal(ReadRejection.Password, Refused(new XlsFile { Globals = Record(0x2F, U16(1), new byte[52]) }.Sheet("s").Build()).Reason);
+        Assert.Equal(ReadRejection.Password, Refused(new XlsFile { Globals = Record(0x2F, U16(1), U16(1), U16(1), new byte[48]) }.Sheet("s").Build()).Reason);
         Assert.Equal(ReadRejection.Unsupported, Refused([.. Record(0x409, U16(0x400), U16(0x10), U16(0)), .. Record(0x0A)]).Reason);
         Assert.Equal(ReadRejection.Damaged, Refused(Wrap([.. Record(0x809, U16(0x600), U16(5), new byte[12]), .. Record(0x0A)])).Reason);
         Assert.Equal(ReadRejection.Damaged, Refused(Wrap(new byte[600])).Reason);

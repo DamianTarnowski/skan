@@ -204,6 +204,14 @@ Of the 1,700 cells of XLS that look otherwise, 1,352 are in one file of fraction
 
 Files that could not be read, of those that are neither encrypted nor broken on purpose: 5 of 2,214 PDFs, 2 of 248 DOCX, 2 of 391 XLSX, none of 127 PPTX, 264 EML and 58 MSG. Of 226 DOC, 24, most of them of Word 95 and older; of 454 XLS, 25, most of them with a password or of Excel 4 and older; of 789 RTF, 45, most of them scrambled on purpose; of 349 EPUB, 2, with a password.
 
+### Office files with a password
+
+20 files: 11 saved by Word, Excel and PowerPoint of Microsoft 365 in each way of encryption they still offer, the others from the tests of msoffcrypto-tool and Apache POI (MIT and Apache licences; none of them is in this repository). Each was opened by Skan with its password, and by msoffcrypto-tool, whose result was then read by Skan without one. All 20 documents are the same to the last character, with their places. Without the password and with a wrong one all are refused, but for the two that Excel opens by itself.
+
+The password costs what Office wants it to cost: 100,000 rounds of SHA-512 take about 60 ms. A file may ask for ten million; each round counts as work, and a file that asks for more than about five million is refused after some three seconds.
+
+Two files in the older XOR protection are refused with a sentence that says so.
+
 ### The parts of a mail
 
 Which text the sender wrote and which is quoted, forwarded or a signature has no truth that everybody shares, so we compare with three programs that answer the same question. On 1,959 plain mails of public lists that were kept aside, the mean F1 of the words of the new text is 0.83 to 0.87 against `email-reply-parser`, 0.81 to 0.84 against `mail-parser-reply` and 0.79 to 0.80 against `quotequail`; on 783 HTML mails kept aside, 0.89 against `quotequail`. Calling new text old is the worst that can happen here, so a review looked for just that and found some: an answer that begins with "On …", "Sent via DHL" taken for the line of a telephone, forms of web sites that begin with "From:". These are mended and are tests now, at the price of 0.002 to 0.007 in the numbers above.
@@ -482,7 +490,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
-- Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, and Office files with a password: refused with a sentence that says so. PDFs with a password are read when you give it.
+- Word 95 and older, Excel 4 and older, `.ppt`, `.xlsb`, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` that refers to another file is not given, only its result.
 - RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.
 - EPUB: links from one part of the book to another keep only their text.

@@ -1,11 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
+using Skan.Crypt;
 
 namespace Skan.Pdf;
 
 /// <summary>
 /// The standard security handler, revisions 2 to 6 (ISO 32000-1, 7.6; ISO 32000-2, 7.6). Many files are encrypted and yet open without a password: only printing or copying was
-/// meant to be forbidden. RC4 is written here because .NET does not have it.
+/// meant to be forbidden.
 /// </summary>
 internal sealed class PdfCrypt
 {
@@ -63,9 +64,9 @@ internal sealed class PdfCrypt
             var key = MD5.HashData(all);
             if (revision >= 3) for (var i = 0; i < 50; i++) key = MD5.HashData(key.AsSpan(0, length));
             key = key[..length];
-            if (revision < 3) return user.Length >= 32 && Rc4(key, Padding).AsSpan().SequenceEqual(user.AsSpan(0, 32)) ? key : null;
+            if (revision < 3) return user.Length >= 32 && Rc4.Apply(key, Padding).AsSpan().SequenceEqual(user.AsSpan(0, 32)) ? key : null;
             var check = MD5.HashData([.. Padding, .. id]);
-            for (var i = 0; i < 20; i++) check = Rc4(Mixed(key, i), check);
+            for (var i = 0; i < 20; i++) check = Rc4.Apply(Mixed(key, i), check);
             return check.AsSpan(0, 16).SequenceEqual(user.AsSpan(0, 16)) ? key : null;
         }
 
@@ -75,8 +76,8 @@ internal sealed class PdfCrypt
             if (revision >= 3) for (var i = 0; i < 50; i++) key = MD5.HashData(key);
             key = key[..length];
             var result = owner[..32];
-            if (revision < 3) return Rc4(key, result);
-            for (var i = 19; i >= 0; i--) result = Rc4(Mixed(key, i), result);
+            if (revision < 3) return Rc4.Apply(key, result);
+            for (var i = 19; i >= 0; i--) result = Rc4.Apply(Mixed(key, i), result);
             return result;
         }
 
@@ -148,31 +149,11 @@ internal sealed class PdfCrypt
             Span<byte> tail = [(byte)number, (byte)(number >> 8), (byte)(number >> 16), (byte)generation, (byte)(generation >> 8)];
             key = MD5.HashData([.. _key, .. tail, .. isAes ? "sAlT"u8 : default])[..Math.Min(16, _key.Length + 5)];
         }
-        if (!isAes) return Rc4(key, data.Span);
+        if (!isAes) return Rc4.Apply(key, data.Span);
         if (data.Length < 32) return default;
         using var aes = Aes.Create();
         aes.Key = key;
         var plain = aes.DecryptCbc(data.Span.Slice(16, (data.Length - 16) / 16 * 16), data.Span[..16], PaddingMode.None);
         return plain.AsMemory(0, plain[^1] is > 0 and <= 16 and var padding ? plain.Length - padding : plain.Length);
-    }
-
-    private static byte[] Rc4(byte[] key, ReadOnlySpan<byte> data)
-    {
-        Span<byte> s = stackalloc byte[256];
-        for (var i = 0; i < 256; i++) s[i] = (byte)i;
-        for (int i = 0, j = 0; i < 256; i++)
-        {
-            j = (j + s[i] + key[i % key.Length]) & 255;
-            (s[i], s[j]) = (s[j], s[i]);
-        }
-        var output = new byte[data.Length];
-        for (int n = 0, i = 0, j = 0; n < data.Length; n++)
-        {
-            i = (i + 1) & 255;
-            j = (j + s[i]) & 255;
-            (s[i], s[j]) = (s[j], s[i]);
-            output[n] = (byte)(data[n] ^ s[(s[i] + s[j]) & 255]);
-        }
-        return output;
     }
 }

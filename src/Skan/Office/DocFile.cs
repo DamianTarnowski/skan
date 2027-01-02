@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Skan.Crypt;
 using Skan.Mail;
 using Skan.Reading;
 
@@ -63,15 +64,14 @@ internal sealed class DocFile
         _context = context;
         var file = new CompoundFile(data, context);
         var streams = file.Children(file.Root).Where(e => e.IsStream).ToList();
-        if (streams.Exists(e => e.Is("EncryptedPackage") || e.Is("EncryptionInfo"))) throw Encrypted();
         _word = Stream("WordDocument") ?? throw ReadStopped.Unsupported("The file holds no Word document.");
         var kind = U16(_word, 0);
         if (kind is not (0xA5EC or 0xA5DC)) throw ReadStopped.Damaged("The file does not begin as a Word document does.");
         if (kind == 0xA5DC || U16(_word, 2) < 0xC1) throw ReadStopped.Unsupported("Files of Word 95 and older are not read; save it as .docx.");
         var flags = U16(_word, 10);
-        if ((flags & 0x100) != 0) throw Encrypted();
         _table = Stream((flags & 0x200) != 0 ? "1Table" : "0Table") ?? throw ReadStopped.Damaged("The part that says where the text lies is missing.");
         _data = Stream("Data") ?? [];
+        if ((flags & 0x100) != 0) Decrypt(flags);
         Info = Stream("\u0005SummaryInformation") is { } summary ? PropertySet.Info(summary, context) : new();
 
         var at = 34 + U16(_word, 32) * 2;
@@ -88,8 +88,22 @@ internal sealed class DocFile
         Numbering = ReadLists();
 
         byte[]? Stream(string name) => streams.Find(e => e.Is(name)) is { } entry ? file.Read(entry) : null;
-        static ReadStopped Encrypted() => new(ReadRejection.Password, "The file is encrypted with a password; save it without one.");
     }
+
+    /// <summary>Opens the three streams in their place ([MS-DOC] 2.2.6). What says how lies in front of the table stream, and only that and the start of the document can be read without the key.</summary>
+    private void Decrypt(int flags)
+    {
+        if ((flags & 0x8000) != 0) throw ReadStopped.Unsupported("The file is protected in the way of Word 95, which is not read; save it as .docx.");
+        var length = (int)Math.Min(U32(_word, 14), (uint)_table.Length);
+        var key = OfficeCrypt.Old.Open(_table.AsSpan(0, length), 512, _context);
+        new OfficeCrypt.Old.Walk(key, _context).Open(_word, Math.Min(Clear, _word.Length), Math.Max(0, _word.Length - Clear));
+        new OfficeCrypt.Old.Walk(key, _context).Open(_table, length, _table.Length - length);
+        new OfficeCrypt.Old.Walk(key, _context).Open(_data, 0, _data.Length);
+        _context.WasEncrypted = true;
+    }
+
+    /// <summary>How many bytes of the document are never encrypted.</summary>
+    private const int Clear = 68;
 
     public DocumentInfo Info { get; }
     public DocxNumbering Numbering { get; }

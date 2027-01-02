@@ -117,5 +117,8 @@ internal sealed class ReadContext(ReadOptions options, ReadLimits limits, Cancel
         return document;
     }
 
+    /// <summary>Set when something had to be decrypted, with a password or without one.</summary>
+    public bool WasEncrypted { get; set; }
+
     public bool KeepHidden => Options.HiddenText == HiddenTextMode.Keep;
 }

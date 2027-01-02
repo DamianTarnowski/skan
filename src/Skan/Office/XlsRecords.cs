@@ -28,6 +28,9 @@ internal sealed class XlsRecords(byte[] data, ReadContext context)
 
     public int Length => _end - _at;
 
+    /// <summary>Where the next record starts.</summary>
+    public int After => _next;
+
     /// <summary>Goes to a place where a record starts.</summary>
     public void Go(int place) => (_next, _at, _end) = (place, 0, 0);
 
