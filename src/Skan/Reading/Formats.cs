@@ -232,7 +232,7 @@ internal static class Formats
         if (isWord) return (DocumentFormat.Doc, null);
         if (isLocked) return (null, Encrypted);
         if (isExcel) return (DocumentFormat.Xls, null);
-        if (isPowerPoint) return (null, "The old .ppt is not read; save it as .pptx.");
+        if (isPowerPoint) return (DocumentFormat.Ppt, null);
         return (null, null);
 
         static bool Has(ReadOnlySpan<char> text, string name) => text.IndexOf(name + "\0", StringComparison.OrdinalIgnoreCase) >= 0;

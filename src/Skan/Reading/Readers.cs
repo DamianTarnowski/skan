@@ -86,6 +86,7 @@ internal static class Readers
         DocumentFormat.Xlsb => OfficeFile.Read(data, context, DocumentFormat.Xlsb),
         DocumentFormat.Xls => XlsReader.Read(data, context),
         DocumentFormat.Pptx => PptxReader.Read(data, context),
+        DocumentFormat.Ppt => PptReader.Read(data, context),
         DocumentFormat.Odt or DocumentFormat.Ods or DocumentFormat.Odp => OdtReader.Read(data, context),
         DocumentFormat.Doc => DocReader.Read(data, context),
         DocumentFormat.Rtf => RtfReader.Read(data, context),

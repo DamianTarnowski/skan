@@ -84,15 +84,15 @@ internal sealed class XlsbRecords(byte[] data, Reading.ReadContext context)
         return Clean(Encoding.Unicode.GetString(data.AsSpan(_at - (int)length * 2, (int)length * 2)));
     }
 
-    /// <summary>A text without the signs that would break what comes after it.</summary>
-    private static string Clean(string text)
+    /// <summary>A text without the signs that would break what comes after it. Breaks says to keep those that end a line or a paragraph in PowerPoint.</summary>
+    public static string Clean(string text, bool breaks = false)
     {
         char[]? changed = null;
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
             if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) { i++; continue; }
-            if (c < ' ' && c is not ('\t' or '\n') || char.IsSurrogate(c)) (changed ??= text.ToCharArray())[i] = c < ' ' ? ' ' : '\uFFFD';
+            if (c < ' ' && c is not ('\t' or '\n') && !(breaks && c is '\r' or '\v') || char.IsSurrogate(c)) (changed ??= text.ToCharArray())[i] = c < ' ' ? ' ' : '\uFFFD';
         }
         return changed is null ? text : new(changed);
     }

@@ -280,6 +280,13 @@ internal static class OfficeCrypt
             return key[..(_keySize == 5 ? 16 : _keySize)];
         }
 
+        /// <summary>Opens bytes that have a key for themselves, as the slides of a .ppt do.</summary>
+        public void Apply(Span<byte> bytes, int block)
+        {
+            var cipher = new Rc4(Key(block));
+            foreach (ref var one in bytes) one ^= cipher.Next();
+        }
+
         /// <summary>Goes through a stream from its start, and hands out what each byte is mixed with.</summary>
         public sealed class Walk(Old key, ReadContext context)
         {
