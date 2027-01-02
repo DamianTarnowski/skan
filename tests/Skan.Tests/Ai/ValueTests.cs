@@ -94,9 +94,9 @@ public class ValueTests(ITestOutputHelper log)
     [Theory]
     [InlineData("obrót 1,2 mln zł", "1.2", "1,2 mln")]
     [InlineData("a fine of 5 million", "5", "5 million")]
-    [InlineData("kwota 1 mln 200 tys. zł", "1000000", "1 mln")]
-    [InlineData("kwota 1 mln 200 tys. zł", "200000", "200 tys.")]
-    [InlineData("kwota 5 tys. 300 zł", "300", "300")]
+    [InlineData("kwota 1 mln 200 tys. zł", "1000000", "1 mln 200 tys.")]
+    [InlineData("kwota 1 mln 200 tys. zł", "200000", "1 mln 200 tys.")]
+    [InlineData("kwota 5 tys. 300 zł", "300", "5 tys. 300")]
     [InlineData("1,234 mln zł", "1234000", "1,234 mln")]
     [InlineData("1,234 mln zł", "1234000000", "1,234 mln")]
     [InlineData("1,234 mln zł", "1.234", "1,234 mln")]
@@ -116,12 +116,63 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("9999999999999999999999 mln", "9999999999999999999999")] // more than a decimal holds
     public void Other_words_after_a_number_change_nothing(string text, string value) => Assert.Equal(QuoteMatchKind.Exact, Assert.Single(Text(text).LocateNumber(D(value))).Kind);
 
+    [Theory]
+    [InlineData("kwota 1 mln 200 tys. zł", "1200000", "1 mln 200 tys.")]
+    [InlineData("kwota 2 mld 1 mln 200 tys. 50 zł netto", "2001200050", "2 mld 1 mln 200 tys. 50")]
+    [InlineData("kwota 5 tys. 300,50 zł", "5300.50", "5 tys. 300,50")]
+    [InlineData("strata -1 mln 200 tys. zł", "-1200000", "-1 mln 200 tys.")]
+    [InlineData("a range of 1.2–1.5 million", "1200000", "1.2")]
+    [InlineData("a range of 1.2–1.5 million", "1500000", "1.5 million")]
+    [InlineData("from $5-$10 million", "5000000", "5")]
+    [InlineData("from $5-$10 a day", "5", "5")]
+    [InlineData("a fine of £5m.", "5000000", "5m")]
+    [InlineData("revenue of $1.2M in", "1200000", "1.2M")]
+    [InlineData("EUR 300k was paid", "300000", "300k")]
+    [InlineData("raised $10MM", "10000000", "10MM")]
+    [InlineData("worth £5-10bn", "5000000000", "5")]
+    [InlineData("worth $5-10m", "5000000", "5")]
+    [InlineData("zarabia 15k zł", "15000", "15k")]
+    public void Amounts_in_parts_ranges_and_letters_beside_a_currency(string text, string value, string printed)
+    {
+        var match = Assert.Single(Text(text).LocateNumber(D(value)));
+        Assert.Equal((QuoteMatchKind.Exact, printed), (match.Kind, match.Text));
+    }
+
+    /// <summary>What is most often meant so, but not always.</summary>
+    [Theory]
+    [InlineData("kwota 1 mln 500 zł", "1000500", "1 mln 500")]
+    [InlineData("od 1 do 5 mln zł", "1000000", "1")]
+    [InlineData("od 1 do 5 mln zł", "1", "1")]
+    [InlineData("from 10 - 20 million", "10000000", "10")]
+    public void What_may_be_an_amount_in_parts_is_not_sure(string text, string value, string printed)
+    {
+        var match = Assert.Single(Text(text).LocateNumber(D(value)));
+        Assert.Equal((QuoteMatchKind.Uncertain, printed), (match.Kind, match.Text));
+    }
+
+    [Theory]
+    [InlineData("2 mln 500 osób", "2000500")]
+    [InlineData("1,5 mln 200 tys. zł", "1700000")]
+    [InlineData("1 mln 2000 tys. zł", "3000000")]
+    [InlineData("200 tys. 1 mln zł", "1200000")]
+    [InlineData("1 mln zł 200 tys. zł", "1200000")]
+    [InlineData("1 mln, 200 tys. zł", "1200000")]
+    [InlineData("10-5 million", "10000000")]
+    [InlineData("kabel 10m EUR 25,00", "10000000")]
+    [InlineData("EUR 5m² of cloth", "5000000")]
+    [InlineData("a cable of 5m", "5000000")]
+    [InlineData("artykuł 300k", "300000")]
+    [InlineData("z 20 zł 5m", "5000000")]
+    [InlineData("2018 $441 million 2019 $622 million", "441002019")]
+    [InlineData("equal to USD 1M LIBOR", "1000000")]
+    public void Two_amounts_and_metres_are_not_put_together(string text, string value) => Assert.Empty(Text(text).LocateNumber(D(value)));
+
     [Fact]
     public void Cells_with_a_word_for_the_noughts_have_their_full_value()
     {
         string[] texts = ["1,2 mln zł", "350 tys.", "(1,5 mln)", "12,5 mln", "2 osoby", "1 mln 200 tys."];
         var table = new Table(texts.Length, 1, [.. texts.Select((t, i) => new TableCell(i, 0, t))]);
-        Assert.Equal([1200000m, 350000m, -1500000m, 12500000m, null, null], table.Values());
+        Assert.Equal([1200000m, 350000m, -1500000m, 12500000m, null, 1200000m], table.Values());
     }
 
     [Theory]

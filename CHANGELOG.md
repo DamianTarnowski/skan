@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Files of Word, Excel and PowerPoint with a password are read when `ReadOptions.Password` is given: `.docx`, `.xlsx` and `.pptx` in the encryption of Office 2007 and of Office 2010 and later, `.doc` and `.xls` in both kinds of RC4. Without the password, or with a wrong one, the answer is `ReadRejection.Password` as before. Workbooks that are only protected against changes, which Excel encrypts and opens without asking, were refused and open now. `Document.IsEncrypted` tells that a file was encrypted. Not read: the older protection by XOR and OpenDocument files with a password.
+- `LocateNumber` and `Table.Values` put amounts in parts together, "1 mln 200 tys. zł" and "5 tys. 300 zł", give both ends of "1.2–1.5 million" their millions, and read "£5m", "$300K", "$10MM", "$5-10bn" and "15k zł", where a currency says that the letter is no metre. What is less certain, such as "1 mln 500 zł" or "od 1 do 5 mln zł", is `Uncertain`. Whoever asks for one part of such an amount is shown the whole of it, as `Uncertain`.
+- In "$5-$10" the dash was taken for a minus behind the 5.
 
 ## 1.1.0 (2027-01-01)
 
