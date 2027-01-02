@@ -249,6 +249,8 @@ The password costs what Office wants it to cost: 100,000 rounds of SHA-512 take 
 
 Two files in the older XOR protection are refused with a sentence that says so.
 
+OpenDocument: LibreOffice 26.8 saved 22 documents with a password in the versions of the format that it still writes, which are three kinds of encryption: 67 files. Each gives the same text, and the same pictures, as the document saved in that version without a password. Argon2id, BLAKE2b and Blowfish, which .NET does not have, are written from their papers and give the results printed there. Opening takes 0.2 s, nearly all of it for the key. A file may ask for 128 MiB of memory for its key, twice what LibreOffice takes; what asks for more is refused.
+
 ### The parts of a mail
 
 Which text the sender wrote and which is quoted, forwarded or a signature has no truth that everybody shares, so we compare with three programs that answer the same question. On 1,959 plain mails of public lists that were kept aside, the mean F1 of the words of the new text is 0.83 to 0.87 against `email-reply-parser`, 0.81 to 0.84 against `mail-parser-reply` and 0.79 to 0.80 against `quotequail`; on 783 HTML mails kept aside, 0.89 against `quotequail`. Calling new text old is the worst that can happen here, so a review looked for just that and found some: an answer that begins with "On …", "Sent via DHL" taken for the line of a telephone, forms of web sites that begin with "From:". These are mended and are tests now, at the price of 0.002 to 0.007 in the numbers above.
