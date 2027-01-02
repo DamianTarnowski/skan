@@ -1,4 +1,5 @@
 using System.Text;
+using Skan.Crypt;
 using Skan.Reading;
 
 namespace Skan.Office;
@@ -58,7 +59,7 @@ internal sealed partial class OdtReader
     private OdtReader(ReadOnlyMemory<byte> data, ReadContext context)
     {
         _context = context;
-        _package = Package.Open(data, context);
+        _package = OdfCrypt.Open(data, context);
         _embedded = new(_package, context);
     }
 
@@ -66,12 +67,6 @@ internal sealed partial class OdtReader
 
     private Document Read()
     {
-        using (var manifest = _package.Xml("META-INF/manifest.xml"))
-            if (manifest is not null && manifest.Root())
-                for (var at = manifest.Enter(); manifest.Next(at);)
-                    for (var inner = manifest.Enter(); manifest.Next(inner);)
-                        if (manifest.Name == "encryption-data") throw new ReadStopped(ReadRejection.Password, "The file is encrypted with a password; save it without one.");
-
         _isSheet = _package.Has("mimetype") && _package.Bytes("mimetype").AsSpan().IndexOf("spreadsheet"u8) >= 0;
         var before = new List<Block>();
         var after = new List<Block>();

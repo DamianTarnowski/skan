@@ -531,7 +531,7 @@ A program compiled ahead of time (NativeAOT) that reads all the formats, compare
 - Formulas in PDF come out as a row of letters. Those of Word, web pages and books come out as text in one line, as people type them: `(a+b)/2`, `x^2`, `[1, 2; 3, 4]`.
 - PDF: a table with words in one column and only pictures in the others comes out as paragraphs and pictures.
 - PDF: scans packed with the uncompressed mode of the T.6 fax code or with extended templates of JBIG2 are left out, and so are masks that are much finer than the picture under them.
-- Word 95, PowerPoint 95, Excel 4 and everything older, files of Word and Excel protected by XOR, and OpenDocument files with a password: refused with a sentence that says so.
+- Word 95, PowerPoint 95, Excel 4 and everything older, files of Word and Excel protected by XOR, and OpenDocument files encrypted for the keys of certain people: refused with a sentence that says so.
 - `.ppt`: a chart is an object of another program and comes as a picture, without its numbers. A field for the date of today is left out, and so are the numbers of pages with notes.
 - Charts in `.xls` and `.ods` are named as left out. A formula of an `.xls` or `.xlsb` that refers to another file is not given, only its result.
 - RTF: text in a cell that is merged into the one before it stays in the table, though Word is said not to show it. White letters in the cells of a table are not told apart, because the shade of a cell may be given after its text.

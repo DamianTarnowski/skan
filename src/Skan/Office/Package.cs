@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using Skan.Crypt;
 using Skan.Reading;
 
 namespace Skan.Office;
@@ -25,6 +26,9 @@ internal sealed class Package
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly ReadOnlyMemory<byte> _data;
     private readonly ReadContext _context;
+
+    /// <summary>What an OpenDocument file says about the parts that are encrypted.</summary>
+    public OdfCrypt? Locks { private get; set; }
 
     private Package(ReadOnlyMemory<byte> data, ReadContext context) => (_data, _context) = (data, context);
 
@@ -143,6 +147,11 @@ internal sealed class Package
         if (entry.Offset < 0 || entry.Offset > d.Length - 30 || !d[(int)entry.Offset..].StartsWith("PK\x03\x04"u8)) throw ReadStopped.Damaged("A part is not where the list of the parts says.");
         var start = entry.Offset + 30 + U16(d, (int)entry.Offset + 26) + U16(d, (int)entry.Offset + 28);
         if (entry.Packed < 0 || entry.Size < 0 || entry.Packed > d.Length - start) throw ReadStopped.Damaged("A part goes over the end of the file.");
+        if (Locks?.Part(path, _data.Span.Slice((int)start, (int)entry.Packed)) is var (plain, size))
+        {
+            if (size > _context.UnpackedLeft) _context.Unpacked(size);
+            return new PartStream(new DeflateStream(Stream(plain), CompressionMode.Decompress), size, _context);
+        }
         // A part that says itself that it is too large need not be unpacked up to the limit first. One that lies about its size is caught on the way.
         if (entry.Size > _context.UnpackedLeft) _context.Unpacked(entry.Size);
         var packed = Stream(_data.Slice((int)start, (int)entry.Packed));

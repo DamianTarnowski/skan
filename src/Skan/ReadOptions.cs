@@ -13,7 +13,7 @@ public sealed record ReadOptions
     /// </summary>
     public string? FileName { get; init; }
 
-    /// <summary>Password of an encrypted file: a PDF, or a file of Word, Excel or PowerPoint. Files that open without one need nothing here, even when they are encrypted.</summary>
+    /// <summary>Password of an encrypted file: a PDF, a file of Word, Excel or PowerPoint, or an OpenDocument file. Files that open without one need nothing here, even when they are encrypted.</summary>
     public string? Password { get; init; }
 
     /// <summary>
