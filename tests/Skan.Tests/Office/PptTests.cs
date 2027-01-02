@@ -172,6 +172,120 @@ public class PptTests
         Assert.InRange(watch.Elapsed.TotalSeconds, 0, 30);
     }
 
+    // Everything below was found by two reviews of the code.
+    private static byte[] White(string text) => Text(text, 4, Styles([Paragraph(text.Length + 1)], Run(text.Length + 1, colour: 0xFFFFFF)));
+
+    private static byte[] TableOf(uint kind, params byte[][] inside) => Group(0xF003, 0, Group(0xF004, 0, Record(0xF009, 1, U32(0), U32(0), U32(3200), U32(800)), Record(0xF00A, 2, U32(3), U32(0x201)),
+        Record(0xF122, 1 << 4 | 3, U16(0x039F), U32(kind)), Record(0xF010, 0, U16(800), U16(400), U16(3600), U16(1600))), [.. inside.SelectMany(i => i)]);
+
+    private static byte[] Cell(string text, int left, int top, int right, int bottom, byte[]? set = null) => Shape(Text(text), 0, left, top, right, bottom, set: set, isChild: true);
+
+    [Fact]
+    public void White_letters_on_something_that_may_be_dark_are_seen()
+    {
+        var bar = Shape(place: 1, set: Set((0x0181, 0x800000), (0x01BF, 0x100010)));
+        Assert.Equal("On the bar", ((TextBlock)Assert.Single(Strict.Read(new Deck { MasterShapes = bar }.Slide(Shape(White("On the bar"), 13, set: Set((0x0080, 0)))).Build()).Blocks)).Text);
+        // A veil through which a photograph shows.
+        var veil = Strict.Read(new Deck().Slide(Shape(White("On a veil"), set: Set((0x0181, 0xFFFFFF), (0x0182, 0x4000), (0x01BF, 0x100010)))).Build());
+        Assert.Equal("On a veil", ((TextBlock)Assert.Single(veil.Blocks)).Text);
+        // Filled like the slide itself, which is white.
+        Assert.Equal(HiddenReason.SameColour, Assert.Single(Strict.Read(new Deck().Slide(Shape(White("gone"), set: Set((0x0180, 9), (0x01BF, 0x100010)))).Build()).Hidden).Reason);
+    }
+
+    [Fact]
+    public void What_is_no_cell_of_a_table_comes_after_it()
+    {
+        var logo = Record(0xF00B, 1 << 4 | 3, U16(0x8381), U32(12), Encoding.Unicode.GetBytes("A logo"));
+        var document = Strict.Read(new Deck().Slide(TableOf(1, Cell("a", 0, 0, 200, 50), Cell("upside down", 400, 50, 200, 0), Cell("flat", 0, 60, 200, 60), Group(0xF003, 0, Group(0xF004, 0, Record(0xF00A, 2, U32(9), U32(0x201))), Cell("grouped", 0, 50, 50, 60)),
+            Shape(kind: 75, set: logo, isChild: true), Cell("switched off", 0, 50, 200, 100, Set((0x03BF, 0x20002))))).Build());
+        Assert.Equal(["a", "upside down"], Assert.IsType<Table>(document.Blocks[0]).Cells.Select(c => c.Text));
+        Assert.Equal(["flat", "grouped"], document.Blocks.OfType<Paragraph>().Select(p => p.Text));
+        Assert.Equal("A logo", Assert.Single(document.Blocks.OfType<Picture>()).Description);
+        Assert.Equal(("switched off", HiddenReason.Marked), (Assert.Single(document.Hidden).Text, document.Hidden[0].Reason));
+    }
+
+    [Fact]
+    public void A_table_from_right_to_left_begins_on_the_right() =>
+        Assert.Equal(["first", "second"], Assert.IsType<Table>(Assert.Single(Strict.Read(new Deck().Slide(TableOf(5, Cell("second", 0, 0, 200, 100), Cell("first", 200, 0, 400, 100))).Build()).Blocks)).Cells.Select(c => c.Text));
+
+    [Fact]
+    public void Shapes_in_one_cell_stay_in_their_order()
+    {
+        var document = Strict.Read(new Deck().Slide(TableOf(1, [.. Enumerable.Range(0, 40).Select(i => Cell($"{i}", 0, 0, 400, 100))])).Build());
+        Assert.Equal(string.Join('\n', Enumerable.Range(0, 40)), Assert.Single(Assert.IsType<Table>(Assert.Single(document.Blocks)).Cells).Text);
+    }
+
+    [Fact]
+    public void What_is_missing_is_told()
+    {
+        // A shape that shows a text which is not there, and a text that no shape shows.
+        var document = Strict.Read(new Deck().Slide([.. Shape(Text("here")), .. Shape(Record(0x0F9E, 0, U32(9)))], texts: Text("nobody shows me")).Build());
+        Assert.Contains(document.Warnings, w => w.Kind == WarningKind.Damaged);
+        Assert.Equal("nobody shows me", Assert.Single(document.Hidden).Text);
+        // A shape that says it is longer than the group it is in.
+        var wrong = Shape(Text("long"));
+        wrong.AsSpan(4, 4).Fill(0x7F);
+        Assert.Contains(Strict.Read(new Deck().Slide([.. Shape(Text("here")), .. wrong, .. Shape(Text("after"))]).Build()).Warnings, w => w.Kind == WarningKind.Damaged);
+        // A package beside a shape that cannot be opened takes nothing from the rest.
+        var locked = OfficeFiles.Zip(("drs/shapexml.xml", "<a/>"));
+        locked[6] |= 1;
+        locked[locked.AsSpan().IndexOf("PK\x01\x02"u8) + 8] |= 1;
+        var rest = Strict.Read(new Deck().Slide([.. Shape(Text("here")), .. Shape(kind: 75, set: Set(0x03A9, locked))]).Build());
+        Assert.Equal(("here", 1), (((TextBlock)rest.Blocks[0]).Text, rest.Warnings.Count));
+    }
+
+    [Fact]
+    public void What_is_switched_off_or_is_the_date_of_today_is_not_given()
+    {
+        var signs = Text("a * b * c", 4, null, Record(0x0FFA, 0, U32(2)), Record(0x0FF8, 0, U32(6)));
+        string Read(int flags) => ((TextBlock)Strict.Read(new Deck { Document = Printed(3, flags, "May 2001", footer: "below\vit") }.Slide(Shape(signs)).Build()).Blocks[0]).Text;
+        Assert.Equal("a below\nit b May 2001 c", Read(1 | 4 | 32));
+        Assert.Equal("a  b  c", Read(1 | 2));
+    }
+
+    [Fact]
+    public void A_file_locked_only_against_changes_opens_without_asking() =>
+        Assert.Equal("open", ((TextBlock)Assert.Single(Strict.Read(new Deck { Password = "/01Hannes Ruescher/01" }.Slide(Shape(Text("open"))).Build()).Blocks)).Text);
+
+    [Fact]
+    public void One_slide_under_two_numbers_is_given_once()
+    {
+        var (stream, edit) = new Deck().Slide(Shape(Text("one"))).Slide(Shape(Text("two"))).Stream();
+        var places = edit - 4 * 6; // six things are named right before the edit
+        stream.AsSpan(places + 4 * 2, 4).CopyTo(stream.AsSpan(places + 4 * 4));
+        var document = Strict.Read(Wrap(stream, edit));
+        Assert.Equal("one", ((TextBlock)Assert.Single(document.Blocks)).Text);
+        Assert.Equal(WarningKind.LeftOut, Assert.Single(document.Warnings).Kind);
+    }
+
+    [Fact]
+    public void Nothing_small_stands_for_something_large()
+    {
+        var watch = Stopwatch.StartNew();
+        // A long footer, and thousands of signs for it.
+        var signs = Text(new string('*', 3_000), 4, null, [.. Enumerable.Range(0, 3_000).Select(i => Record(0x0FFA, 0, U32((uint)i)))]);
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(new Deck { Document = Printed(3, 32, footer: new string('f', 50_000)) }.Slide(Shape(signs)).Build()));
+
+        // Many edits that name one directory full of nothing.
+        var stream = new List<byte>(new Deck().Slide(Shape(Text("x"))).Stream().Stream);
+        var directory = (uint)stream.Count;
+        stream.AddRange(Record(0x1772, 0, new byte[1_000_000]));
+        var edit = 0;
+        for (var i = 0; i < 60_000; i++)
+        {
+            var at = stream.Count;
+            stream.AddRange(Record(0x0FF5, 0, U32(0), U32(0x03000000), U32((uint)edit), U32(directory), U32(1), U32(9), U32(0)));
+            edit = at;
+        }
+        _ = Document.Read(Wrap([.. stream], edit));
+
+        // One text of many short runs, shown by many shapes.
+        var runs = Text(new string('a', 50_000), 4, Styles([Paragraph(50_001)], [.. Enumerable.Range(0, 50_001).Select(i => Run(1, 1 + i % 2))]));
+        byte[] shapes = [.. Enumerable.Repeat(Shape(Record(0x0F9E, 0, U32(0))), 300).SelectMany(s => s)];
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(new Deck().Slide(shapes, texts: runs).Build()));
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0, 15);
+    }
+
     [Fact]
     public void Broken_files_never_throw()
     {

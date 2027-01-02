@@ -8,6 +8,9 @@ internal sealed class PptText
     public const int Header = 0x0F9F, Letters = 0x0FA0, Narrow = 0x0FA8, Styles = 0x0FA1, SlideNumber = 0x0FD8, DateTime = 0x0FF7, GenericDate = 0x0FF8, HeaderSign = 0x0FF9, FooterSign = 0x0FFA, WrittenDate = 0x1015,
         Action = 0x0FF2, ActionAtom = 0x0FF3, ActionRange = 0x0FDF, MoreStyles = 0x0FAC;
 
+    /// <summary>Whether a shape shows it.</summary>
+    public bool IsUsed { get; set; }
+
     /// <summary>What a paragraph says about itself; null for what its level says.</summary>
     public readonly record struct Paragraph(int End, int Level, bool? HasBullet);
 

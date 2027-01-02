@@ -16,6 +16,9 @@ internal static class OfficeCrypt
     /// <summary>What Excel encrypts with when a workbook is only protected against changes. It opens such a file without asking, and so do we.</summary>
     private const string Usual = "VelvetSweatshop";
 
+    /// <summary>The same of PowerPoint, for presentations with a password only against changes.</summary>
+    private const string UsualOfSlides = "/01Hannes Ruescher/01";
+
     private const int MostRounds = 10_000_000, Segment = 4_096, MostLetters = 255;
 
     /// <summary>The sentence when no password was given.</summary>
@@ -25,7 +28,7 @@ internal static class OfficeCrypt
 
     private static IEnumerable<byte[]> Attempts(ReadContext context)
     {
-        foreach (var attempt in context.Options.Password is { } password ? new[] { password, Usual } : [Usual])
+        foreach (var attempt in context.Options.Password is { } password ? new[] { password, Usual, UsualOfSlides } : [Usual, UsualOfSlides])
             yield return Encoding.Unicode.GetBytes(attempt.Length > MostLetters ? attempt[..MostLetters] : attempt);
     }
 

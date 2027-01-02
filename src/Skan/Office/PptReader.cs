@@ -59,7 +59,8 @@ internal sealed partial class PptReader
     private readonly ReadContext _context;
     private readonly PptFile _file;
     private readonly Dictionary<uint, string?> _links = [];
-    private readonly Dictionary<uint, Sheet?> _masters = [];
+    private readonly Dictionary<int, Sheet?> _masters = []; // by where they stand, since many numbers may lead to one
+    private readonly HashSet<int> _notesRead = [];
     private readonly Dictionary<uint, uint> _masterPlaces = [];
     private readonly Dictionary<uint, uint> _notes = [];
     private readonly Dictionary<int, Usual[]> _usual = [];
@@ -98,11 +99,11 @@ internal sealed partial class PptReader
             }
         if (_file.Find(document, MoreInfo) is { } more) Numbers(more, slides);
         _context.Pages(slides.Count);
-        var read = new HashSet<uint>();
+        var read = new HashSet<int>();
         for (var number = _context.Options.FirstPage; number <= slides.Count && _context.Options.Wants(number); number++)
             if (_file.Object(slides[number - 1].Place) is not { Type: 0x03EE } slide) _context.Warn(WarningKind.Damaged, "A slide is missing from the file.", number);
             // So a file cannot make a long document out of one slide.
-            else if (read.Add(slides[number - 1].Place)) Slide(slide, slides[number - 1], number);
+            else if (read.Add(slide.At)) Slide(slide, slides[number - 1], number);
             else _context.Warn(WarningKind.LeftOut, "The file lists a slide more than once; it is given only the first time.");
         if (_blocks.Count == 0 && _context.Warnings.Exists(w => w.Kind == WarningKind.Damaged)) throw ReadStopped.Damaged("The slides are damaged.");
         return MarkCollector.Collect(new() { Format = DocumentFormat.Ppt, Blocks = _blocks, Pages = _pages, PageCount = slides.Count, Info = _file.Info }, _context);
@@ -119,10 +120,20 @@ internal sealed partial class PptReader
         var sheet = new Sheet { Below = below, Page = number, Number = _first + number - 1, Texts = listed.Texts, Around = _file.Find(record, HeadersFooters) is { } own ? Printed(own) : _around };
         Dress(record, sheet, flags);
         if (_file.Find(record, Drawing) is { } drawing) Draw(drawing, sheet, false);
+        // Texts in the list of slides that no shape shows are seen by nobody.
+        foreach (var text in sheet.Texts)
+            if (!text.IsUsed && !string.IsNullOrWhiteSpace(text.Text))
+            {
+                _context.Hide(text.Text.ReplaceLineEndings("\n").Replace('\v', '\n'), HiddenReason.Marked, number);
+                if (_context.KeepHidden) Body(text, sheet.Blocks, sheet, Look.Unknown, null, BlockRole.Body, null, false, Frame.Place);
+            }
         if ((flags & 1) != 0 && !(_isTitleBare && kind == 0)) Foot(sheet);
         List<Block> blocks = [.. sheet.TitleBlocks, .. sheet.Blocks];
         Comments(record, number, blocks);
-        if (notes != 0 && _notes.TryGetValue(notes, out var place) && _file.Object(place) is { Type: 0x03F0 } page) Notes(page, number, below, blocks);
+        if (notes != 0)
+            if (!_notes.TryGetValue(notes, out var place) || _file.Object(place) is not { Type: 0x03F0 } page) _context.Warn(WarningKind.Damaged, "The notes of a slide are missing from the file.", number);
+            else if (_notesRead.Add(page.At)) Notes(page, number, below, blocks);
+            else _context.Warn(WarningKind.LeftOut, "Several slides have the same notes; they are given only the first time.");
         if (hidden)
         {
             _context.Hide(MarkdownWriter.Plain(blocks, new() { PageHeadersAndFooters = true }).Trim(), HiddenReason.Marked, number);
@@ -136,9 +147,9 @@ internal sealed partial class PptReader
     private Sheet? Master(uint id, int depth)
     {
         if (id == 0 || depth > 2) return null;
-        if (_masters.TryGetValue(id, out var known)) return known;
-        _masters[id] = null;
         if (!_masterPlaces.TryGetValue(id, out var place) || _file.Object(place) is not { Type: 0x03F8 or 0x03EE } record) return null;
+        if (_masters.TryGetValue(record.At, out var known)) return known;
+        _masters[record.At] = null;
         uint below = 0;
         var flags = 7;
         if (_file.Find(record, SlideAtom) is { } atom && _file.Bytes(atom) is { Length: >= 22 } about) (below, flags) = (DocFile.U32(about, 12), DocFile.U16(about, 20));
@@ -146,7 +157,7 @@ internal sealed partial class PptReader
         Dress(record, sheet, flags);
         Levels(record, sheet.Levels);
         if (_file.Find(record, Drawing) is { } drawing) Draw(drawing, sheet, true);
-        return _masters[id] = sheet;
+        return _masters[record.At] = sheet;
     }
 
     /// <summary>Finds the colours of a slide.</summary>
@@ -189,8 +200,8 @@ internal sealed partial class PptReader
                 string? author = null, text = null;
                 DateTimeOffset? date = null;
                 foreach (var part in _file.In(comment))
-                    if (part is { Type: CString, Instance: 0 }) author = _file.Text(part).Trim('\0');
-                    else if (part is { Type: CString, Instance: 1 }) text = _file.Text(part).Trim('\0', ' ', '\r', '\n').ReplaceLineEndings("\n");
+                    if (part is { Type: CString, Instance: 0 }) author = _file.Said(part);
+                    else if (part is { Type: CString, Instance: 1 }) text = _file.Said(part);
                     else if (part.Type == CommentAtom) date = When(_file.Bytes(part));
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 _context.Held(300);
@@ -314,7 +325,7 @@ internal sealed partial class PptReader
         var flags = _file.Find(record, HeadersFootersAtom) is { } atom ? DocFile.U16(_file.Bytes(atom), 2) : 0;
         return new(flags, Said(record, 0), Said(record, 1), Said(record, 2));
 
-        string? Said(in PptFile.Record from, int instance) => _file.Find(from, CString, instance) is { } text && _file.Text(text).Trim('\0', ' ') is { Length: > 0 } said ? said : null;
+        string? Said(in PptFile.Record from, int instance) => _file.Find(from, CString, instance) is { } text && _file.Said(text) is { Length: > 0 } said ? said : null;
     }
 
     /// <summary>Adds the date, the footer and the number, which old versions do not write on the slide but only say that they are there.</summary>

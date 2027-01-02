@@ -35,10 +35,13 @@ internal sealed partial class PptReader
         public string? Art { get; set; }
         public bool Hidden { get; set; }
         public bool IsTable { get; set; }
+        public bool IsFromRight { get; set; }
         public int? FillKind { get; set; }
         public uint? Fill { get; set; }
         public bool? IsFilled { get; set; }
         public bool IsClear { get; set; }
+        /// <summary>Whether what lies behind it shows through.</summary>
+        public bool IsThin { get; set; }
         public int? Place { get; set; }
         public bool IsObject { get; set; }
         public PptFile.Record? Text { get; set; }
@@ -80,7 +83,7 @@ internal sealed partial class PptReader
                         double x = ((double)own.Right - own.Left) / ((double)inside.Right - inside.Left), y = ((double)own.Bottom - own.Top) / ((double)inside.Bottom - inside.Top);
                         scale = new(scale.X * x, scale.Y * y, scale.Left + scale.X * (own.Left - inside.Left * x), scale.Top + scale.Y * (own.Top - inside.Top * y));
                     }
-                    if (shape.IsTable && !isMaster) { Table(group, shape, scale, hidden, sheet); return; }
+                    if (shape.IsTable && !isMaster) { Table(group, shape, scale, hidden, depth, sheet); return; }
                 }
                 else if (!shape.IsGone) Single(shape, sheet, isMaster);
             }
@@ -112,7 +115,8 @@ internal sealed partial class PptReader
         if (shape.Own is { } o)
         {
             double left = scale.Left + o.Left * scale.X, right = scale.Left + o.Right * scale.X, top = scale.Top + o.Top * scale.Y, bottom = scale.Top + o.Bottom * scale.Y;
-            shape.Bounds = new(Math.Min(left, right) / UnitsPerPoint, Math.Min(top, bottom) / UnitsPerPoint, Math.Max(left, right) / UnitsPerPoint, Math.Max(top, bottom) / UnitsPerPoint);
+            // Groups within groups can stretch a place beyond every number.
+            if (double.IsFinite(left + right + top + bottom)) shape.Bounds = new(Math.Min(left, right) / UnitsPerPoint, Math.Min(top, bottom) / UnitsPerPoint, Math.Max(left, right) / UnitsPerPoint, Math.Max(top, bottom) / UnitsPerPoint);
         }
         return shape;
     }
@@ -134,9 +138,9 @@ internal sealed partial class PptReader
                 case 0x0104 when (name & 0x8000) == 0: shape.Picture = (int)Math.Min(value, int.MaxValue); break;
                 case 0x0180: shape.FillKind = (int)value; break;
                 case 0x0181: shape.Fill = value; break;
-                case 0x0182: shape.IsClear = value <= 0x10000 / 20; break;
+                case 0x0182: (shape.IsClear, shape.IsThin) = (value <= 0x10000 / 20, value < 0x10000); break;
                 case 0x01BF when (value & 0x100000) != 0: shape.IsFilled = (value & 0x10) != 0; break;
-                case 0x039F: shape.IsTable = (value & 1) != 0; break;
+                case 0x039F: (shape.IsTable, shape.IsFromRight) = ((value & 1) != 0, (value & 4) != 0); break;
                 case 0x03BF when (value & 0x20000) != 0: shape.Hidden = (value & 2) != 0; break;
                 case 0x0381 when (name & 0x8000) != 0: shape.Description = Said(data) ?? shape.Description; break;
                 case 0x03A9 when (name & 0x8000) != 0 && after + value <= data.Length: shape.Newer = new(0, 0, record.At + (int)after, (int)value); break;
@@ -144,8 +148,13 @@ internal sealed partial class PptReader
             }
             if ((name & 0x8000) != 0) after += value;
 
-            string? Said(ReadOnlySpan<byte> from) => value <= longest && after + value <= from.Length
-                && XlsbRecords.Clean(Encoding.Unicode.GetString(from.Slice((int)after, (int)value & ~1)), breaks: true).ReplaceLineEndings("\n").Trim('\0', ' ', '\n') is { Length: > 0 } text ? text : null;
+            string? Said(ReadOnlySpan<byte> from)
+            {
+                if (after + value > from.Length) return null;
+                if (value > longest) { _context.Warn(WarningKind.LeftOut, "The description of a shape is very long and was left out."); return null; }
+                _context.Work(value / 8);
+                return XlsbRecords.Clean(Encoding.Unicode.GetString(from.Slice((int)after, (int)value & ~1)), breaks: true).ReplaceLineEndings("\n").Replace('\v', '\n').Trim('\0', ' ', '\n') is { Length: > 0 } text ? text : null;
+            }
         }
     }
 
@@ -171,7 +180,9 @@ internal sealed partial class PptReader
         if (isMaster)
         {
             if (shape.Place is { } place) sheet.Places.Add(place);
-            else if (shape.IsPainted || shape.Picture > 0) sheet.Painted.Add(shape.Bounds);
+            if (!shape.IsPainted && shape.Picture == 0) return;
+            _context.Held(40);
+            sheet.Painted.Add(shape.Bounds); // also a place for text, whose colour the text on the slide then lies on
             return;
         }
         var isPicture = shape.Kind == 75 || shape.IsObject || (shape.Flags & 16) != 0;
@@ -180,14 +191,16 @@ internal sealed partial class PptReader
         var text = Text(shape, sheet);
         if (text is { Text.Length: > 0 }) Put(text, shape, sheet, unseen);
         else if (isPicture && shape.Newer is { } newer) Newer(newer, shape, sheet, unseen);
-        else if (!isPicture && shape.Art is { } art)
+        if (!isPicture && shape.Art is { } art)
         {
             _context.Characters(art.Length);
             if (unseen is { } why) _context.Hide(art, why, sheet.Page, shape.Bounds);
             if (unseen is null || _context.KeepHidden) sheet.Blocks.Add(new Paragraph(art) { Page = sheet.Page, Bounds = shape.Bounds });
         }
-        if (isPicture && sheet.TitleBlocks.Count == titles && sheet.Blocks.Count == count || shape.Description is not null && shape.Place is null && sheet.Blocks.Count == count)
+        if (isPicture && sheet.TitleBlocks.Count == titles && sheet.Blocks.Count == count
+            || shape.Description is not null && shape.Place is null && (sheet.Blocks.Count == count || isPicture && text is { Text.Length: > 0 }))
         {
+            _context.Held(300);
             if (unseen is { } why && shape.Description is { } description) _context.Hide(description, why, sheet.Page, shape.Bounds);
             if (unseen is null || _context.KeepHidden) sheet.Blocks.Add(DocDrawings.Made(shape.Description, isPicture ? Bytes(shape.Picture) : null, BlockRole.Body, _context) with { Page = sheet.Page, Bounds = shape.Bounds });
         }
@@ -207,7 +220,8 @@ internal sealed partial class PptReader
 
     private static int Painted(Shape shape, Sheet sheet)
     {
-        if (shape.FillKind is > 0 || shape.Fill is not { } colour) return Look.Unknown;
+        if (shape.FillKind == 9 && !shape.IsThin) return sheet.Background ?? Look.Unknown; // that of the slide
+        if (shape.FillKind is > 0 || shape.IsThin || shape.Fill is not { } colour) return Look.Unknown;
         // A number in the scheme of colours has a mark of its own here.
         return (colour >> 24) switch { 0 => sheet.Colour(colour | 0xFE000000), 8 => sheet.Colour((colour & 255) << 24), _ => Look.Unknown };
     }
@@ -235,8 +249,13 @@ internal sealed partial class PptReader
         foreach (var record in _file.In(box))
             if (record.Type == 0x0F9E)
             {
-                if (DocFile.U32(_file.Bytes(record), 0) is var number && number >= sheet.Texts.Count) return null;
+                if (DocFile.U32(_file.Bytes(record), 0) is var number && number >= sheet.Texts.Count)
+                {
+                    _context.Warn(WarningKind.Damaged, "A shape shows a text that is not in the file.", sheet.Page);
+                    return null;
+                }
                 text = sheet.Texts[(int)number];
+                text.IsUsed = true;
                 _context.Characters(text.Text.Length); // many shapes may point to one text
                 break;
             }
@@ -254,6 +273,7 @@ internal sealed partial class PptReader
     {
         try
         {
+            _context.Work(place.Length / 8);
             var package = Package.Open(_file.Bytes(place).ToArray(), _context);
             var path = package.Has("drs/e2oDoc.xml") ? "drs/e2oDoc.xml" : "drs/shapexml.xml";
             using var xml = package.Xml(path);
@@ -270,7 +290,7 @@ internal sealed partial class PptReader
             else to.AddRange(blocks);
             if (isTitle && (unseen is null || _context.KeepHidden)) sheet.Title ??= paper.Title;
         }
-        catch (ReadStopped stopped) when (stopped.Reason == ReadRejection.Damaged)
+        catch (ReadStopped stopped) when (stopped.Reason != ReadRejection.TooLarge)
         {
             _context.Warn(WarningKind.Damaged, "The text of a shape that is shown as a picture cannot be read.", sheet.Page);
         }
@@ -278,7 +298,7 @@ internal sealed partial class PptReader
 
     private void Put(PptText text, Shape shape, Sheet sheet, HiddenReason? hidden)
     {
-        if (shape.Place is 5 or 11) return; // the picture of the slide on its notes
+        if (shape.Place is 5 or 11 && sheet.IsNotes) return; // the picture of the slide on its notes
         var isTitle = shape.Place is 13 or 15 or 17; // a text of the kind of titles outside of their place is none, as in PowerPoint
         var role = shape.Place switch { 7 or 8 or 9 => BlockRole.PageFooter, 10 => BlockRole.PageHeader, _ => BlockRole.Body };
         if (shape.Place is >= 7 and <= 10 and var place) sheet.Places.Add(place);
@@ -330,7 +350,9 @@ internal sealed partial class PptReader
                 var place = text.Length;
                 if (sign < from.Signs.Count && from.Signs[sign].At == at)
                 {
-                    text.Text.Append(Meant(from.Signs[sign].Type, sheet));
+                    var meant = Meant(from.Signs[sign].Type, sheet);
+                    _context.Characters(meant?.Length ?? 0);
+                    text.Text.Append(meant);
                     stop = at + 1;
                 }
                 else
@@ -345,6 +367,7 @@ internal sealed partial class PptReader
                     if (from.Runs[run].Colour is { } colour) look.Colour = sheet.Colour(colour);
                 }
                 _context.Work(4);
+                _context.Held(50);
                 // Only what stands out from the rest is told, as for .pptx. In a table nothing else tells which cells are headers.
                 look.Bold ??= usual.Bold;
                 look.Italic ??= usual.Italic;
@@ -399,7 +422,11 @@ internal sealed partial class PptReader
     /// <summary>What a sign in a text stands for. The date of today is not given, since a file says the same on every day.</summary>
     private static string? Meant(int sign, Sheet sheet) => sign switch
     {
-        PptText.SlideNumber => ListNumbers.Plain(sheet.Number), PptText.HeaderSign => sheet.Around?.Header, PptText.FooterSign => sheet.Around?.Footer, PptText.GenericDate => sheet.Around?.Date, _ => null,
+        PptText.SlideNumber => ListNumbers.Plain(sheet.Number), 
+        PptText.HeaderSign when sheet.Around is { } around && (around.Flags & 16) != 0 => around.Header,
+        PptText.FooterSign when sheet.Around is { } around && (around.Flags & 32) != 0 => around.Footer,
+        PptText.GenericDate when sheet.Around is { } around && (around.Flags & 5) == 5 => around.Date,
+        _ => null,
     };
 
     /// <summary>What a level of a kind of text is like, by the master of the slide or by the file. What is not said about a level is said about the one above it.</summary>
@@ -429,23 +456,30 @@ internal sealed partial class PptReader
     };
 
     /// <summary>Reads a table: a group whose shapes are the cells, and lines between them. Which row and column a cell stands in is told only by its place.</summary>
-    private void Table(in PptFile.Record group, Shape table, Scale scale, bool hidden, Sheet sheet)
+    private void Table(in PptFile.Record group, Shape table, Scale scale, bool hidden, int depth, Sheet sheet)
     {
-        var cells = new List<(Box Place, Shape Shape)>();
+        var cells = new List<(Box Place, Shape Shape, int Number)>();
+        var others = new List<(PptFile.Record Record, Shape? Shape)>();
         foreach (var record in _file.In(group))
         {
+            if (record.Type == 0xF003) others.Add((record, null));
             if (record.Type != 0xF004) continue;
             var shape = Read(record, scale);
-            if (shape is { Own: { } own, Inside: null, IsGone: false } && own.Right > own.Left && own.Bottom > own.Top && (shape.Flags & 0x100) == 0 && shape.Kind != 20)
+            if (shape.Inside is not null || shape.IsGone) continue;
+            _context.Held(200);
+            shape.Hidden |= hidden;
+            if (shape.Own is { } own && own.Right != own.Left && own.Bottom != own.Top && (shape.Flags & 0x100) == 0 && shape.Kind is not (20 or 75) && !shape.IsObject)
             {
-                _context.Held(200);
-                cells.Add((own, shape));
+                own = new(Math.Min(own.Left, own.Right), Math.Min(own.Top, own.Bottom), Math.Max(own.Left, own.Right), Math.Max(own.Top, own.Bottom));
+                // Of a table from right to left the first column is the one on the right.
+                if (table.IsFromRight) own = own with { Left = ~own.Right, Right = ~own.Left };
+                cells.Add((own, shape, cells.Count));
             }
+            else others.Add((record, shape));
         }
         List<int> lefts = Edges(c => c.Left), tops = Edges(c => c.Top);
         _context.Work((long)lefts.Count * tops.Count * 4);
-        cells.Sort((a, b) => a.Place.Top != b.Place.Top ? a.Place.Top.CompareTo(b.Place.Top) : a.Place.Left.CompareTo(b.Place.Left));
-        if (cells.Count == 0) return;
+        cells.Sort((a, b) => a.Place.Top != b.Place.Top ? a.Place.Top.CompareTo(b.Place.Top) : a.Place.Left != b.Place.Left ? a.Place.Left.CompareTo(b.Place.Left) : a.Number.CompareTo(b.Number));
         var unseen = hidden ? HiddenReason.Marked : Unseen(table, sheet);
         var built = new TableBuilder(_context);
         var under = new List<Block>();
@@ -459,7 +493,7 @@ internal sealed partial class PptReader
                 if (next < cells.Count && cells[next].Place.Top == tops[row] && cells[next].Place.Left == lefts[column] && covered[column] > row)
                 {
                     // It lies on another cell.
-                    if (Text(cells[next].Shape, sheet) is { } loose) Body(loose, under, sheet, Look.Unknown, unseen, BlockRole.Body, table.Bounds, false, Frame.Cell);
+                    if (Text(cells[next].Shape, sheet) is { } loose) Body(loose, under, sheet, Look.Unknown, cells[next].Shape.Hidden ? HiddenReason.Marked : unseen, BlockRole.Body, table.Bounds, false, Frame.Cell);
                     next++;
                     continue;
                 }
@@ -469,11 +503,11 @@ internal sealed partial class PptReader
                     column++;
                     continue;
                 }
-                var (place, shape) = cells[next];
+                var (place, _, _) = cells[next];
                 // Two shapes in one place make one cell.
                 var blocks = new List<Block>();
                 for (; next < cells.Count && cells[next].Place.Top == place.Top && cells[next].Place.Left == place.Left; next++)
-                    if (Text(cells[next].Shape, sheet) is { } text) Body(text, blocks, sheet, Look.Unknown, unseen, BlockRole.Body, table.Bounds, false, Frame.Cell);
+                    if (Text(cells[next].Shape, sheet) is { } text) Body(text, blocks, sheet, Look.Unknown, cells[next].Shape.Hidden ? HiddenReason.Marked : unseen, BlockRole.Body, table.Bounds, false, Frame.Cell);
                 int columns = Math.Max(1, Count(lefts, place.Right) - column), rows = Math.Max(1, Count(tops, place.Bottom) - row);
                 for (var i = column; i < column + columns; i++) columns = covered[i] > row ? i - column : columns;
                 for (var i = column; i < column + columns; i++) covered[i] = row + rows;
@@ -485,6 +519,10 @@ internal sealed partial class PptReader
         }
         if (built.Build(null, 0, sheet.Page, bounds: table.Bounds) is { } made) sheet.Blocks.Add(made);
         sheet.Blocks.AddRange(under);
+        // What is no cell comes after the table: pictures, groups, and shapes without a size.
+        foreach (var (record, shape) in others)
+            if (shape is not null) Single(shape, sheet, false);
+            else Group(record, scale, hidden, depth + 1, sheet, false);
 
         List<int> Edges(Func<Box, int> of)
         {

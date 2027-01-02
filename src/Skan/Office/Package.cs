@@ -56,7 +56,7 @@ internal sealed class Package
         if (!IsDirectory(d, start + shift)) throw ReadStopped.Damaged("The list of the parts is damaged.");
         for (var at = (int)(start + shift); at + 46 <= d.Length && d[at..].StartsWith("PK\x01\x02"u8);)
         {
-            _context.Work();
+            _context.Work(1 + U16(d, at + 28) / 8);
             if (_entries.Count >= MostParts) throw new ReadStopped(ReadRejection.TooLarge, $"The document has more than {MostParts} parts.");
             int name = U16(d, at + 28), extra = U16(d, at + 30), comment = U16(d, at + 32);
             if (at + 46 + name + extra > d.Length) break;

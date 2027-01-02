@@ -44,6 +44,7 @@ internal sealed class PptFile
         if (!Is(edit, UserEdit)) edit = LastEdit();
         if (edit < 0) throw user.Length > 0 && DocFile.U16(user, 2) != 0x0FF6 ? ReadStopped.Unsupported("The file is from PowerPoint 95 or older, which is not read; save it as .pptx.") : ReadStopped.Damaged("The file does not say where its slides are.");
         uint session = 0;
+        var read = new HashSet<uint>();
         for (var (at, count) = (edit, 0); Is(at, UserEdit) && count < MostEdits; count++)
         {
             var body = Bytes(At(at));
@@ -52,7 +53,9 @@ internal sealed class PptFile
                 _document = DocFile.U32(body, 16);
                 if (body.Length >= 32) session = DocFile.U32(body, 28);
             }
-            Places(DocFile.U32(body, 12));
+            // Many edits may name one directory, which says the same each time.
+            context.Work(8);
+            if (read.Add(DocFile.U32(body, 12))) Places(DocFile.U32(body, 12));
             var before = DocFile.U32(body, 8);
             if (before == 0 || before >= at) break; // the one before lies before it, so this comes to an end
             at = (int)before;
@@ -94,6 +97,9 @@ internal sealed class PptFile
         _context.Characters(isNarrow ? record.Length : record.Length / 2);
         return XlsbRecords.Clean((isNarrow ? Encoding.Latin1 : Encoding.Unicode).GetString(Bytes(record)[..(isNarrow ? record.Length : record.Length & ~1)]), breaks: true);
     }
+
+    /// <summary>A text that is no part of a box, such as a footer or a remark, with its lines as everywhere else.</summary>
+    public string Said(in Record record) => Text(record).ReplaceLineEndings("\n").Replace('\v', '\n').Trim('\0', ' ', '\n');
 
     /// <summary>The picture that stands at a place in the stream of pictures, without the record around it. How long it is stands in that record, and not always in the list of pictures too.</summary>
     public byte[]? Picture(uint at)
@@ -150,6 +156,7 @@ internal sealed class PptFile
             var head = DocFile.U32(body, from);
             uint first = head & 0xFFFFF, count = head >> 20;
             from += 4;
+            _context.Work(1 + count);
             for (uint i = 0; i < count && from + 4 <= body.Length; i++, from += 4)
             {
                 _context.Held(40);
@@ -190,6 +197,7 @@ internal sealed class PptFile
             file._context.Work(2);
             var record = file.At(_next);
             Current = record with { Length = Math.Min(record.Length, end - record.At) };
+            if (DocFile.U32(file._data, _next + 4) > (uint)Current.Length) file._context.Warn(WarningKind.Damaged, "A part of the file is longer than what it stands in, so something after it may be missing.");
             _next = Current.At + Current.Length;
             return true;
         }

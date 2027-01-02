@@ -233,6 +233,14 @@ What the specification does not say, or says in another way, and PowerPoint show
 
 All 147 files of the same tests, 38 of which are broken on purpose, encrypted or older, take 0.25 s together (40 MB), and none ends in an exception, nor do 12,000 damaged ones. Five locked files open with their passwords.
 
+Two independent reviews of the code then found what these files could not show. Each is a test now, and the numbers above stayed the same:
+
+- Thousands of signs for a long footer made 150 million characters out of 140 KB, and 100,000 edits that name one directory took 31 s. Both are counted now, and so are one slide, master or page of notes under many numbers, and the letters of a text that many shapes show.
+- White letters on a bar that only the master paints, or on a fill that lets a photograph through, were told to be hidden although people see them.
+- Inside a table, cells without a size, groups and pictures were lost without a word, and a cell that is switched off was shown. Tables from right to left began on the wrong side.
+- A record longer than what it stands in took the shapes after it along. There is a warning now, as for a shape whose text is missing, and a text that no shape shows is in `Document.Hidden`.
+- PowerPoint encrypts a presentation that is only protected against changes, with a password of its own. It opens such a file without asking, and Skan does now too.
+
 ### Office files with a password
 
 20 files: 11 saved by Word, Excel and PowerPoint of Microsoft 365 in each way of encryption they still offer, the others from the tests of msoffcrypto-tool and Apache POI (MIT and Apache licences; none of them is in this repository). Each was opened by Skan with its password, and by msoffcrypto-tool, whose result was then read by Skan without one. All 20 documents are the same to the last character, with their places. Without the password and with a wrong one all are refused, but for the two that Excel opens by itself.
@@ -419,7 +427,7 @@ A program changed one paragraph in twenty of real documents and wrote down what 
 | Together, when one paragraph in three is changed | 15,001 of 15,207 | 2,451 of 2,474 | 7,940 of 7,995 |
 | Given though nobody made them | 203, in a third 644 | 2, in a third 5 | 49, in a third 179 |
 
-On the half that we looked into, the numbers that are missed stand in front of a paragraph ("§ 3." that became "§ 8."): such a change is counted (`Renumbered`), but not given as a difference. A moved paragraph is missed when the same words stand elsewhere too. In another run with 15 Polish acts, a "nie" was put in or taken out at 1,658 places and a number written in words was changed at 85. All were found, and all carry their mark (`NegationDiffers`, `NumbersDiffer`). Of 1,671 other words that were changed one has the first mark, "żadna", and eleven the second; in all eleven a number or a part of a date was what was changed.
+On the half that we looked into, the numbers that are missed stand in front of a paragraph ("§ 3." that became "§ 8."): such a change is counted (`Renumbered`), but not given as a difference. A moved paragraph is missed when the same words stand elsewhere too. In another run with 15 Polish acts, a "nie" was put in or taken out at 1,658 places and a number written in words was changed at 85. All were found, and all carry their mark (`NegationDiffers`, `NumbersDiffer`), also after ten mistakes that a second opinion found in the code were repaired. Of 1,671 other words that were changed one has the first mark, "żadna", and eleven the second; in all eleven a number or a part of a date was what was changed.
 
 An act of 30,000 words takes 0.1 s, and two texts of 20 MB with nothing in common 5.8 s.
 
