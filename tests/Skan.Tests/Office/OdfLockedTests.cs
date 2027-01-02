@@ -58,7 +58,7 @@ public class OdfLockedTests
     }
 
     /// <summary>As before: every part by itself, with AES or with Blowfish.</summary>
-    private static byte[] Parts(string password, bool isOld = false, string rounds = "1000")
+    private static byte[] Parts(string password, bool isOld = false, string rounds = "1000", string sum1 = "SHA1/1K", bool hasSum = true)
     {
         using var zip = new ZipArchive(new MemoryStream(Plain));
         var parts = new List<(string, byte[])>();
@@ -72,19 +72,11 @@ public class OdfLockedTests
             var data = memory.ToArray();
             if (part.FullName == "mimetype") { parts.Add((part.FullName, data)); continue; }
             var packed = Deflate(data);
-            var sum = Convert.ToBase64String(isOld ? SHA1.HashData(packed.AsSpan(0, Math.Min(1024, packed.Length))) : SHA256.HashData(packed.AsSpan(0, Math.Min(1024, packed.Length))));
+            var sum = Convert.ToBase64String(isOld ? SHA1.HashData(packed.AsSpan(0, sum1 == "SHA1/1K" ? Math.Min(1024, packed.Length) : packed.Length)) : SHA256.HashData(packed.AsSpan(0, Math.Min(1024, packed.Length))));
             if (isOld)
             {
-                // Encrypting differs from decrypting only in what is fed back, so each block is done by itself.
-                var cipher = new Blowfish(key);
-                var before = Start[..8];
-                for (var at = 0; at < packed.Length; at += 8)
-                {
-                    var block = packed.AsSpan(at, Math.Min(8, packed.Length - at));
-                    cipher.Decrypt(before, block);
-                    if (block.Length == 8) before = block.ToArray();
-                }
-                entries.Append(Entry(part.FullName, data.Length, "Blowfish CFB", 8, $"<m:key-derivation m:key-derivation-name=\"PBKDF2\" m:iteration-count=\"{rounds}\" m:salt=\"{Convert.ToBase64String(Salt)}\"/>", $"m:checksum-type=\"SHA1/1K\" m:checksum=\"{sum}\""));
+                Mix(key, packed);
+                entries.Append(Entry(part.FullName, data.Length, "Blowfish CFB", 8, $"<m:key-derivation m:key-derivation-name=\"PBKDF2\" m:iteration-count=\"{rounds}\" m:salt=\"{Convert.ToBase64String(Salt)}\"/>", $"m:checksum-type=\"{sum1}\" m:checksum=\"{sum}\""));
             }
             else
             {
@@ -94,9 +86,23 @@ public class OdfLockedTests
                 packed = aes.EncryptCbc((byte[])[.. packed, .. new byte[more - 1], (byte)more], Start, PaddingMode.None); // only the last byte of what fills up is said to count
                 entries.Append(Entry(part.FullName, data.Length, "http://www.w3.org/2001/04/xmlenc#aes256-cbc", 16, Derived("PBKDF2", $"m:iteration-count=\"{rounds}\""), $"m:checksum-type=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k\" m:checksum=\"{sum}\""));
             }
+            if (!hasSum) entries.Replace($"m:checksum=\"{sum}\"", "");
             parts.Add((part.FullName, packed));
         }
         return Pack([.. parts, Manifest(entries.ToString())]);
+    }
+
+    /// <summary>Encrypts with Blowfish. That differs from decrypting only in what is fed back, so each block is done by itself.</summary>
+    private static void Mix(byte[] key, byte[] data)
+    {
+        var cipher = new Blowfish(key);
+        var before = Start[..8];
+        for (var at = 0; at < data.Length; at += 8)
+        {
+            var block = data.AsSpan(at, Math.Min(8, data.Length - at));
+            cipher.Decrypt(before, block);
+            if (block.Length == 8) before = block.ToArray();
+        }
     }
 
     private static byte[] File(string way, string password) => way switch { "whole" => Whole(password), "whole, start repeated" => Whole(password, isStartRepeated: true), "parts" => Parts(password), _ => Parts(password, true) };
@@ -134,6 +140,20 @@ public class OdfLockedTests
     }
 
     [Theory]
+    [InlineData("SHA1/1K", false)]
+    [InlineData("http://www.w3.org/2000/09/xmldsig#sha1", true)]
+    public void A_sum_may_be_missing_or_of_all_bytes(string type, bool hasSum)
+    {
+        foreach (var isOld in new[] { true, false })
+        {
+            var file = Parts(Right, isOld, sum1: type, hasSum: hasSum);
+            Assert.Contains("Locked text", Strict.Read(file, new() { Password = Right }).ToText());
+            for (var i = 0; i < 20; i++) Assert.Equal(ReadRejection.Password, Strict.Refusal(file, new() { Password = $"wrong {i}" }));
+        }
+    }
+
+    [Theory]
+    [InlineData("0", "3", "0", ReadRejection.Damaged)]
     [InlineData("2147483647", "1", "1", ReadRejection.TooLarge)]
     [InlineData("262144", "1000", "1", ReadRejection.TooLarge)]
     [InlineData("8", "2147483647", "1", ReadRejection.TooLarge)]
@@ -167,6 +187,7 @@ public class OdfLockedTests
     {
         var file = Whole(Right);
         Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(file, new() { Password = Right }, new() { MaxUnpackedBytes = 1_000 }));
+        Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(Whole(Right, memory: "65536"), new() { Password = Right }, new() { MaxUnpackedBytes = 1 << 24 }));
         Assert.Equal(ReadRejection.Damaged, Strict.Refusal(Whole(Right, Whole(Right)), new() { Password = Right }));
         Assert.Equal(ReadRejection.Damaged, Strict.Refusal(Whole(Right, [1, 2, 3]), new() { Password = Right }));
         // Locked as a whole and then part by part is odd, but can be read.
@@ -193,7 +214,9 @@ public class OdfLockedTests
         using var content = zip.GetEntry("content.xml")!.Open();
         var text = new MemoryStream();
         content.CopyTo(text);
-        var file = Pack([("mimetype", "application/vnd.oasis.opendocument.text"u8.ToArray()), ("content.xml", text.ToArray()), .. Enumerable.Range(0, 200).Select(i => ($"p{i}", new byte[64])),
+        var picture = Deflate(new byte[64]);
+        Mix(Rfc2898DeriveBytes.Pbkdf2(SHA1.HashData("any"u8), Salt, 2_000_000, HashAlgorithmName.SHA1, 16), picture);
+        var file = Pack([("mimetype", "application/vnd.oasis.opendocument.text"u8.ToArray()), ("content.xml", text.ToArray()), .. Enumerable.Range(0, 200).Select(i => ($"p{i}", picture)),
             Manifest(string.Concat(Enumerable.Range(0, 200).Select(i => Entry($"p{i}", 64, "Blowfish CFB", 8, keys))))]);
         Assert.Equal(ReadRejection.TooLarge, Strict.Refusal(file, new() { Password = "any", PictureData = true }));
         Assert.True(clock.Elapsed < Patience.Seconds(20), clock.Elapsed.ToString());

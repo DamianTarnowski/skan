@@ -43,6 +43,7 @@ internal static class Argon2
             ]), .. new byte[8],
         ];
         int segment = memory / (Slices * lanes), columns = segment * Slices, blocks = columns * lanes;
+        context.Work(200L * lanes); // the first two blocks of each
         var all = new ulong[blocks * Words];
         for (var lane = 0; lane < lanes; lane++)
             for (var column = 0; column < 2; column++)
