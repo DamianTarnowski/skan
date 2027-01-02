@@ -134,6 +134,12 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("worth £5-10bn", "5000000000", "5")]
     [InlineData("worth $5-10m", "5000000", "5")]
     [InlineData("zarabia 15k zł", "15000", "15k")]
+    [InlineData("Saldo 1.234,56- EUR 99,00- EUR", "-1234.56", "1.234,56-")]
+    [InlineData("Saldo 1.234,56- EUR 12.05.2026", "-1234.56", "1.234,56-")]
+    [InlineData("Obciążenie 100,00- zł 50,00 zł", "-100", "100,00-")]
+    [InlineData("Balance 1,234.56- USD 2,000.00", "-1234.56", "1,234.56-")]
+    [InlineData("od EUR 5-EUR 10 za sztukę", "5", "5")]
+    [InlineData("Wynik (-1 mln 200 tys. zł) był gorszy", "-1200000", "-1 mln 200 tys.")]
     public void Amounts_in_parts_ranges_and_letters_beside_a_currency(string text, string value, string printed)
     {
         var match = Assert.Single(Text(text).LocateNumber(D(value)));
@@ -146,6 +152,10 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("od 1 do 5 mln zł", "1000000", "1")]
     [InlineData("od 1 do 5 mln zł", "1", "1")]
     [InlineData("from 10 - 20 million", "10000000", "10")]
+    [InlineData("kredyt 5m EUR dla spółki", "5000000", "5m")]
+    [InlineData("Kabel 10m zł netto 25,00", "10000000", "10m")]
+    [InlineData("WIBOR PLN 3M wynosi 5,85%", "3000000", "3M")]
+    [InlineData("USD 3M Term SOFR plus 2%", "3000000", "3M")]
     public void What_may_be_an_amount_in_parts_is_not_sure(string text, string value, string printed)
     {
         var match = Assert.Single(Text(text).LocateNumber(D(value)));
@@ -167,14 +177,28 @@ public class ValueTests(ITestOutputHelper log)
     [InlineData("z 20 zł 5m", "5000000")]
     [InlineData("2018 $441 million 2019 $622 million", "441002019")]
     [InlineData("equal to USD 1M LIBOR", "1000000")]
+    [InlineData("Styropian gr. 150mm na ścianach", "150000000")]
+    [InlineData("Wełna mineralna gr. 10-15mm", "15000000")]
+    [InlineData("Folia PE gr. 0,2mm", "200000")]
+    [InlineData("Rura 110mm gr. ścianki 3,2mm", "110000000")]
+    [InlineData("Dzieci z gr. 3b", "3000000000")]
+    [InlineData("Śruba 10mm zł/szt. 2,50", "10000000")]
+    [InlineData("plik CAD 10mm", "10000000")]
+    [InlineData("Dom za 1,2 mln zł 300m od plaży", "300000000")]
+    [InlineData("Działka za 250 tys. zł 100m od jeziora", "100000000")]
+    [InlineData("2 million euro 300m from the beach", "300000000")]
+    [InlineData("Saldo 1.234,56- EUR 99,00- EUR", "1234.56")]
+    [InlineData("Wynik (-1 mln 200 tys. zł) był gorszy", "1200000")]
+    [InlineData("10 tys. 50 gr", "10050")]
+    [InlineData("Przychody 2019–2021 mln zł", "2019000000")]
     public void Two_amounts_and_metres_are_not_put_together(string text, string value) => Assert.Empty(Text(text).LocateNumber(D(value)));
 
     [Fact]
     public void Cells_with_a_word_for_the_noughts_have_their_full_value()
     {
-        string[] texts = ["1,2 mln zł", "350 tys.", "(1,5 mln)", "12,5 mln", "2 osoby", "1 mln 200 tys."];
+        string[] texts = ["1,2 mln zł", "350 tys.", "(1,5 mln)", "12,5 mln", "2 osoby", "1 mln 200 tys.", "(1 mln 200 tys. zł)", "(-1 mln 200 tys. zł)", "gr. 150mm"];
         var table = new Table(texts.Length, 1, [.. texts.Select((t, i) => new TableCell(i, 0, t))]);
-        Assert.Equal([1200000m, 350000m, -1500000m, 12500000m, null, 1200000m], table.Values());
+        Assert.Equal([1200000m, 350000m, -1500000m, 12500000m, null, 1200000m, -1200000m, -1200000m, null], table.Values());
     }
 
     [Theory]

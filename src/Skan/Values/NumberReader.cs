@@ -100,7 +100,7 @@ internal sealed class NumberReader
                 }
                 if (parts > 1) number = Whole(text, sum);
             }
-            else if (i + 1 < _to.Count && number is { Noughts: 0, Of: 1, Doubt: '\0' } && _to[i + 1] is { Noughts: > 0, Of: 1, Doubt: '\0' } end && number.Value > 0 && number.Value < end.Value && RangeBetween(text, number.End, end.Start) is var range and > 0)
+            else if (i + 1 < _to.Count && number is { Noughts: 0, Of: 1, Doubt: '\0' } && _to[i + 1] is { Noughts: > 0, Of: 1, Doubt: '\0' } end && number.Value > 0 && number.Value < end.Value && !(IsYear(number.Value) && IsYear(end.Value)) && RangeBetween(text, number.End, end.Start) is var range and > 0)
                 number = number with { Noughts = end.Noughts, HasUnit = true, IsLoose = number.IsLoose || range == 2 };
             _to[kept++] = number;
         }
@@ -110,7 +110,12 @@ internal sealed class NumberReader
     /// <summary>Whether a number goes on with what another counts: each part is less than one of the part before.</summary>
     private static bool IsNextPart(ReadOnlySpan<char> text, in PrintedNumber before, in PrintedNumber next) =>
         next is { IsPart: true, Sign: Sign.Plus, Doubt: '\0', Of: 1, Value: > 0 } && before is { Doubt: '\0', Of: 1, Value: >= 1 } && before.Value == decimal.Truncate(before.Value) && next.Noughts < before.Noughts
-        && (next.Noughts > 0 || IsBeforeMoney(text, next.End)) && next.Value * next.Power < before.Power && next.Start == before.End + before.Word + 1 && text[next.Start - 1] is not ('\n' or '\r' or '\t');
+        && (next.Noughts > 0 || IsBeforeMoney(text, next.End) && !IsSmallCoin(text, next.End)) && next.Value * next.Power < before.Power && next.Start == before.End + before.Word + 1 && text[next.Start - 1] is not ('\n' or '\r' or '\t');
+
+    private static bool IsYear(decimal value) => value is >= 1900 and < 2100 && value == decimal.Truncate(value);
+
+    /// <summary>"10 tys. 50 gr" are not 10,050 of anything.</summary>
+    private static bool IsSmallCoin(ReadOnlySpan<char> text, int at) => On(text, at) is var near && text[near..CurrencyAfter(text, near)] is "gr" or "gr.";
 
     /// <summary>Whether a currency follows that is not the one of the next number: the 2019 of "$5 million 2019 $6 million" is no dollars.</summary>
     private static bool IsBeforeMoney(ReadOnlySpan<char> text, int at) => On(text, at) is var near && CurrencyAfter(text, near) is var after && after > near && !IsDigit(text, On(text, after));
@@ -123,8 +128,10 @@ internal sealed class NumberReader
         right = On(text, CurrencyAfter(text, right));
         if (left > 0 && text[left - 1] == '(' && right < text.Length && text[right] == ')')
         {
+            var hasMoney = left < number.Start && !IsSpace(text[left]) || right > number.End + number.Word;
             (left, right) = (left - 1, right + 1);
-            number = number with { Sign = _isCell && left <= _first && right >= _last ? Sign.Unsure : Sign.PlusInBrackets };
+            // Alone in a cell it is a loss, as with one number.
+            if (number.Sign != Sign.Minus) number = number with { Sign = !_isCell || left > _first || right < _last ? Sign.PlusInBrackets : hasMoney ? Sign.Minus : Sign.Unsure };
         }
         return number with { IsPart = false, HasUnit = true, IsAll = left <= _first && right >= _last };
     }
@@ -293,9 +300,9 @@ internal sealed class NumberReader
         if (!IsAfterPoint(text, start) && !Value(text[digits..end], isSpaced, out number)) return end;
         var (from, to) = (start, end);
         if (!Before(text, ref from, ref number, ref isLoose)) return end;
-        if (ScaleOfMoney(text, from, to, out var letters) is var noughtsOfMoney and > 0 && number.Value < MostScaled)
+        if (ScaleOfMoney(text, from, to, number.Value, out var letters, out var isVague) is var noughtsOfMoney and > 0 && number.Value < MostScaled)
         {
-            Around(text, start, end, from, to, number with { Noughts = noughtsOfMoney, Word = letters, IsLoose = isLoose });
+            Around(text, start, end, from, to, number with { Noughts = noughtsOfMoney, Word = letters, IsLoose = isLoose || isVague });
             return end + letters;
         }
         if (!After(text, ref to, ref number, ref isLoose)) return end;
@@ -312,10 +319,10 @@ internal sealed class NumberReader
         return Math.Max(end, to);
     }
 
-    /// <summary>The noughts of a letter that means them only beside a currency: "£5m", "$300K", "$5-10bn", "300k zł".</summary>
-    private static byte ScaleOfMoney(ReadOnlySpan<char> text, int from, int to, out byte length)
+    /// <summary>The noughts of a letter that means them only beside a currency: "£5m", "$300K", "$5-10bn", "300k zł". It is vague when the letter may as well stand for metres or months.</summary>
+    private static byte ScaleOfMoney(ReadOnlySpan<char> text, int from, int to, decimal value, out byte length, out bool isVague)
     {
-        length = 0;
+        (length, isVague) = (0, false);
         if (to >= text.Length || text[to] is not ('k' or 'K' or 'm' or 'M' or 'b' or 'B')) return 0;
         var end = to + 1;
         while (end < text.Length && end - to < 3 && char.IsLetter(text[end])) end++;
@@ -323,8 +330,16 @@ internal sealed class NumberReader
         if (noughts == 0 || end < text.Length && !IsSpace(text[end]) && text[end] is not ('.' or ',' or ';' or ':' or ')' or ']' or '?' or '!' or '"' or '\u201D') && !(DateReader.IsDash(text[end]) && !IsLetter(text, end + 1)) && char.GetUnicodeCategory(text[end]) != UnicodeCategory.CurrencySymbol) return 0;
         // "10m EUR 25.00" is ten metres for 25 euros.
         var near = end < text.Length && IsSpace(text[end]) ? end + 1 : end;
-        var isBefore = HasMoneyBefore(text, from);
+        var before = MoneyBefore(text, from);
+        var isBefore = !before.IsEmpty;
         if (!isBefore && !IsBeforeMoney(text, end)) return 0;
+        var money = isBefore ? before : text[near..CurrencyAfter(text, near)];
+        // "Styropian gr. 150mm": the short form of a hundredth is also that of a thickness and of a group, and nobody counts millions in it.
+        if (money is "gr" or "gr." || money is "CAD" && text[to] == 'm') return 0;
+        var isCode = char.GetUnicodeCategory(money[^1]) != UnicodeCategory.CurrencySymbol;
+        if (text[to..end] is "mm" && (!isBefore || isCode && !(money.Length == 3 && char.IsAsciiLetterUpper(money[0]) && char.IsAsciiLetterUpper(money[2])))) return 0;
+        // "Kabel 10m zł netto 25,00", and "WIBOR PLN 3M", the rate for three months.
+        isVague = !isBefore && text[to] == 'm' || isCode && text[to] == 'M' && end - to == 1 && value is 1 or 2 or 3 or 6 or 9 or 12;
         // "EUR 3M EURIBOR" is the rate for three months.
         var last = near;
         while (last < text.Length && last - near < 8 && char.IsLetter(text[last])) last++;
@@ -334,17 +349,18 @@ internal sealed class NumberReader
         return noughts;
     }
 
-    /// <summary>Whether a currency stands before a number, or before the one from which a range goes to it.</summary>
-    private static bool HasMoneyBefore(ReadOnlySpan<char> text, int at)
+    /// <summary>The currency that stands before a number, or before the one from which a range goes to it; empty when there is none, or when it belongs to a number before it.</summary>
+    private static ReadOnlySpan<char> MoneyBefore(ReadOnlySpan<char> text, int at)
     {
         for (var turn = 0; turn < 2; turn++)
         {
             var near = at > 0 && IsSpace(text[at - 1]) ? at - 1 : at;
-            if (CurrencyBefore(text, near) < near) return !IsDigit(text, CurrencyBefore(text, near) - 1) && !(CurrencyBefore(text, near) is > 1 and var money && IsSpace(text[money - 1]) && IsDigit(text, money - 2));
-            if (at < 2 || !DateReader.IsDash(text[at - 1]) || !IsDigit(text, at - 2)) return false;
+            if (CurrencyBefore(text, near) is var money && money < near)
+                return IsDigit(text, money - 1) || money > 1 && IsSpace(text[money - 1]) && IsDigit(text, money - 2) || IsAfterScale(text, money) ? default : text[money..near];
+            if (at < 2 || !DateReader.IsDash(text[at - 1]) || !IsDigit(text, at - 2)) return default;
             for (var steps = 0; at > 0 && steps < FarBack && (steps == 0 || char.IsAsciiDigit(text[at - 1]) || text[at - 1] is '.' or ','); steps++) at--;
         }
-        return false;
+        return default;
     }
 
     /// <summary>The noughts of the word that follows, and what it takes with the space before it and the dot of a short form.</summary>
@@ -512,7 +528,8 @@ internal sealed class NumberReader
             var next = right + 1;
             while (next < text.Length && next < right + 3 && IsSpace(text[next])) next++;
             var isAlone = left <= _first && right + 1 >= _last;
-            var isRange = CurrencyAfter(text, next) is var behind2 && behind2 > next && IsDigit(text, On(text, behind2)); // $5-$10
+            // $5-$10 and EUR 5-EUR 10. In "1.234,56- EUR 99,00- EUR" the currency belongs to what stands before it.
+            var isRange = next == right + 1 && CurrencyAfter(text, next) is var behind2 && behind2 > next && (IsDigit(text, behind2) || hasCurrency && left < from && IsDigit(text, On(text, behind2)));
             if (isAlone || !isRange && !IsDigit(text, next))
             {
                 said = isAlone || isAmount ? Sign.Minus : Sign.Unsure;

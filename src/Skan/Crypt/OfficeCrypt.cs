@@ -34,7 +34,10 @@ internal static class OfficeCrypt
     {
         var file = new CompoundFile(data, context);
         var streams = file.Children(file.Root).Where(e => e.IsStream).ToList();
-        if (streams.Find(e => e.Is("EncryptionInfo")) is not { } about || streams.Find(e => e.Is("EncryptedPackage")) is not { } content) throw ReadStopped.Damaged("The part that says how the file is encrypted is missing.");
+        var content = streams.Find(e => e.Is("EncryptedPackage"));
+        if (streams.Find(e => e.Is("EncryptionInfo")) is not { } about)
+            throw content is null ? ReadStopped.Damaged("The part that says how the file is encrypted is missing.") : ReadStopped.Unsupported("The file is protected by rights management, which only a server can open; save it without that.");
+        if (content is null) throw ReadStopped.Damaged("The encrypted part of the file is missing.");
         var info = file.Read(about);
         if (info.Length < 8) throw ReadStopped.Damaged("The part that says how the file is encrypted is broken off.");
         int major = U16(info, 0), minor = U16(info, 2);
@@ -68,7 +71,7 @@ internal static class OfficeCrypt
     /// <summary>"Standard encryption" of Office 2007 (2.3.4.5 to 2.3.4.9): AES, with 50,000 rounds of SHA-1.</summary>
     private static byte[]? StandardKey(byte[] info, ReadContext context)
     {
-        var size = (long)U32(info, 8);
+        var size = info.Length < 12 ? 0 : (long)U32(info, 8);
         if (size < 32 || size > info.Length - 12 - 72) throw ReadStopped.Damaged("The part that says how the file is encrypted is broken off.");
         uint cipher = U32(info, 20), bits = U32(info, 28);
         if (cipher is not (0x660E or 0x660F or 0x6610) || bits is not (128 or 192 or 256)) throw ReadStopped.Unsupported("The file is encrypted with a cipher that is not known here.");

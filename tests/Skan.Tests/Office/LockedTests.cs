@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Skan.Tests.Mail;
 using static Skan.Tests.Office.OfficeFiles;
 using static Skan.Tests.Office.XlsFile;
 
@@ -117,6 +118,20 @@ public class LockedTests
         var both = Locked.Agile(Package, Right, extra: """<keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/certificate"><c:encryptedKey xmlns:c="http://schemas.microsoft.com/office/2006/keyEncryptor/certificate" encryptedKeyValue="AAAA"/></keyEncryptor>""");
         Assert.Contains("Locked text", Strict.Read(both, new() { Password = Right }).ToText());
         Assert.Equal(ReadRejection.Unsupported, Strict.Refusal(new XlsFile { Globals = Record(0x2F, new byte[6]) }.Sheet("s").Build())); // XOR, of Excel 95
+    }
+
+    [Theory]
+    [InlineData(0, ReadRejection.Damaged)]
+    [InlineData(8, ReadRejection.Damaged)]
+    [InlineData(11, ReadRejection.Damaged)]
+    [InlineData(12, ReadRejection.Damaged)]
+    [InlineData(-1, ReadRejection.Unsupported)] // rights management says nothing there
+    public void What_says_how_a_file_is_encrypted_may_end_anywhere(int length, ReadRejection reason)
+    {
+        var file = new MsgFile.Folder();
+        file.Items["EncryptedPackage"] = new byte[40];
+        if (length >= 0) file.Items["EncryptionInfo"] = ((byte[])[3, 0, 2, 0, 0x24, 0, 0, 0, 32, 0, 0, 0])[..length];
+        Assert.Equal(reason, Strict.Refusal(MsgFile.Build(file), new() { Password = Right }));
     }
 
     [Fact]
